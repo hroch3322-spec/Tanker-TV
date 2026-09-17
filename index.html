@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ATV · Airtanker Vector</title>
+<meta name="description" content="Distance-to-fire ranking for every LAT/VLAT base, plus a live 39-ship contract fleet board. Situational awareness for airtanker workers.">
+<meta name="theme-color" content="#16232E">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ATV">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+</head>
+<body>
+<div class="eyebrow">Load &amp; Return · Hold · Release</div>
+<h1>ATV <span class="h1full">Airtanker Vector</span></h1>
+<div class="tagline">DTF: distance to fire, from every LAT/VLAT base</div>
+<div class="sub">67 LAT/VLAT bases (ATBD PMS 507, Jul 13 2026) · 39-ship contract fleet · live via ADS-B</div>
+
+<details class="how">
+  <summary>How other base / dispatch workers use this</summary>
+  <div class="howbody">
+    <p><b>Base Finder</b> ranks every matching LAT/VLAT base by distance to a fire. Paste decimal degrees, tap the map, or tap a NIFC fire. Filters (VLAT, hot load, fuel &amp; load, MAFFS) stay on the URL so you can send a coworker the same view.</p>
+    <ul>
+      <li><b>Copy ranking</b> pastes a 10-base DTF list into chat or a scratch pad — not a resource order.</li>
+      <li><b>Copy link</b> shares the fire, class, and filters. They land on the same ranking.</li>
+      <li><b>ETE by tanker</b> uses published cruise TAS plus 10 min for takeoff/climb/descent, with pumpkin / daylight flags at the fire. No wind. No routing.</li>
+      <li><b>Fleet Board</b> is live ADS-B of the contract fleet. “Working fire” is inferred from proximity and dwell — IROC remains the system of record for tasking.</li>
+    </ul>
+    <p>Bookmark this page. On a phone or tablet, use Add to Home Screen. Base ranking still works if the live feeds drop; the board will say so instead of going blank.</p>
+  </div>
+</details>
+
+<div class="modeseg" role="tablist">
+  <button id="mFinder" class="on" role="tab">Base Finder</button>
+  <button id="mFleet" role="tab">Fleet Board · Live</button>
+</div>
+
+<div id="finderUI">
+<div class="card">
+  <label class="f" for="pos">Fire / aircraft position</label>
+  <div class="posrow">
+    <input type="text" id="pos" inputmode="text" placeholder="38.8394, -105.0430" autocomplete="off">
+    <button class="go" id="go">Rank</button>
+  </div>
+  <div class="hint">Paste decimal degrees (lat, lon) — or tap the map. West longitude works without the minus sign.</div>
+  <div class="seg" role="group" aria-label="Aircraft class">
+    <button id="segL" class="on">LAT capable</button>
+    <button id="segV">VLAT capable</button>
+  </div>
+  <div class="chips">
+    <button class="chip" id="cHL" aria-pressed="false">Hot loading req’d</button>
+    <button class="chip" id="cFL" aria-pressed="false">Fuel &amp; load req’d</button>
+    <button class="chip" id="cM" aria-pressed="false">MAFFS req’d</button>
+  </div>
+  <div class="sharebar">
+    <button type="button" id="copyRank">Copy ranking</button>
+    <button type="button" id="copyLink">Copy link</button>
+  </div>
+  <div class="toast" id="shareToast" aria-live="polite"></div>
+</div>
+</div>
+
+<div id="fleetUI" style="display:none">
+  <div class="card">
+    <div class="fbtop">
+      <div class="counts" id="counts"></div>
+      <button class="refresh" id="refreshBtn">Refresh</button>
+    </div>
+    <div class="upd" id="upd">Not yet updated — press Refresh or wait for auto-poll (30 s).</div>
+  </div>
+  <div id="fleetErr"></div>
+</div>
+
+<div class="card">
+  <div id="mapEl"></div>
+  <div class="mapbtns">
+    <button id="btnL48">Lower 48</button>
+    <button id="btnAK">Alaska</button>
+    <button id="btnCOS">COS</button>
+  </div>
+  <div class="mapnote" id="mapnote"></div>
+</div>
+
+<div id="deckPanel"></div>
+<div id="histPanel"></div>
+<div class="stat" id="stat"></div>
+<div id="list"></div>
+
+<footer>
+Base data: ATBD (PMS 507); AUS/OCF/PGD coordinates backfilled from FAA data. Aircraft positions: community ADS-B, fetched through this app’s own proxy (adsb.one, fallback adsb.lol / adsb.fi) — coverage gaps occur at low altitude and remote fields; a tanker can blink off receivers mid-mission. Fire points: NIFC WFIGS Current Incident Locations, sourced from IRWIN (interagency system of record); each incident carries its authoritative IRWIN ID, official size, containment, and discovery date. Fire <b>attachment</b> (which tanker is working which fire) remains <b>inferred from proximity and dwell</b>, not from the resource order — IROC/dispatch remains the system of record for tasking. Basemaps © OpenStreetMap contributors / Esri. Solar times (sunrise, sunset, pumpkin = sunset+30, civil twilight, and the SR+30 / SS−30 dispatch window) are computed locally from each location's coordinates and today's date using the NOAA solar algorithm. They are <b>official solar clock times only — not terrain-corrected</b>; canyons and ridgelines go into effective shadow before calculated sunset, so treat these as the outer limit, not a guarantee of usable light. Situational-awareness planning aid only. Not for navigation or operational dispatch decisions.
+</footer>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

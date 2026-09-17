@@ -1,0 +1,1550 @@
+import L from "leaflet";
+import basesJson from "./data/bases.json";
+import fleetJson from "./data/fleet.json";
+import type { Base, RankedBase, Tail } from "./types";
+import { rankingBriefing, parseShareQuery, shareQuery } from "./lib/briefing";
+import { ETE_ALLOW_MIN, ETE_MODELS, ETE_SRC } from "./lib/ete";
+import { angDiff, brg, distNM, inAlaskaCoords, nearest } from "./lib/geo";
+import { esc } from "./lib/html";
+import { fmtAge, fmtETE, fmtFireDate, parsePos, shortIrwin } from "./lib/parse";
+import { selfTest } from "./lib/selftest";
+import { fmtClock, solarTimes, untilStr } from "./lib/solar";
+
+export const B = basesJson as Base[];
+export const F = fleetJson as Tail[];
+
+type AcRec = {
+  lat: number | null;
+  lon: number | null;
+  alt: number | "ground" | null;
+  gs: number | null;
+  track: number | null;
+  vr: number | null;
+  age: number;
+  ts: number;
+  call: string;
+};
+
+type Fire = {
+  n: string;
+  ac: number | null;
+  pc: number | null;
+  st: string | null;
+  irwin: string | null;
+  disc: number | string | null;
+  cat: string | null;
+  x: Record<string, unknown>;
+  la: number;
+  lo: number;
+};
+
+type Classif = {
+  code: "nosig" | "base" | "gndoff" | "fire" | "air";
+  label: string;
+  stale?: boolean;
+  persisted?: boolean;
+  base?: Base;
+  fire?: Fire;
+  d?: number;
+  nb?: { item: Base; d: number } | null;
+  nf?: { item: Fire; d: number } | null;
+};
+
+type FleetState = { fl: Tail; a: AcRec | null; c: Classif };
+
+type Dest = {
+  type: "base" | "fire";
+  name: string;
+  code?: string;
+  d: number;
+  la: number;
+  lo: number;
+  irwin?: string | null;
+  onStation?: boolean;
+  lowConf: boolean;
+  working?: boolean;
+  etaMin?: number;
+  etaLo?: number;
+  etaHi?: number;
+  etaClock?: string;
+  score?: number;
+  close?: number | null;
+  bearOff?: number;
+  lim?: number;
+  confirmed?: boolean;
+};
+
+function $(id: string): HTMLElement {
+  const el = document.getElementById(id);
+  if (!el) throw new Error("missing #" + id);
+  return el;
+}
+
+function runSelfTest() {
+  let fails: string[];
+  try {
+    fails = selfTest(B, F);
+  } catch (e) {
+    fails = ["self-test crashed: " + (e as Error).message];
+  }
+  if (!fails.length) {
+    console.log("%c✓ ATV data self-test passed", "color:#2E7D4F;font-weight:700");
+    return;
+  }
+  console.error("ATV data self-test FAILED:\n- " + fails.join("\n- "));
+  const d = document.createElement("div");
+  d.id = "selfTestBanner";
+  d.style.cssText =
+    "background:#9C1B0F;color:#fff;font:13px/1.4 -apple-system,Segoe UI,Roboto,sans-serif;padding:11px 14px;border-radius:8px;margin:0 0 12px";
+  d.innerHTML =
+    "<b style=\"letter-spacing:.04em\">⚠ DATA INTEGRITY CHECK FAILED — " +
+    fails.length +
+    " issue" +
+    (fails.length > 1 ? "s" : "") +
+    "</b>" +
+    '<div style="margin-top:6px;font-family:ui-monospace,Consolas,monospace;font-size:12px;opacity:.95">' +
+    fails.map((f) => "• " + esc(f)).join("<br>") +
+    "</div>" +
+    '<div style="margin-top:7px;font-size:11.5px;opacity:.85">The base/aircraft data may have been altered. Rankings and ETAs below may be wrong. Compare against your last known-good copy before trusting output.</div>';
+  document.body.insertBefore(d, document.body.firstChild);
+}
+
+const DEST_MAX_NM = 700,
+  DEST_MIN_GS = 80;
+const ROUTE_FACTOR = 1.15;
+const SPD_MIN = 140,
+  SPD_MAX = 320;
+const APPROACH_SPD = 150;
+const CLOSE_LOOKBACK_S = 240;
+const CLOSE_MIN_NM = 0.8;
+function devLimit(d: number) {
+  return d <= 100 ? 22 : d <= 300 ? 12 : 6;
+}
+
+type Sample = [number, number, number, number | null, number | null];
+let samples: Record<string, Sample[]> = {};
+try {
+  const s = localStorage.getItem("tb_samples");
+  if (s) samples = JSON.parse(s) || {};
+} catch {
+  /* ignore quota / private mode */
+}
+
+function vtrend(a: AcRec, hex: string) {
+  if (typeof a.vr === "number") {
+    if (a.vr > 250) return 1;
+    if (a.vr < -250) return -1;
+    return 0;
+  }
+  const arr = samples[hex] || [];
+  if (arr.length < 2) return 0;
+  const now = Date.now() / 1000;
+  let past: Sample | null = null;
+  for (let i = arr.length - 1; i >= 0; i--) {
+    if (now - arr[i][0] >= 90) {
+      past = arr[i];
+      break;
+    }
+  }
+  const cur = arr[arr.length - 1];
+  if (!past || past[3] == null || cur[3] == null || past[3] < 0 || cur[3] < 0) return 0;
+  const dz = cur[3] - past[3];
+  return dz > 400 ? 1 : dz < -400 ? -1 : 0;
+}
+
+function closingNM(hex: string, tla: number, tlo: number, curLat: number, curLon: number) {
+  const arr = samples[hex] || [];
+  if (arr.length < 2) return null;
+  const now = Date.now() / 1000;
+  let past: Sample | null = null;
+  for (let i = arr.length - 1; i >= 0; i--) {
+    if (now - arr[i][0] >= 45 && now - arr[i][0] <= CLOSE_LOOKBACK_S) {
+      past = arr[i];
+      break;
+    }
+  }
+  if (!past) return null;
+  return distNM(past[1], past[2], tla, tlo) - distNM(curLat, curLon, tla, tlo);
+}
+
+const ONSTA_GS = 215,
+  ONSTA_ALT_FT = 9000,
+  ONSTA_NM = 8;
+function onStation(a: AcRec, hex: string) {
+  if (!a || a.lat == null || a.lon == null) return null;
+  const nf = fires.length ? nearest(a.lat, a.lon, fires, (f) => f.la, (f) => f.lo) : null;
+  if (!nf || nf.d > ONSTA_NM) return null;
+  const ft = fireTrack[hex];
+  if (ft && ft.fire === nf.item.n && (ft.min >= WORK_FAST_MIN || ft.turn >= WORK_TURN)) return nf;
+  const slow = typeof a.gs === "number" && a.gs <= ONSTA_GS;
+  const alt = typeof a.alt === "number" ? a.alt : null;
+  const low = alt == null ? true : alt <= ONSTA_ALT_FT;
+  if (slow && low && nf.d <= ONSTA_NM) return nf;
+  return null;
+}
+
+function destETA(a: AcRec, fl: Tail, hex: string): Dest | null {
+  if (!a || a.lat == null || a.lon == null || a.alt === "ground") return null;
+  if (rampParked(a, hex)) return null;
+  const os = onStation(a, hex);
+  if (os)
+    return {
+      type: "fire",
+      name: os.item.n,
+      d: os.d,
+      la: os.item.la,
+      lo: os.item.lo,
+      onStation: true,
+      irwin: os.item.irwin,
+      lowConf: false,
+      working: true,
+    };
+  if (typeof a.track !== "number" || typeof a.gs !== "number" || a.gs < DEST_MIN_GS) return null;
+  const vt = vtrend(a, hex);
+  const cands: Dest[] = [];
+  for (const b of B) {
+    if (fl && (fl.v ? !b.v : !b.l)) continue;
+    const d = distNM(a.lat, a.lon, b.la, b.lo);
+    if (d < 3 || d > DEST_MAX_NM) continue;
+    cands.push({ type: "base", name: b.n, code: b.c, d, la: b.la, lo: b.lo, lowConf: false });
+  }
+  for (const f of fires) {
+    const d = distNM(a.lat, a.lon, f.la, f.lo);
+    if (d < 3 || d > DEST_MAX_NM) continue;
+    cands.push({ type: "fire", name: f.n, d, la: f.la, lo: f.lo, irwin: f.irwin, lowConf: false });
+  }
+  if (!cands.length) return null;
+
+  let best: Dest | null = null;
+  for (const c of cands) {
+    const bearOff = angDiff(a.track, brg(a.lat, a.lon, c.la, c.lo));
+    const lim = devLimit(c.d);
+    if (bearOff > lim * 1.6) continue;
+    const close = closingNM(hex, c.la, c.lo, a.lat, a.lon);
+    if (c.d > 60 && !(close != null && close >= CLOSE_MIN_NM)) continue;
+    let s = 0;
+    s += Math.max(0, 1 - bearOff / lim) * 2;
+    if (close != null) {
+      if (close >= CLOSE_MIN_NM) s += 3;
+      else if (close <= -CLOSE_MIN_NM) s -= 4;
+    }
+    if (c.type === "base") s += vt < 0 ? 1.2 : vt > 0 ? -0.8 : 0;
+    if (c.type === "fire") s += vt > 0 ? 1.0 : vt < 0 ? -0.6 : 0;
+    s += Math.max(0, 1 - c.d / DEST_MAX_NM) * 0.5;
+    const confirmed = close != null && close >= CLOSE_MIN_NM && bearOff <= lim;
+    if (!best || s > (best.score || 0))
+      best = { ...c, score: s, close, bearOff, lim, confirmed };
+  }
+  if (!best) return null;
+
+  const routed = best.d * ROUTE_FACTOR;
+  let spd = Math.min(SPD_MAX, Math.max(SPD_MIN, a.gs));
+  if (best.type === "base" && vt < 0 && best.d < 40) spd = Math.min(spd, APPROACH_SPD);
+  const min = (routed / spd) * 60;
+  best.etaMin = Math.round(min);
+  best.etaLo = Math.max(1, Math.round(min * 0.85));
+  best.etaHi = Math.round(min * 1.2);
+  best.etaClock = new Date(Date.now() + min * 60000).toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  best.lowConf = !best.confirmed;
+  return best;
+}
+
+let mode: "finder" | "fleet" = "finder";
+let eteOpen = new Set<string>(),
+  eteProfile: "fire" | "repo" = "fire";
+let fire: [number, number] | null = null,
+  fireName: string | null = null,
+  cls: "L" | "V" = "L",
+  reqHL = false,
+  reqFL = false,
+  reqM = false,
+  showAll = false;
+let ac: Record<string, AcRec> = {},
+  fires: Fire[] = [],
+  lastUpdate: number | null = null,
+  lastFireUpdate = 0,
+  selHex: string | null = null,
+  selBase: string | null = null,
+  timer: ReturnType<typeof setInterval> | null = null;
+let acStale = false,
+  acSource = "",
+  lastRanked: RankedBase[] = [];
+let lastFeedMsg = "";
+
+const AT_BASE_NM = 3,
+  WORKING_NM = 10,
+  STALE_S = 600;
+const RAMP_NM = 1.6,
+  RAMP_GS = 40,
+  RAMP_STALE_S = 180,
+  RAMP_STILL_NM = 0.4;
+
+function rampParked(a: AcRec, hex: string) {
+  if (a == null || a.lat == null || a.lon == null) return null;
+  const nb = nearest(a.lat, a.lon, B, (b) => b.la, (b) => b.lo);
+  if (!nb || nb.d > RAMP_NM) return null;
+  if (typeof a.gs !== "number" || a.gs <= RAMP_GS) return nb;
+  const arr = (hex && samples[hex]) || [];
+  if (arr.length >= 2) {
+    const now = Date.now() / 1000;
+    let past: Sample | null = null;
+    for (let i = arr.length - 1; i >= 0; i--) {
+      if (now - arr[i][0] >= 45 && now - arr[i][0] <= RAMP_STALE_S) {
+        past = arr[i];
+        break;
+      }
+    }
+    if (past) {
+      const moved = distNM(past[1], past[2], a.lat, a.lon);
+      if (moved < RAMP_STILL_NM) return nb;
+    }
+  }
+  return null;
+}
+
+const WORK_MIN = 6,
+  WORK_FAST_MIN = 3,
+  WORK_TURN = 120,
+  WORK_GRACE_MS = 120000;
+const fireTrack: Record<
+  string,
+  { fire: string; min: number; turn: number; lastTrk: number | null; lastNear: number; lastPoll: number }
+> = {};
+
+function updateFireDwell() {
+  const now = Date.now();
+  for (const fl of F) {
+    const a = ac[fl.h],
+      k = fl.h,
+      ft = fireTrack[k];
+    if (!a || a.lat == null || a.lon == null || a.alt === "ground" || (now - a.ts) / 1000 + (a.age || 0) > STALE_S) {
+      if (ft && now - ft.lastNear > WORK_GRACE_MS) delete fireTrack[k];
+      continue;
+    }
+    if (ft && ft.lastPoll === a.ts) continue;
+    if (rampParked(a, k)) {
+      if (ft) {
+        if (now - ft.lastNear > WORK_GRACE_MS) delete fireTrack[k];
+        else ft.lastPoll = a.ts;
+      }
+      continue;
+    }
+    const moving = typeof a.gs === "number" ? a.gs >= RAMP_GS : true;
+    const nf = fires.length ? nearest(a.lat, a.lon, fires, (f) => f.la, (f) => f.lo) : null;
+    if (nf && nf.d <= WORKING_NM && moving) {
+      if (!ft || ft.fire !== nf.item.n) {
+        fireTrack[k] = {
+          fire: nf.item.n,
+          min: 0,
+          turn: 0,
+          lastTrk: typeof a.track === "number" ? a.track : null,
+          lastNear: now,
+          lastPoll: a.ts,
+        };
+      } else {
+        ft.min += Math.min(Math.max((a.ts - ft.lastPoll) / 60000, 0), 1.5);
+        if (typeof a.track === "number" && ft.lastTrk != null)
+          ft.turn += Math.min(angDiff(a.track, ft.lastTrk), 40);
+        if (typeof a.track === "number") ft.lastTrk = a.track;
+        ft.lastNear = now;
+        ft.lastPoll = a.ts;
+      }
+    } else if (ft) {
+      if (now - ft.lastNear > WORK_GRACE_MS) delete fireTrack[k];
+      else ft.lastPoll = a.ts;
+    }
+  }
+}
+function isWorking(k: string) {
+  const e = fireTrack[k];
+  return !!e && (e.min >= WORK_MIN || (e.min >= WORK_FAST_MIN && e.turn >= WORK_TURN));
+}
+
+function classify(a: AcRec | null, hex: string): Classif {
+  if (!a || a.lat == null || a.lon == null) return { code: "nosig", label: "No signal" };
+  if (a.age > STALE_S) return { code: "nosig", label: "Signal lost " + fmtAge(a.age) + " ago", stale: true };
+  if (a.alt === "ground") {
+    const nb = nearest(a.lat, a.lon, B, (b) => b.la, (b) => b.lo);
+    if (nb && nb.d <= AT_BASE_NM) return { code: "base", label: "At " + nb.item.n, base: nb.item };
+    return { code: "gndoff", label: "On ground — off base", nb };
+  }
+  const rp = rampParked(a, hex);
+  if (rp) return { code: "base", label: "At " + rp.item.n + " (on ramp)", base: rp.item };
+  if (fires.length) {
+    const nf = nearest(a.lat, a.lon, fires, (f) => f.la, (f) => f.lo);
+    if (nf && nf.d <= WORKING_NM && hex && isWorking(hex))
+      return { code: "fire", label: "Working " + fireTrack[hex].fire, fire: nf.item, d: nf.d };
+    const nb = nearest(a.lat, a.lon, B, (b) => b.la, (b) => b.lo);
+    return { code: "air", label: "Airborne", nf, nb };
+  }
+  const nb = nearest(a.lat, a.lon, B, (b) => b.la, (b) => b.lo);
+  return { code: "air", label: "Airborne", nb };
+}
+
+async function pollAircraft() {
+  try {
+    const c = new AbortController();
+    const to = setTimeout(() => c.abort(), 12000);
+    const r = await fetch("/api/aircraft", { cache: "no-store", signal: c.signal }).finally(() =>
+      clearTimeout(to),
+    );
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const j = await r.json();
+    if (!j || !Array.isArray(j.ac)) throw new Error("bad payload");
+    const now = Date.now();
+    const seenHex = new Set<string>();
+    for (const rec of j.ac || []) {
+      const h = (rec.hex || "").toLowerCase();
+      seenHex.add(h);
+      ac[h] = {
+        lat: rec.lat ?? null,
+        lon: rec.lon ?? null,
+        alt: rec.alt_baro != null ? rec.alt_baro : null,
+        gs: rec.gs ?? null,
+        track: rec.track ?? null,
+        vr: rec.baro_rate != null ? rec.baro_rate : rec.geom_rate != null ? rec.geom_rate : null,
+        age: rec.seen_pos != null ? rec.seen_pos : rec.seen ?? 0,
+        ts: now,
+        call: (rec.flight || "").trim(),
+      };
+      recSample(h, ac[h]);
+    }
+    for (const h in ac) {
+      if (!seenHex.has(h)) ac[h].age = (now - ac[h].ts) / 1000 + (ac[h].age || 0);
+    }
+    lastUpdate = now;
+    acStale = !!j.stale;
+    acSource = j.source || "";
+    return { ok: true, stale: !!j.stale, count: (j.ac || []).length };
+  } catch {
+    return { ok: false, stale: acStale, count: 0 };
+  }
+}
+
+async function pollFires() {
+  try {
+    const c = new AbortController();
+    const to = setTimeout(() => c.abort(), 18000);
+    const r = await fetch("/api/fires", { cache: "no-store", signal: c.signal }).finally(() =>
+      clearTimeout(to),
+    );
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const j = await r.json();
+    if (!j.features) throw new Error("no features");
+    fires = j.features
+      .filter((f: { geometry?: { x: number; y: number } }) => f.geometry)
+      .map((f: { attributes?: Record<string, unknown>; geometry: { x: number; y: number } }) => {
+        const at = f.attributes || {};
+        const pick = (...keys: string[]) => {
+          for (const k of keys) {
+            if (at[k] != null) return at[k];
+          }
+          return null;
+        };
+        return {
+          n: (pick("IncidentName", "poly_IncidentName") as string) || "Unnamed",
+          ac: pick("IncidentSize", "attr_IncidentSize") as number | null,
+          pc: pick("PercentContained", "attr_PercentContained") as number | null,
+          st: pick("POOState", "attr_POOState") as string | null,
+          irwin: pick("IrwinID", "IrwinId", "attr_IrwinID") as string | null,
+          disc: pick("FireDiscoveryDateTime", "attr_FireDiscoveryDateTime") as number | string | null,
+          cat: pick("IncidentTypeCategory", "attr_IncidentTypeCategory") as string | null,
+          x: at,
+          la: f.geometry.y,
+          lo: f.geometry.x,
+        } satisfies Fire;
+      });
+    lastFireUpdate = Date.now();
+    return { ok: true, stale: !!j.stale, count: fires.length };
+  } catch {
+    return { ok: false, stale: false, count: fires.length };
+  }
+}
+
+async function refresh() {
+  const errEl = $("fleetErr");
+  const needFires = Date.now() - lastFireUpdate > 5 * 60 * 1000;
+  const [a, f] = await Promise.all([pollAircraft(), needFires ? pollFires() : Promise.resolve({ ok: true, stale: false, count: fires.length })]);
+  updateFireDwell();
+  let msg = "";
+  if (!a.ok && !lastUpdate)
+    msg +=
+      '<div class="err">Aircraft feed unreachable (adsb.one / adsb.lol / adsb.fi via this app’s proxy). Rankings still work. Try Refresh; if it stays down, ADS-B public APIs may be rate-limiting.</div>';
+  else if (!a.ok && lastUpdate)
+    msg +=
+      `<div class="stalewarn">Aircraft feed missed this poll — holding last positions from ${new Date(lastUpdate).toLocaleTimeString()}. Board will recover on the next good cycle.</div>`;
+  else if (a.ok && a.stale)
+    msg +=
+      `<div class="stalewarn">ADS-B providers are failing; showing last good snapshot${acSource ? " from " + esc(acSource) : ""} (${fmtAge((Date.now() - (lastUpdate || Date.now())) / 1000)} old). Treat positions as delayed.</div>`;
+  if (!f.ok && !fires.length)
+    msg +=
+      '<div class="err">NIFC fire feed unreachable — fire attachment can’t be inferred until it loads. Base ranking from a pasted coordinate still works.</div>';
+  else if (!f.ok)
+    msg +=
+      '<div class="stalewarn">NIFC fire feed missed this refresh — holding the last incident list. New starts will not appear until it recovers.</div>';
+  lastFeedMsg = msg;
+  errEl.innerHTML = msg;
+  render();
+}
+
+let map: L.Map | null = null,
+  gBases: L.LayerGroup | null = null,
+  gFires: L.LayerGroup | null = null,
+  gAc: L.LayerGroup | null = null,
+  gHl: L.LayerGroup | null = null,
+  gPos: L.LayerGroup | null = null,
+  gHist: L.LayerGroup | null = null,
+  mapReady = false;
+
+function initMap() {
+  const el = $("mapEl");
+  try {
+    map = L.map("mapEl", { worldCopyJump: true, zoomSnap: 0.5 }).setView([39.5, -98.5], 4);
+  } catch {
+    el.innerHTML =
+      '<div class="empty">Basemap library couldn’t load. Rankings, lists, and coordinate entry below still work.</div>';
+    return;
+  }
+  const topo = L.tileLayer(
+    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+    { maxZoom: 18, attribution: "Esri, USGS" },
+  );
+  const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: "© OpenStreetMap contributors",
+  });
+  const sat = L.tileLayer(
+    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+    { maxZoom: 18, attribution: "Esri, Maxar" },
+  );
+  topo.addTo(map);
+  L.control.layers({ Terrain: topo, Streets: osm, Satellite: sat }, undefined, { position: "topright" }).addTo(map);
+  gFires = L.layerGroup().addTo(map);
+  gHl = L.layerGroup().addTo(map);
+  gBases = L.layerGroup().addTo(map);
+  gAc = L.layerGroup().addTo(map);
+  gPos = L.layerGroup().addTo(map);
+  gHist = L.layerGroup().addTo(map);
+  map.on("click", (e: L.LeafletMouseEvent) => {
+    if (mode !== "finder") return;
+    fire = [+e.latlng.lat.toFixed(4), +e.latlng.lng.toFixed(4)];
+    fireName = null;
+    ($("pos") as HTMLInputElement).value = fire[0] + ", " + fire[1];
+    render();
+  });
+  map.on("moveend", updateFireLabels);
+  map.getContainer().addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement).closest("[data-rankfire]") as HTMLElement | null;
+    if (!btn) return;
+    const fr = fires.find((f) => fireKey(f) === btn.dataset.rankfire);
+    if (!fr) return;
+    mode = "finder";
+    setModeUI();
+    fire = [+fr.la.toFixed(4), +fr.lo.toFixed(4)];
+    fireName = fr.n;
+    ($("pos") as HTMLInputElement).value = fire[0] + ", " + fire[1];
+    render();
+    openFirePopup(fr);
+  });
+  mapReady = true;
+}
+
+function fireXIcon() {
+  return L.divIcon({
+    className: "",
+    iconSize: [26, 26],
+    iconAnchor: [13, 13],
+    html: `<svg class="acic" viewBox="0 0 26 26" width="26" height="26">
+     <circle cx="13" cy="13" r="11" fill="none" stroke="#DD4A26" stroke-width="1.6" opacity=".6"/>
+     <path d="M7,7 L19,19 M7,19 L19,7" stroke="#DD4A26" stroke-width="3" stroke-linecap="round"/></svg>`,
+  });
+}
+function acIcon(col: string, rot: number, sel: boolean, stale: boolean | "dim") {
+  const op = stale === "dim" ? 0.7 : stale ? 0.45 : 1;
+  return L.divIcon({
+    className: "",
+    iconSize: [26, 26],
+    iconAnchor: [13, 13],
+    html: `<svg class="acic" viewBox="-13 -13 26 26" width="26" height="26" style="opacity:${op}">
+     ${sel ? '<circle r="12" fill="none" stroke="#16232E" stroke-width="2"/>' : ""}
+     <g transform="rotate(${rot})"><path d="M0,-9 L6,8 L0,4.6 L-6,8 Z" fill="${col}" stroke="#fff" stroke-width="1.1"/></g></svg>`,
+  });
+}
+
+const FIRE_LABEL_MAX = 15;
+let gFireLbl: L.LayerGroup | null = null;
+function updateFireLabels() {
+  if (!mapReady || !map) return;
+  if (!gFireLbl) gFireLbl = L.layerGroup().addTo(map);
+  gFireLbl.clearLayers();
+  const bb = map.getBounds();
+  const vis = fires.filter((fr) => bb.contains([fr.la, fr.lo]));
+  if (!vis.length || vis.length > FIRE_LABEL_MAX) return;
+  for (const fr of vis) {
+    L.marker([fr.la, fr.lo], {
+      interactive: false,
+      keyboard: false,
+      icon: L.divIcon({ className: "firelbl", iconSize: [0, 0], html: `<span>${esc(fr.n)}</span>` }),
+    }).addTo(gFireLbl);
+  }
+}
+function fireKey(fr: Fire) {
+  return fr.irwin || `${fr.n}|${fr.la.toFixed(4)}|${fr.lo.toFixed(4)}`;
+}
+function fireInfoHTML(fr: Fire) {
+  const x = fr.x || {};
+  const v = (k: string) => {
+    const t = x[k];
+    return t == null || t === "" ? null : t;
+  };
+  const dt = (k: string) => {
+    const t = v(k);
+    if (t == null) return null;
+    const ms = typeof t === "number" ? t : Date.parse(String(t));
+    return isNaN(ms) ? null : new Date(ms);
+  };
+  const when = (d: Date | null) =>
+    d ? `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${fmtClock(d)}` : null;
+  const rows: string[] = [];
+  const add = (k: string, val: string | null | undefined) => {
+    if (val != null && val !== "") rows.push(`<dt>${k}</dt><dd>${val}</dd>`);
+  };
+  const sun = solarTimes(fr.la, fr.lo);
+  const pk = sun.sunset ? new Date(sun.sunset.getTime() + 30 * 60000) : null;
+  const place = [v("POOCity"), v("POOCounty") ? String(v("POOCounty")) + " Co." : null, fr.st ? String(fr.st).replace(/^US-/, "") : null]
+    .filter(Boolean)
+    .map((t) => esc(String(t)))
+    .join(", ");
+  const nb = nearest(fr.la, fr.lo, B, (b) => b.la, (b) => b.lo);
+  const nbV = nearest(fr.la, fr.lo, B.filter((b) => b.v), (b) => b.la, (b) => b.lo);
+  add("Size", fr.ac != null ? Math.round(fr.ac).toLocaleString() + " ac" : "Not yet reported");
+  add("Contained", fr.pc != null ? Math.round(fr.pc) + "%" : null);
+  add("Contained on", when(dt("ContainmentDateTime")));
+  add("Controlled on", when(dt("ControlDateTime")));
+  add("Discovered", fr.disc ? when(dt("FireDiscoveryDateTime")) || fmtFireDate(fr.disc) : null);
+  add("Discovery size", v("DiscoveryAcres") != null ? (+(v("DiscoveryAcres") as number)).toLocaleString() + " ac" : null);
+  add("Complexity", esc(String(v("IncidentComplexityLevel") || v("FireMgmtComplexity") || "")) || null);
+  add("Team", v("IncidentManagementOrganization") ? esc(String(v("IncidentManagementOrganization"))) : null);
+  add("Personnel", v("TotalIncidentPersonnel") != null ? (+(v("TotalIncidentPersonnel") as number)).toLocaleString() : null);
+  add("Behavior", v("FireBehaviorGeneral") ? esc(String(v("FireBehaviorGeneral"))) : null);
+  add("Fuels", [v("PredominantFuelGroup"), v("PrimaryFuelModel")].filter(Boolean).map((t) => esc(String(t))).join(" · ") || null);
+  add("Cause", [v("FireCauseGeneral"), v("FireCause")].filter(Boolean).map((t) => esc(String(t))).join(" · ") || null);
+  add("Protecting", [v("POOProtectingAgency"), v("POOProtectingUnit")].filter(Boolean).map((t) => esc(String(t))).join(" · ") || null);
+  add("Jurisdiction", v("POOJurisdictionalAgency") ? esc(String(v("POOJurisdictionalAgency"))) : null);
+  add("Landowner", v("POOLandownerKind") ? esc(String(v("POOLandownerKind"))) : null);
+  add("GACC", v("GACC") ? esc(String(v("GACC"))) : null);
+  add("Dispatch", v("POODispatchCenterID") ? esc(String(v("POODispatchCenterID"))) : null);
+  add("Est. cost", v("EstimatedCostToDate") != null ? "$" + Math.round(+(v("EstimatedCostToDate") as number)).toLocaleString() : null);
+  if (nb) add("Nearest base", `${nb.item.c} · DTF ${Math.round(nb.d)} NM`);
+  if (nbV && nbV.item && nb && nbV.item.c !== nb.item.c)
+    add("Nearest VLAT base", `${nbV.item.c} · DTF ${Math.round(nbV.d)} NM`);
+  if (mode === "fleet" && lastUpdate) {
+    const k = fireKey(fr);
+    const on = fleetStates()
+      .filter((s) => s.c.code === "fire" && s.c.fire && fireKey(s.c.fire) === k)
+      .map((s) => s.fl.id);
+    add("Tankers on it", on.length ? on.join(", ") : "None detected");
+  }
+  add("Location", `<span class="fpmono">${fr.la.toFixed(4)}, ${fr.lo.toFixed(4)}</span>`);
+  add("Fire code", v("FireCode") ? `<span class="fpmono">${esc(String(v("FireCode")))}</span>` : "Not assigned");
+  {
+    const jc = v("FSJobCode"),
+      fc = v("FireCode"),
+      ov = v("FSOverrideCode");
+    let fin: string | null = null;
+    if (jc && fc)
+      fin = `<span class="fpmono">${esc(String(jc).trim() + String(fc).trim())}${ov ? ` (${esc(String(ov).trim())})` : ""}</span>${ov ? "" : ' <span style="color:var(--muted);font-weight:400">no override listed</span>'}`;
+    else if (fc) fin = '<span style="color:var(--muted);font-weight:400">Not listed in feed</span>';
+    add("FS job code", fin);
+  }
+  add("Fire ID", v("UniqueFireIdentifier") ? `<span class="fpmono">${esc(String(v("UniqueFireIdentifier")))}</span>` : null);
+  add("IRWIN", fr.irwin ? `<span class="fpmono">${esc(String(fr.irwin).replace(/[{}]/g, ""))}</span>` : null);
+  add("209 report", when(dt("ICS209ReportDateTime")));
+  add("Last updated", when(dt("ModifiedOnDateTime_dt")));
+  const pu = pk ? untilStr(pk) : "";
+  return `<div class="fp">
+    <h4>${esc(fr.n)}</h4>
+    <div class="fpsub">${place || "Location details not reported"}${v("CpxName") ? ` · ${esc(String(v("CpxName")))}` : ""}</div>
+    ${sun.sunset ? `<div class="fpsun">Sunset ${fmtClock(sun.sunset)} · Pumpkin ${fmtClock(pk)}${pu && pu !== "passed" ? ` <span>(${pu})</span>` : ""}</div>` : ""}
+    ${v("IncidentShortDescription") ? `<div class="fpdesc">${esc(String(v("IncidentShortDescription")))}</div>` : ""}
+    <dl>${rows.join("")}</dl>
+    ${mode === "finder" ? `<div class="fpsub">Bases below are ranked from this fire.</div>` : `<button class="fpbtn" data-rankfire="${esc(fireKey(fr))}">Rank bases from this fire</button>`}
+  </div>`;
+}
+let firePopup: L.Popup | null = null,
+  firePopupKey: string | null = null;
+function openFirePopup(fr: Fire) {
+  if (!mapReady || !map) return;
+  firePopupKey = fireKey(fr);
+  const narrow = map.getSize().x < 520;
+  firePopup = L.popup({
+    className: "firepop",
+    maxWidth: narrow ? 250 : 300,
+    autoPanPaddingTopLeft: [10, 56],
+    autoPanPaddingBottomRight: [10, 12],
+  })
+    .setLatLng([fr.la, fr.lo])
+    .setContent(fireInfoHTML(fr))
+    .openOn(map);
+  firePopup.on("remove", () => {
+    firePopupKey = null;
+  });
+}
+function drawMap(finderResults: RankedBase[] | null) {
+  if (!mapReady || !map || !gBases || !gFires || !gAc || !gHl || !gPos) return;
+  gBases.clearLayers();
+  gFires.clearLayers();
+  gAc.clearLayers();
+  gHl.clearLayers();
+  gPos.clearLayers();
+  for (const fr of fires) {
+    const sz = fr.ac || 0;
+    const rad = sz >= 10000 ? 6.5 : sz >= 1000 ? 5 : sz >= 100 ? 4 : 2.5;
+    const fst = solarTimes(fr.la, fr.lo);
+    const solLine = `<br><span style="font-size:10px;color:#B2360F">🎃 ${fmtClock(fst.pumpkin)}${untilStr(fst.pumpkin) ? " (" + untilStr(fst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SS ${fmtClock(fst.sunset)} · arrive by ${fmtClock(fst.arrivalCutoff)}</span>`;
+    const fm = L.circleMarker([fr.la, fr.lo], {
+      radius: rad,
+      color: "#B2360F",
+      weight: 1,
+      fillColor: "#E8906F",
+      fillOpacity: 0.85,
+    });
+    if (!L.Browser.mobile)
+      fm.bindTooltip(
+        `${esc(fr.n)} · ${fr.ac != null ? Math.round(fr.ac).toLocaleString() + " ac" : "size not yet reported"}${fr.pc != null ? " · " + Math.round(fr.pc) + "% cont." : ""}${fr.st ? " · " + esc(fr.st) : ""}${fr.disc ? "<br>Discovered " + fmtFireDate(fr.disc) : ""}${solLine}${fr.irwin ? '<br><span style="font-family:var(--mono);font-size:10px;color:#888">IRWIN ' + esc(shortIrwin(fr.irwin)) + "</span>" : ""}<br><b>Click for full fire info</b>`,
+      );
+    fm.addTo(gFires);
+    fm.on("click", (e) => {
+      L.DomEvent.stopPropagation(e);
+      if (mode === "finder") {
+        fire = [+fr.la.toFixed(4), +fr.lo.toFixed(4)];
+        fireName = fr.n;
+        ($("pos") as HTMLInputElement).value = fire[0] + ", " + fire[1];
+        render();
+      }
+      openFirePopup(fr);
+    });
+  }
+  if (mode === "finder" && fire && fireName) {
+    L.circleMarker(fire, { radius: 10, color: "#DD4A26", weight: 2, fill: false, dashArray: "3 3" }).addTo(gHl);
+  }
+  const top = finderResults ? finderResults.slice(0, shownCount(finderResults)) : [];
+  for (const r of top) {
+    L.circleMarker([r.b.la, r.b.lo], { radius: 11, color: "#DD4A26", weight: 2.5, fill: false }).addTo(gHl);
+  }
+  for (const b of B) {
+    const bst = solarTimes(b.la, b.lo);
+    const m = L.circleMarker([b.la, b.lo], {
+      radius: b.v ? 6 : 5,
+      color: "#fff",
+      weight: 1.4,
+      fillColor: b.v ? "#20558A" : "#8C99A4",
+      fillOpacity: 1,
+    })
+      .bindTooltip(
+        `${esc(b.n)} (${b.c}) — ${b.v ? "VLAT" : "LAT"}${b.hl ? " · hot load" : ""}<br><span style="font-size:10px;color:#B2360F">🎃 ${fmtClock(bst.pumpkin)}${untilStr(bst.pumpkin) ? " (" + untilStr(bst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SR ${fmtClock(bst.sunrise)} · SS ${fmtClock(bst.sunset)}</span>`,
+      )
+      .addTo(gBases);
+    if (selBase === b.c) L.circleMarker([b.la, b.lo], { radius: 12, color: "#16232E", weight: 2.2, fill: false }).addTo(gHl);
+    m.on("click", (e) => {
+      L.DomEvent.stopPropagation(e);
+      selBase = b.c;
+      selHex = null;
+      render();
+      $("deckPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  }
+  if (mode === "fleet") {
+    for (const st of fleetStates()) {
+      const a = st.a;
+      if (!a || a.lat == null || a.lon == null) continue;
+      const col =
+        st.c.code === "fire" ? "#DD4A26" : st.c.code === "base" ? "#20558A" : st.c.code === "air" ? "#B87708" : "#8C99A4";
+      const rot = typeof a.track === "number" ? a.track : 0;
+      const alt = a.alt === "ground" ? "GND" : a.alt != null ? Math.round(a.alt).toLocaleString() + " ft" : "—";
+      const dst = st.c.code === "air" ? destETA(a, st.fl, st.fl.h) : null;
+      const dstTxt = dst
+        ? dst.working
+          ? "<br>🔴 working " +
+            esc(dst.name) +
+            " fire · " +
+            Math.round(dst.d) +
+            " NM" +
+            (dst.irwin ? " · IRWIN " + esc(shortIrwin(dst.irwin)) : "")
+          : "<br>" +
+            (dst.lowConf ? "? " : "→ ") +
+            (dst.type === "base" ? dst.code : esc(dst.name) + " fire") +
+            " · ETA " +
+            dst.etaLo +
+            "–" +
+            dst.etaHi +
+            " min (" +
+            dst.etaClock +
+            ")" +
+            (dst.lowConf ? " · low conf" : "")
+        : "";
+      const m = L.marker([a.lat, a.lon], {
+        icon: acIcon(col, rot, selHex === st.fl.h, st.c.persisted ? "dim" : st.c.stale || st.c.code === "nosig"),
+      })
+        .bindTooltip(
+          `${st.fl.id} · ${st.fl.r} · ${esc(st.fl.t)}<br>${esc(st.c.label)}${st.c.persisted ? " · shut down, last seen " + fmtAge(a.age) + " ago" : " · " + alt + (typeof a.gs === "number" ? " · " + Math.round(a.gs) + " kt" : "")}${dstTxt}`,
+        )
+        .addTo(gAc);
+      m.on("click", (e) => {
+        L.DomEvent.stopPropagation(e);
+        selHex = selHex === st.fl.h ? null : st.fl.h;
+        selBase = null;
+        render();
+      });
+    }
+  }
+  if (mode === "finder" && fire) {
+    L.marker(fire, { icon: fireXIcon() }).addTo(gPos);
+  }
+  $("mapnote").innerHTML =
+    mode === "finder"
+      ? '● <span style="color:var(--blue);font-weight:700">VLAT-capable</span> &nbsp;● <span style="color:#8C99A4;font-weight:700">LAT</span> &nbsp;✕ <span style="color:var(--fire);font-weight:700">fire position</span> — tap the map to set it; tap a base for its ramp.'
+      : '▲ tanker (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;● base &nbsp;· all current wildfires (sized by acreage). Tap a base, aircraft, or fire.';
+  $("mapnote").innerHTML += ` Fire names show when ${FIRE_LABEL_MAX} or fewer fires are in view.`;
+  updateFireLabels();
+  if (firePopupKey && firePopup && map.hasLayer(firePopup)) {
+    const fr = fires.find((f) => fireKey(f) === firePopupKey);
+    if (fr) firePopup.setContent(fireInfoHTML(fr));
+  }
+}
+
+const LG_KEY = "tb_lastGood",
+  LG_MAX_H = 36;
+let lastGood: Record<
+  string,
+  { lat: number; lon: number; ts: number; code: string; baseC: string | null; baseN: string | null }
+> = {};
+try {
+  const s = localStorage.getItem(LG_KEY);
+  if (s) lastGood = JSON.parse(s) || {};
+} catch {
+  /* ignore */
+}
+function saveLG() {
+  try {
+    localStorage.setItem(LG_KEY, JSON.stringify(lastGood));
+  } catch {
+    /* ignore */
+  }
+}
+
+function fleetStates(): FleetState[] {
+  const now = Date.now();
+  return F.map((fl) => {
+    const raw = ac[fl.h];
+    let rec: AcRec | null = raw ? { ...raw, age: raw.age + (now - raw.ts) / 1000 } : null;
+    let c: Classif | null = null;
+    if (rec && rec.age <= STALE_S) {
+      c = classify(rec, fl.h);
+      if (c.code === "base" || c.code === "gndoff") {
+        lastGood[fl.h] = {
+          lat: rec.lat as number,
+          lon: rec.lon as number,
+          ts: now - rec.age * 1000,
+          code: c.code,
+          baseC: c.base ? c.base.c : null,
+          baseN: c.base ? c.base.n : null,
+        };
+        saveLG();
+      } else if (c.code === "fire" || c.code === "air") {
+        if (lastGood[fl.h]) {
+          delete lastGood[fl.h];
+          saveLG();
+        }
+      }
+    } else {
+      const lg = lastGood[fl.h];
+      if (lg && now - lg.ts < LG_MAX_H * 3600 * 1000) {
+        rec = { lat: lg.lat, lon: lg.lon, alt: "ground", gs: 0, track: null, vr: null, age: (now - lg.ts) / 1000, ts: lg.ts, call: "" };
+        c =
+          lg.code === "base" && lg.baseC
+            ? { code: "base", label: "At " + lg.baseN, base: B.find((b) => b.c === lg.baseC), persisted: true }
+            : {
+                code: "gndoff",
+                label: "On ground — off base",
+                persisted: true,
+                nb: nearest(lg.lat, lg.lon, B, (b) => b.la, (b) => b.lo),
+              };
+      }
+    }
+    if (!c) c = classify(rec, fl.h);
+    return { fl, a: rec, c };
+  });
+}
+
+function deckHTML() {
+  if (!selBase) return "";
+  const b = B.find((x) => x.c === selBase);
+  if (!b) return "";
+  const onDeck: FleetState[] = [];
+  const inbound: { st: FleetState; d: number; eta: number | null }[] = [];
+  if (lastUpdate) {
+    for (const st of fleetStates()) {
+      const a = st.a;
+      if (!a || a.lat == null || a.lon == null) continue;
+      if (st.c.code === "base" && st.c.base && st.c.base.c === b.c) onDeck.push(st);
+      else if (a.alt !== "ground" && typeof a.gs === "number" && a.gs > 60 && (st.fl.v ? b.v : b.l)) {
+        const d = distNM(a.lat, a.lon, b.la, b.lo);
+        if (d < 60 && typeof a.track === "number") {
+          const bg = brg(a.lat, a.lon, b.la, b.lo);
+          const diff = Math.abs(((a.track - bg + 540) % 360) - 180);
+          if (diff < 25) inbound.push({ st, d, eta: typeof a.gs === "number" && a.gs > 80 ? Math.round((d / a.gs) * 60) : null });
+        }
+      }
+    }
+  }
+  return `<div class="card"><div class="bname">${esc(b.n)}<span class="code">${b.c}</span></div>
+    <div class="tags">${b.v ? '<span class="t vlat">VLAT</span>' : ""}${b.l ? '<span class="t lat">LAT</span>' : ""}${b.m ? '<span class="t maffs">MAFFS</span>' : ""}${b.hl ? '<span class="t hot">Hot load</span>' : ""}${b.fl ? '<span class="t fnl">Fuel &amp; load</span>' : ""}<span class="t gacc">${b.g}</span></div>
+    <div class="mstats"><span>PITS <b>${b.p || "—"}</b></span><span>PARK <b>${b.pk || "—"}</b></span><span>SIMUL <b>${b.ls || "—"}</b></span><span>OFFLOAD <b>${b.oc || "—"}</b></span></div>
+    ${b.rt ? `<div class="rt">Retardant: <b>${esc(b.rt)}</b></div>` : ""}
+    <div class="meta">${b.rf ? "Ramp " + b.rf + " · " : ""}Dispatch: ${esc(b.d || "—")}</div>
+    <div class="deck"><h4>${lastUpdate ? onDeck.length + " ON RAMP · " : ""}ADS-B ${lastUpdate ? "as of " + new Date(lastUpdate).toLocaleTimeString() : "(no data yet — open Fleet Board or press Refresh)"}</h4>
+    <div class="dl">${onDeck.length ? onDeck.map((s) => `<div>${s.fl.id} · ${s.fl.r} · ${esc(s.fl.t)} · ${s.fl.g.toLocaleString()} gal ${s.c.persisted ? "· shut down, last seen " + fmtAge(s.a!.age) + " ago" : s.c.stale ? "(stale " + fmtAge(s.a!.age) + ")" : ""}</div>`).join("") : "<div>None seen on this ramp. Aircraft that shut down while this board was tracking them are held here automatically — but tankers parked before the board ever saw them will not appear.</div>"}
+    ${inbound.length ? '<div style="margin-top:6px">Possibly inbound: ' + inbound.sort((a, b) => a.d - b.d).map((i) => `${i.st.fl.id} (${Math.round(i.d)} NM${i.eta != null ? ", ETA " + i.eta + " min" : ""})`).join(", ") + "</div>" : ""}</div></div>`;
+}
+
+function filteredBases() {
+  return B.filter((b) => (cls === "V" ? b.v : b.l) && (!reqHL || b.hl) && (!reqFL || b.fl) && (!reqM || b.m));
+}
+function shownCount(res: RankedBase[]) {
+  return showAll ? res.length : Math.min(10, res.length);
+}
+function inAlaska(la: number, lo: number) {
+  const hit = inAlaskaCoords(la, lo);
+  if (hit === "yes") return true;
+  if (hit === "no") return false;
+  return nearest(la, lo, B, (x) => x.la, (x) => x.lo)?.item.g === "AKCC";
+}
+function eteHTML(b: Base, d: number) {
+  const now = Date.now();
+  if (!fire) return "";
+  const sun = solarTimes(fire[0], fire[1]);
+  const ak = inAlaska(fire[0], fire[1]);
+  const off = (t: Date | null, m: number) => (t ? new Date(t.getTime() + m * 60000) : null);
+  const dayStart = ak ? sun.civilStart : off(sun.sunrise, -30);
+  const dayEnd = ak ? sun.civilEnd : off(sun.sunset, 30);
+  const lowAmEnd = off(sun.sunrise, 30),
+    lowPmStart = off(sun.sunset, -30);
+  const repo = eteProfile === "repo";
+  const ramp = lastUpdate ? fleetStates().filter((s) => s.c.code === "base" && s.c.base && s.c.base.c === b.c) : [];
+  const rows = ETE_MODELS.map((m) => {
+    const spd = repo ? (m.repo ?? m.fire) : m.fire;
+    const min = (d / spd) * 60 + ETE_ALLOW_MIN;
+    const ships = m.match ? F.filter((f) => m.match!.test(f.t)) : [];
+    const gal = m.gal || (ships.length ? Math.max(...ships.map((f) => f.g)) : 0);
+    const here = m.match ? ramp.filter((s) => m.match!.test(s.fl.t)).map((s) => s.fl.id) : [];
+    let na = "";
+    if (m.needs === "v" && !b.v) na = "Base not VLAT-rated";
+    if (m.needs === "m" && !b.m) na = "Not a MAFFS base";
+    const arr = new Date(now + min * 60000);
+    let light = "";
+    if (!repo && dayStart && dayEnd) {
+      if (arr < dayStart) {
+        light = `<span class="eteflag">Arrives before ${ak ? "civil dawn" : "sunrise − 30 min"} (${fmtClock(dayStart)}), no drops</span>`;
+      } else if (arr > dayEnd) {
+        light = `<span class="eteflag">Arrives after pumpkin (${fmtClock(dayEnd)}), no drops</span>`;
+      } else if (lowAmEnd && arr < lowAmEnd) {
+        light = `<span class="etewarn">Within 30 min of sunrise, aerial supervision required until ${fmtClock(lowAmEnd)}</span>`;
+      } else if (lowPmStart && arr > lowPmStart) {
+        const left = Math.round((dayEnd.getTime() - arr.getTime()) / 60000);
+        light = `<span class="etewarn">Within 30 min of sunset, aerial supervision required · ${left} min before pumpkin</span>`;
+      }
+    }
+    return { m, spd, min, ships, gal, here, na, arr, light, estSpd: repo && m.repo == null };
+  }).sort((a, c) => +!!a.na - +!!c.na || a.min - c.min);
+  let h = `<div class="ete" id="ete-${b.c}">
+    <div class="etehead">
+      <div class="ttl">${b.c} → ${fireName ? esc(fireName) : "point"} <span>DTF ${Math.round(d)} NM</span></div>
+      <div class="eteseg" role="group" aria-label="Load state">
+        <button data-eteprof="fire" class="${repo ? "" : "on"}" aria-pressed="${!repo}">Loaded</button>
+        <button data-eteprof="repo" class="${repo ? "on" : ""}" aria-pressed="${repo}">Unloaded</button>
+      </div>
+    </div>
+    ${repo ? "" : `<div class="etesun">At the ${fireName ? "fire" : "point"}: <b>Sunset ${fmtClock(sun.sunset)}</b> · <b>Pumpkin ${fmtClock(dayEnd)}</b>${untilStr(dayEnd) && untilStr(dayEnd) !== "passed" ? ` <span>(${untilStr(dayEnd)})</span>` : ""}</div>`}`;
+  for (const r of rows) {
+    const who = r.m.mil
+      ? "Military (MAFFS wings)"
+      : r.ships.length
+        ? `${r.ships.length} on roster · ${r.ships.map((f) => f.id).join(", ")}`
+        : "None on roster";
+    h += `<div class="eterow${r.na ? " na" : ""}">
+      <div class="mdl">${r.m.n}${r.here.map((t) => `<span class="ramp">${t} here</span>`).join("")}</div>
+      <div class="spd">${r.spd} kt${r.estSpd ? "*" : ""}${r.m.sym || ""}<small>${Math.round(r.spd * 1.150779)} mph</small></div>
+      <div class="tm">${fmtETE(r.min)}<small>${r.na ? "—" : (repo ? "arrives " : "over fire ") + fmtClock(r.arr)}</small></div>
+      <div class="sub2">${r.gal ? r.gal.toLocaleString() + " gal · " : ""}${who}${r.na ? ` · <span class="eteflag">${r.na}</span>` : r.light ? " · " + r.light : ""}</div>
+    </div>`;
+  }
+  const restricted = /not approved|prohibited|no federal lat/i.test(b.hz || "");
+  const tips = ETE_MODELS.filter((m) => m.note)
+    .map((m) => ` ${m.sym} ${m.note}`)
+    .join("");
+  h += `${restricted ? '<div class="etenote eteflag">⚠ ATBD remarks restrict some airtankers at this base. Confirm before planning.</div>' : ""}
+    <div class="etenote">Direct distance ÷ published cruise TAS (${ETE_SRC}), plus a flat ${ETE_ALLOW_MIN} min for takeoff, climb, and descent. No wind or routing. Arrival clock assumes wheels-up now. ${repo ? "No light limits shown when unloaded: multi-engine airtankers aren't limited to daylight, and empty ships may fly to bases after daylight hours (PMS 505)." : `Pumpkin is ${ak ? "the end of civil twilight (Alaska rule)" : "sunset + 30 min"}, the last time a drop is allowed (PMS 505). From 30 min before sunset until pumpkin, drops need aerial supervision on scene and crew concurrence; the same applies from 30 min before to 30 min after sunrise (${fmtClock(sun.sunrise)}). Times are for the ${fireName ? "fire" : "selected point"} and are not terrain-corrected.`}${repo && rows.some((r) => r.estSpd) ? " *No unloaded speed published; loaded speed used." : ""}${tips}</div>
+  </div>`;
+  return h;
+}
+
+function rankResults(): RankedBase[] {
+  if (!fire) return [];
+  return filteredBases()
+    .map((b) => ({ b, d: distNM(fire![0], fire![1], b.la, b.lo), br: brg(fire![0], fire![1], b.la, b.lo) }))
+    .sort((a, c) => a.d - c.d);
+}
+
+function renderFinder() {
+  const pool = filteredBases();
+  const stat = $("stat"),
+    list = $("list");
+  if (!fire) {
+    lastRanked = [];
+    stat.innerHTML = `<b>${pool.length}</b> of 67 bases match filters — set a position to rank them.`;
+    list.innerHTML = '<div class="empty">Tap the map or enter coordinates to rank bases by distance.</div>';
+    drawMap(null);
+    return;
+  }
+  const res = rankResults();
+  lastRanked = res;
+  stat.innerHTML = `<b>${res.length}</b> of 67 bases match · ${fireName ? "<b>" + esc(fireName) + "</b> fire at " : "fire at "}<b>${fire[0].toFixed(4)}, ${fire[1].toFixed(4)}</b>`;
+  const n = shownCount(res),
+    maxd = res.length ? res[Math.min(res.length, n) - 1].d : 1;
+  let h = "";
+  res.slice(0, n).forEach((r, i) => {
+    const b = r.b;
+    let deckCt = "";
+    if (lastUpdate) {
+      const ct = fleetStates().filter((s) => s.c.code === "base" && s.c.base && s.c.base.c === b.c).length;
+      if (ct) deckCt = `<span class="t" style="background:#1B2733;color:#fff">${ct} ON RAMP</span>`;
+    }
+    h += `<div class="row">
+      <div class="dme"><div class="nm">${Math.round(r.d)}</div><div class="u">DTF NM · #${i + 1}</div>
+        <div class="brg">${String(Math.round(r.br)).padStart(3, "0")}°T</div>
+        <div class="rbar"><i style="width:${Math.max(6, (r.d / maxd) * 100).toFixed(0)}%"></i></div></div>
+      <div class="bmain">
+        <div class="bname">${esc(b.n)}<span class="code">${b.c}</span></div>
+        <div class="tags">${b.v ? '<span class="t vlat">VLAT</span>' : ""}${b.l ? '<span class="t lat">LAT</span>' : ""}${b.m ? '<span class="t maffs">MAFFS</span>' : ""}${b.hl ? '<span class="t hot">Hot load</span>' : ""}${b.fl ? '<span class="t fnl">Fuel &amp; load</span>' : ""}<span class="t gacc">${b.g}</span>${b.bf ? '<span class="t bf">FAA coords</span>' : ""}${deckCt}</div>
+        <div class="mstats"><span>PITS <b>${b.p || "—"}</b></span><span>PARK <b>${b.pk || "—"}</b></span><span>SIMUL <b>${b.ls || "—"}</b></span><span>OFFLOAD <b>${b.oc || "—"}</b></span><span>ELEV <b>${b.el ?? "—"}</b></span></div>
+        ${b.rt ? `<div class="rt">Retardant: <b>${esc(b.rt)}</b></div>` : '<div class="rt" style="color:var(--muted)">Retardant: not listed in ATBD</div>'}
+        <div class="meta">${b.rf ? "Ramp " + b.rf + " · " : ""}Dispatch: ${esc(b.d || "—")}</div>
+        ${b.hz ? `<div class="hz">⚠ ${esc(b.hz)}</div>` : ""}
+        <button class="etebtn" data-ete="${b.c}" aria-expanded="${eteOpen.has(b.c)}" aria-controls="ete-${b.c}">${eteOpen.has(b.c) ? "Hide ETE" : "ETE by tanker"}</button>
+      </div>${eteOpen.has(b.c) ? eteHTML(b, r.d) : ""}</div>`;
+  });
+  if (res.length > n) h += `<button class="more" id="moreBtn">Show all ${res.length} bases</button>`;
+  else if (showAll && res.length > 10) h += `<button class="more" id="moreBtn">Show top 10 only</button>`;
+  list.innerHTML = h;
+  const mb = document.getElementById("moreBtn");
+  if (mb)
+    mb.onclick = () => {
+      showAll = !showAll;
+      render();
+    };
+  drawMap(res);
+}
+
+const PRI: Record<Classif["code"], number> = { fire: 0, air: 1, gndoff: 2, base: 3, nosig: 4 };
+function renderFleet() {
+  const states = fleetStates();
+  const cts = { fire: 0, base: 0, air: 0, gndoff: 0, nosig: 0 };
+  states.forEach((s) => {
+    cts[s.c.code]++;
+  });
+  $("counts").innerHTML = `<span class="cnt fire"><b>${cts.fire}</b> on fires</span>
+     <span class="cnt air"><b>${cts.air + cts.gndoff}</b> airborne/off-base</span>
+     <span class="cnt base"><b>${cts.base}</b> at bases</span>
+     <span class="cnt"><b>${cts.nosig}</b> no signal</span>`;
+  $("upd").textContent = lastUpdate
+    ? "Updated " +
+      new Date(lastUpdate).toLocaleTimeString() +
+      " · fires " +
+      (lastFireUpdate ? new Date(lastFireUpdate).toLocaleTimeString() : "—") +
+      (acSource ? " · " + acSource : "") +
+      " · auto every 30 s"
+    : "Not yet updated — press Refresh or wait for auto-poll (30 s).";
+  const order = [...states].sort((a, b) => {
+    const p = PRI[a.c.code] - PRI[b.c.code];
+    if (p) return p;
+    return a.fl.id.localeCompare(b.fl.id, undefined, { numeric: true });
+  });
+  let h = "",
+    lastGrp = "";
+  const GRP: Record<Classif["code"], string> = {
+    fire: "Committed — working fires (inferred)",
+    air: "Airborne / repositioning",
+    gndoff: "Airborne / repositioning",
+    base: "At bases",
+    nosig: "No signal",
+  };
+  for (const s of order) {
+    const g = GRP[s.c.code];
+    if (g !== lastGrp) {
+      h += `<div class="grp">${g}</div>`;
+      lastGrp = g;
+    }
+    const a = s.a;
+    let det = "";
+    if (a && a.lat != null && a.lon != null) {
+      const alt = a.alt === "ground" ? "GND" : a.alt != null ? Math.round(a.alt).toLocaleString() + " ft" : "—";
+      const gs = typeof a.gs === "number" ? Math.round(a.gs) + " kt" : "—";
+      det = s.c.persisted
+        ? `${a.lat.toFixed(3)}, ${a.lon.toFixed(3)} · GND · transponder off · last seen ${fmtAge(a.age)} ago (held on ramp)`
+        : `${a.lat.toFixed(3)}, ${a.lon.toFixed(3)} · ${alt} · ${gs} · pos ${fmtAge(a.age)} ago`;
+      if (s.c.code === "fire") {
+        det += ` · ${s.c.d!.toFixed(1)} NM from incident`;
+        if (s.c.fire && s.c.fire.irwin) det += ` · IRWIN ${esc(shortIrwin(s.c.fire.irwin))}`;
+      }
+      if (s.c.code === "air") {
+        const dst = destETA(a, s.fl, s.fl.h);
+        if (dst && dst.working) {
+          det += ` · 🔴 working ${esc(dst.name)} fire · ${Math.round(dst.d)} NM${dst.irwin ? " · IRWIN " + esc(shortIrwin(dst.irwin)) : ""}`;
+        } else if (dst) {
+          det += ` · ${dst.lowConf ? "?" : "→"} ${dst.type === "base" ? dst.code + " " + esc(dst.name) : esc(dst.name) + " fire"} · ${Math.round(dst.d)} NM · ETA ${dst.etaLo}–${dst.etaHi} min (${dst.etaClock})${dst.lowConf ? " · low conf" : ""}`;
+        } else {
+          if (s.c.nf) det += ` · nearest fire ${esc(s.c.nf.item.n)} ${Math.round(s.c.nf.d)} NM`;
+          if (s.c.nb) det += ` · nearest base ${s.c.nb.item.c} ${Math.round(s.c.nb.d)} NM`;
+        }
+      }
+      if (s.c.code === "gndoff" && s.c.nb) det += ` · nearest base ${s.c.nb.item.c} ${Math.round(s.c.nb.d)} NM`;
+    } else det = "Never seen this session — LADD-blocked, transponder off, or out of coverage.";
+    h += `<div class="arow ${selHex === s.fl.h ? "sel" : ""}" data-h="${s.fl.h}">
+      <div class="tno"><div class="n">${s.fl.id}</div><div class="cls">${s.fl.v ? "VLAT" : "LAT"} · ${s.fl.g.toLocaleString()}</div><button class="histbtn" data-hh="${s.fl.h}">HIST</button></div>
+      <div class="amain">
+        <div class="aline1"><span class="st ${s.c.code}">${s.c.code === "fire" ? "ON FIRE TRAFFIC" : s.c.code === "base" ? "AT BASE" : s.c.code === "air" ? "AIRBORNE" : s.c.code === "gndoff" ? "GND OFF-BASE" : "NO SIGNAL"}</span>${s.c.persisted ? '<span class="st nosig">SHUT DOWN</span>' : ""}
+        <span class="where">${esc(s.c.label)}</span></div>
+        <div class="adet">${det}</div>
+        <div class="aop">${s.fl.r} · ${esc(s.fl.t)} · ${esc(s.fl.o)}</div>
+      </div></div>`;
+  }
+  $("stat").innerHTML = "";
+  $("list").innerHTML = h;
+  document.querySelectorAll(".arow").forEach((el) => {
+    (el as HTMLElement).onclick = () => {
+      selHex = (el as HTMLElement).dataset.h === selHex ? null : ((el as HTMLElement).dataset.h as string);
+      selBase = null;
+      render();
+      if (selHex && mapReady && map) {
+        const s = fleetStates().find((x) => x.fl.h === selHex);
+        if (s && s.a && s.a.lat != null) map.panTo([s.a.lat, s.a.lon as number]);
+      }
+    };
+  });
+  document.querySelectorAll(".histbtn").forEach((b) => {
+    (b as HTMLElement).onclick = (e) => {
+      e.stopPropagation();
+      showHistory((b as HTMLElement).dataset.hh as string);
+    };
+  });
+  drawMap(null);
+}
+
+function writeURL() {
+  const q = shareQuery({ mode, fire, fireName, cls, reqHL, reqFL, reqM });
+  const next = q ? "?" + q : location.pathname;
+  if (location.search.replace(/^\?/, "") === q) return;
+  history.replaceState(null, "", next);
+}
+
+function render() {
+  $("deckPanel").innerHTML = deckHTML();
+  if (mode === "finder") renderFinder();
+  else renderFleet();
+  writeURL();
+}
+
+const TRACE_HOSTS = ["https://globe.adsb.lol", "https://globe.adsb.fi", "https://globe.adsb.one"];
+const histCache: Record<string, unknown> = {};
+function utcDay(off: number) {
+  const d = new Date(Date.now() - off * 86400000);
+  return { y: d.getUTCFullYear(), m: String(d.getUTCMonth() + 1).padStart(2, "0"), dd: String(d.getUTCDate()).padStart(2, "0") };
+}
+
+async function fetchTraceDay(hex: string, off: number, onStatus?: (s: string) => void) {
+  const key = hex + "_" + off + "_" + utcDay(0).dd;
+  if (key in histCache) return histCache[key] as { timestamp: number; trace: unknown[] } | null;
+  if (onStatus) onStatus("proxy…");
+  try {
+    const r = await fetch(`/api/trace?hex=${hex}&off=${off}`, { cache: "no-store" });
+    const j = await r.json();
+    if (!j || !j.ok || !Array.isArray(j.trace)) throw new Error("no trace");
+    histCache[key] = j;
+    return j;
+  } catch {
+    histCache[key] = null;
+    return null;
+  }
+}
+
+function isGndPt(p: { alt: unknown }) {
+  return p.alt === "ground";
+}
+
+let sampleDirty = 0;
+function recSample(h: string, r: AcRec) {
+  if (!r || r.lat == null || r.lon == null) return;
+  const arr = samples[h] || (samples[h] = []);
+  const tt = Math.round((Date.now() - (r.age || 0) * 1000) / 1000);
+  const alt = r.alt === "ground" ? -1 : typeof r.alt === "number" ? Math.round(r.alt) : null;
+  const last = arr[arr.length - 1];
+  if (last) {
+    if (tt - last[0] < 25) return;
+    const moved = distNM(last[1], last[2], r.lat, r.lon);
+    if (moved < 0.3 && last[3] === -1 === (alt === -1) && tt - last[0] < 600) return;
+  }
+  arr.push([tt, +r.lat.toFixed(4), +r.lon.toFixed(4), alt, r.gs != null ? Math.round(r.gs) : null]);
+  const cutoff = Date.now() / 1000 - 4 * 86400;
+  while (arr.length && arr[0][0] < cutoff) arr.shift();
+  if (arr.length > 2500) arr.splice(0, arr.length - 2500);
+  if (++sampleDirty >= 20) {
+    sampleDirty = 0;
+    try {
+      localStorage.setItem("tb_samples", JSON.stringify(samples));
+    } catch {
+      /* ignore */
+    }
+  }
+}
+function recordedDay(hex: string, off: number) {
+  const arr = samples[hex] || [];
+  const d = new Date(Date.now() - off * 86400000);
+  const s = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 1000,
+    e = s + 86400;
+  const pts = arr.filter((p) => p[0] >= s && p[0] < e);
+  if (!pts.length) return null;
+  return {
+    timestamp: 0,
+    recorded: true,
+    trace: pts.map((p) => [p[0], p[1], p[2], p[3] === -1 ? "ground" : p[3], p[4]]),
+  };
+}
+
+type HistPt = { t: number; lat: number; lon: number; alt: unknown; gs: unknown };
+type HistLeg = { start: HistPt; origin: HistPt | null; pts: HistPt[]; last: HistPt; end: HistPt; gap?: boolean; open?: boolean };
+
+function buildLegs(dayJsons: Array<{ timestamp: number; trace: unknown[] } | null>) {
+  const pts: HistPt[] = [];
+  for (const j of dayJsons) {
+    if (!j) continue;
+    for (const raw of j.trace) {
+      const p = raw as [number, number, number, unknown, unknown];
+      if (p[1] == null || p[2] == null) continue;
+      pts.push({ t: j.timestamp + p[0], lat: p[1], lon: p[2], alt: p[3], gs: p[4] });
+    }
+  }
+  pts.sort((a, b) => a.t - b.t);
+  const legs: HistLeg[] = [];
+  let cur: HistLeg | null = null,
+    lastGndPt: HistPt | null = null;
+  for (const p of pts) {
+    const gnd = isGndPt(p);
+    if (cur && p.t - cur.last.t > 45 * 60) {
+      cur.end = cur.last;
+      cur.gap = true;
+      legs.push(cur);
+      cur = null;
+    }
+    if (!cur) {
+      if (!gnd) cur = { start: p, origin: lastGndPt, pts: [p], last: p, end: p };
+    } else {
+      cur.pts.push(p);
+      cur.last = p;
+      if (gnd) {
+        cur.end = p;
+        legs.push(cur);
+        cur = null;
+      }
+    }
+    if (gnd) lastGndPt = p;
+  }
+  if (cur) {
+    cur.end = cur.last;
+    cur.open = true;
+    legs.push(cur);
+  }
+  return legs.filter((L) => L.end.t - L.start.t >= 3 * 60);
+}
+function legFireDwell(leg: HistLeg) {
+  if (!fires.length) return [] as { n: string; min: number }[];
+  let la1 = 90,
+    la2 = -90,
+    lo1 = 180,
+    lo2 = -180;
+  for (const p of leg.pts) {
+    la1 = Math.min(la1, p.lat);
+    la2 = Math.max(la2, p.lat);
+    lo1 = Math.min(lo1, p.lon);
+    lo2 = Math.max(lo2, p.lon);
+  }
+  const cand = fires.filter((f) => f.la >= la1 - 0.3 && f.la <= la2 + 0.3 && f.lo >= lo1 - 0.4 && f.lo <= lo2 + 0.4);
+  if (!cand.length) return [];
+  const dwell = new Map<string, number>();
+  for (let i = 0; i < leg.pts.length; i++) {
+    const p = leg.pts[i];
+    const dt = Math.min(i + 1 < leg.pts.length ? leg.pts[i + 1].t - p.t : 30, 60);
+    const nf = nearest(p.lat, p.lon, cand, (f) => f.la, (f) => f.lo);
+    if (nf && nf.d <= 8) dwell.set(nf.item.n, (dwell.get(nf.item.n) || 0) + dt);
+  }
+  return [...dwell.entries()]
+    .filter(([, s]) => s >= 8 * 60)
+    .sort((a, b) => b[1] - a[1])
+    .map(([n, s]) => ({ n, min: Math.round(s / 60) }));
+}
+function histPlace(p: HistPt | null) {
+  if (!p) return "coverage start";
+  const nb = nearest(p.lat, p.lon, B, (b) => b.la, (b) => b.lo);
+  if (nb && nb.d <= 4) return nb.item.c + " " + esc(nb.item.n);
+  const nf = fires.length ? nearest(p.lat, p.lon, fires, (f) => f.la, (f) => f.lo) : null;
+  if (nf && nf.d <= 8) return esc(nf.item.n) + " fire area";
+  return p.lat.toFixed(2) + ", " + p.lon.toFixed(2) + (nb ? ` (${Math.round(nb.d)} NM from ${nb.item.c})` : "");
+}
+const hhmm = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const dayLbl = (t: number) => new Date(t * 1000).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+function durStr(s: number) {
+  const h = Math.floor(s / 3600),
+    m = Math.round((s % 3600) / 60);
+  return h ? h + "h" + String(m).padStart(2, "0") : m + " min";
+}
+async function showHistory(hex: string) {
+  const fl = F.find((f) => f.h === hex);
+  if (!fl) return;
+  const el = $("histPanel");
+  el.innerHTML = `<div class="card"><button class="histclose" type="button">Close</button>
+    <div class="bname">${fl.id} · ${fl.r} — flight legs, last 4 days</div>
+    <div class="hint">Loading traces from ADS-B history…</div></div>`;
+  el.querySelector(".histclose")?.addEventListener("click", () => el.replaceChildren());
+  el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  if (!fires.length) await pollFires();
+  const days = [];
+  const missing: number[] = [];
+  const fromBoard: number[] = [];
+  const hintEl = () => el.querySelector(".hint");
+  for (let off = 3; off >= 0; off--) {
+    const dl = off === 0 ? "today" : utcDay(off).m + "/" + utcDay(off).dd;
+    let j = await fetchTraceDay(hex, off, (s) => {
+      const he = hintEl();
+      if (he) he.textContent = "Loading " + dl + ": " + s;
+    });
+    if (!j) {
+      j = recordedDay(hex, off);
+      if (j) fromBoard.push(off);
+      else missing.push(off);
+    }
+    days.push(j);
+  }
+  const links =
+    '<div class="histlinks" style="margin-top:8px;font-size:12px">Trace playback: ' +
+    [3, 2, 1, 0]
+      .map((off) => {
+        const d = utcDay(off);
+        return `<a target="_blank" rel="noopener" href="${TRACE_HOSTS[0]}/?icao=${hex}&showTrace=${d.y}-${d.m}-${d.dd}">${off === 0 ? "today" : d.m + "/" + d.dd}</a>`;
+      })
+      .join("") +
+    "</div>";
+  if (days.every((d) => !d)) {
+    el.innerHTML = `<div class="card"><button class="histclose" type="button">Close</button>
+      <div class="bname">${fl.id} · ${fl.r} — history</div>
+      <div class="hint">No trace data reachable and this board has no recorded positions for this aircraft yet. Use the playback links below — they open each day’s track on the globe viewer.</div>${links}</div>`;
+    el.querySelector(".histclose")?.addEventListener("click", () => el.replaceChildren());
+    return;
+  }
+  const legs = buildLegs(days);
+  let h = "",
+    lastDay = "";
+  if (!legs.length) h = '<div class="hint">No flight legs found in the last 4 days — aircraft appears to have stayed on the ground.</div>';
+  for (const L of legs) {
+    const dl = dayLbl(L.start.t);
+    if (dl !== lastDay) {
+      h += `<div class="histday">${dl}</div>`;
+      lastDay = dl;
+    }
+    const worked = legFireDwell(L);
+    h += `<div class="histleg">${hhmm(L.start.t)} – ${hhmm(L.end.t)} · <b>${histPlace(L.origin)}</b> → <b>${L.open ? "(still airborne / signal end)" : histPlace(L.end)}</b> · ${durStr(L.end.t - L.start.t)}${L.gap ? ' <span class="sub">(signal gap — leg may continue)</span>' : ""}
+      ${worked.map((w) => `<div class="wf">⟳ worked ${esc(w.n)} ≈ ${w.min} min</div>`).join("")}</div>`;
+  }
+  const miss = missing.length
+    ? `<div class="hint" style="margin-top:6px">No data for: ${missing.map((o) => (o === 0 ? "today" : utcDay(o).m + "/" + utcDay(o).dd)).join(", ")} (archive blocked/purged and this board wasn’t running).</div>`
+    : "";
+  const rb = fromBoard.length
+    ? `<div class="hint" style="margin-top:6px">From this board’s own recording (partial coverage): ${fromBoard.map((o) => (o === 0 ? "today" : utcDay(o).m + "/" + utcDay(o).dd)).join(", ")}.</div>`
+    : "";
+  el.innerHTML = `<div class="card"><button class="histclose" type="button">Close</button>
+    <div class="bname">${fl.id} · ${fl.r} — flight legs, last 4 days</div>
+    <div class="hint">Times local · “worked” = 8+ min inside 8 NM of a current WFIGS incident (overflights don’t count). Fires no longer in WFIGS won’t be named.</div>
+    ${h}${rb}${miss}${links}</div>`;
+  el.querySelector(".histclose")?.addEventListener("click", () => el.replaceChildren());
+}
+
+function setModeUI() {
+  $("mFinder").classList.toggle("on", mode === "finder");
+  $("mFleet").classList.toggle("on", mode === "fleet");
+  $("finderUI").style.display = mode === "finder" ? "" : "none";
+  $("fleetUI").style.display = mode === "fleet" ? "" : "none";
+}
+
+function toast(msg: string) {
+  const el = $("shareToast");
+  el.textContent = msg;
+  window.setTimeout(() => {
+    if (el.textContent === msg) el.textContent = "";
+  }, 2500);
+}
+
+async function copyText(text: string, ok: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(ok);
+  } catch {
+    window.prompt("Copy this:", text);
+  }
+}
+
+function applyShare(search: string) {
+  const s = parseShareQuery(search);
+  mode = s.mode;
+  fire = s.fire;
+  fireName = s.fireName;
+  cls = s.cls;
+  reqHL = s.reqHL;
+  reqFL = s.reqFL;
+  reqM = s.reqM;
+  if (fire) ($("pos") as HTMLInputElement).value = fire[0] + ", " + fire[1];
+  $("segL").classList.toggle("on", cls === "L");
+  $("segV").classList.toggle("on", cls === "V");
+  for (const [id, on] of [
+    ["cHL", reqHL],
+    ["cFL", reqFL],
+    ["cM", reqM],
+  ] as const) {
+    const el = $(id);
+    el.classList.toggle("on", on);
+    el.setAttribute("aria-pressed", String(on));
+  }
+}
+
+function startFleetPoll() {
+  if (!timer) {
+    refresh();
+    timer = setInterval(() => {
+      if (mode === "fleet" && !document.hidden) refresh();
+    }, 30000);
+  } else if (mode === "fleet") {
+    refresh();
+  }
+}
+
+function bind() {
+  $("mFinder").onclick = () => {
+    mode = "finder";
+    setModeUI();
+    if (map) map.closePopup();
+    render();
+  };
+  $("mFleet").onclick = () => {
+    mode = "fleet";
+    setModeUI();
+    if (map) map.closePopup();
+    render();
+    startFleetPoll();
+  };
+  $("refreshBtn").onclick = () => refresh();
+  $("list").addEventListener("click", (e) => {
+    const t = (e.target as HTMLElement).closest("[data-ete]") as HTMLElement | null;
+    if (t) {
+      const c = t.dataset.ete as string;
+      if (eteOpen.has(c)) eteOpen.delete(c);
+      else eteOpen.add(c);
+      render();
+      const btn = document.querySelector(`[data-ete="${c}"]`) as HTMLElement | null;
+      if (btn) btn.focus({ preventScroll: true });
+      return;
+    }
+    const p = (e.target as HTMLElement).closest("[data-eteprof]") as HTMLElement | null;
+    if (p && p.dataset.eteprof !== eteProfile) {
+      eteProfile = p.dataset.eteprof as "fire" | "repo";
+      render();
+    }
+  });
+  $("go").onclick = () => {
+    const p = parsePos(($("pos") as HTMLInputElement).value);
+    if (!p) {
+      ($("pos") as HTMLInputElement).style.borderColor = "var(--fire)";
+      return;
+    }
+    ($("pos") as HTMLInputElement).style.borderColor = "var(--line)";
+    fire = p;
+    fireName = null;
+    render();
+    if (mapReady && map) map.setView(fire, 7);
+  };
+  $("pos").addEventListener("keydown", (e) => {
+    if ((e as KeyboardEvent).key === "Enter") $("go").click();
+  });
+  $("segL").onclick = () => {
+    cls = "L";
+    $("segL").classList.add("on");
+    $("segV").classList.remove("on");
+    render();
+  };
+  $("segV").onclick = () => {
+    cls = "V";
+    $("segV").classList.add("on");
+    $("segL").classList.remove("on");
+    render();
+  };
+  function chip(id: string, fn: (on: boolean) => void) {
+    const el = $(id);
+    el.onclick = () => {
+      const on = el.classList.toggle("on");
+      el.setAttribute("aria-pressed", String(on));
+      fn(on);
+      render();
+    };
+  }
+  chip("cHL", (v) => (reqHL = v));
+  chip("cFL", (v) => (reqFL = v));
+  chip("cM", (v) => (reqM = v));
+  $("btnL48").onclick = () => {
+    if (mapReady && map) map.setView([39.5, -98.5], 4);
+  };
+  $("btnAK").onclick = () => {
+    if (mapReady && map) map.setView([63.5, -152], 4);
+  };
+  $("btnCOS").onclick = () => {
+    if (mapReady && map) map.setView([38.8133, -104.7117], 10);
+  };
+  $("copyRank").onclick = () => {
+    if (!fire || !lastRanked.length) {
+      toast("Set a fire position first.");
+      return;
+    }
+    copyText(
+      rankingBriefing({ fire, fireName, cls, reqHL, reqFL, reqM, results: lastRanked }),
+      "Ranking copied — paste into chat. Not a resource order.",
+    );
+  };
+  $("copyLink").onclick = () => {
+    const url = location.origin + location.pathname + (location.search || "");
+    copyText(url, "Link copied — coworker opens the same fire and filters.");
+  };
+  window.addEventListener("online", () => {
+    if (mode === "fleet") refresh();
+  });
+}
+
+export function boot() {
+  runSelfTest();
+  applyShare(location.search);
+  bind();
+  setModeUI();
+  initMap();
+  render();
+  if (fire && mapReady && map) map.setView(fire, 7);
+  pollFires().then(() => render());
+  if (mode === "fleet") startFleetPoll();
+}

@@ -1,0 +1,353 @@
+[
+  {
+    "id": "T-01",
+    "r": "N473NA",
+    "h": "a5cd6c",
+    "t": "BAe 146-200",
+    "o": "Neptune Aviation",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-02",
+    "r": "N474NA",
+    "h": "a5d123",
+    "t": "BAe 146-200",
+    "o": "Neptune Aviation",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-03",
+    "r": "N475NA",
+    "h": "a5d4da",
+    "t": "BAe 146-200",
+    "o": "Neptune Aviation",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-10",
+    "r": "N472NA",
+    "h": "a5c9b5",
+    "t": "BAe 146-200",
+    "o": "Neptune Aviation",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-12",
+    "r": "N476NA",
+    "h": "a5d891",
+    "t": "BAe 146-200",
+    "o": "Neptune Aviation",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-15",
+    "r": "N477NA",
+    "h": "a5dc48",
+    "t": "BAe 146-200",
+    "o": "Neptune Aviation",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-16",
+    "r": "N478NA",
+    "h": "a5dfff",
+    "t": "BAe 146-200",
+    "o": "Neptune Aviation",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-40",
+    "r": "N470NA",
+    "h": "a5c243",
+    "t": "BAe 146-200",
+    "o": "Neptune Aviation",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-41",
+    "r": "N471NA",
+    "h": "a5c5fa",
+    "t": "BAe 146-200",
+    "o": "Neptune Aviation",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-101",
+    "r": "N291EA",
+    "h": "a2f996",
+    "t": "MD-87",
+    "o": "Erickson Aero Tanker",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-102",
+    "r": "N292EA",
+    "h": "a2fd4d",
+    "t": "MD-87",
+    "o": "Erickson Aero Tanker",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-103",
+    "r": "N293EA",
+    "h": "a30104",
+    "t": "MD-87",
+    "o": "Erickson Aero Tanker",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-104",
+    "r": "N294EA",
+    "h": "a304bb",
+    "t": "MD-87",
+    "o": "Erickson Aero Tanker",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-105",
+    "r": "N295EA",
+    "h": "a30872",
+    "t": "MD-87",
+    "o": "Erickson Aero Tanker",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-106",
+    "r": "N296EA",
+    "h": "a30c29",
+    "t": "MD-87",
+    "o": "Erickson Aero Tanker",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-107",
+    "r": "N297EA",
+    "h": "a30fe0",
+    "t": "MD-87",
+    "o": "Erickson Aero Tanker",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-131",
+    "r": "N131CG",
+    "h": "a07f21",
+    "t": "C-130Q",
+    "o": "Coulson Aviation",
+    "g": 4000,
+    "v": false
+  },
+  {
+    "id": "T-132",
+    "r": "N132CG",
+    "h": "a082d8",
+    "t": "C-130H",
+    "o": "Coulson Aviation",
+    "g": 4000,
+    "v": false
+  },
+  {
+    "id": "T-133",
+    "r": "N140CG",
+    "h": "a0a2e9",
+    "t": "C-130H",
+    "o": "Coulson Aviation",
+    "g": 4000,
+    "v": false
+  },
+  {
+    "id": "T-136",
+    "r": "N136CG",
+    "h": "a091b4",
+    "t": "C-130H",
+    "o": "Coulson Aviation",
+    "g": 4000,
+    "v": false
+  },
+  {
+    "id": "T-137",
+    "r": "N137CG",
+    "h": "a0956b",
+    "t": "B737-300",
+    "o": "Coulson Aviation",
+    "g": 4000,
+    "v": false
+  },
+  {
+    "id": "T-138",
+    "r": "N382CG",
+    "h": "a462f1",
+    "t": "C-130H",
+    "o": "Coulson Aviation",
+    "g": 4000,
+    "v": false
+  },
+  {
+    "id": "T-160",
+    "r": "N839AC",
+    "h": "ab7165",
+    "t": "Avro RJ85",
+    "o": "Aero-Flite",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-161",
+    "r": "N354AC",
+    "h": "a3f3ac",
+    "t": "Avro RJ85",
+    "o": "Aero-Flite",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-162",
+    "r": "N355AC",
+    "h": "a3f763",
+    "t": "Avro RJ85",
+    "o": "Aero-Flite",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-163",
+    "r": "N366AC",
+    "h": "a42299",
+    "t": "Avro RJ85",
+    "o": "Aero-Flite",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-164",
+    "r": "N374AC",
+    "h": "a442aa",
+    "t": "Avro RJ85",
+    "o": "Aero-Flite",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-167",
+    "r": "N635AC",
+    "h": "a854a2",
+    "t": "Avro RJ85",
+    "o": "Aero-Flite",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-168",
+    "r": "N416AC",
+    "h": "a4ea6d",
+    "t": "Avro RJ85",
+    "o": "Aero-Flite",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-169",
+    "r": "N325AC",
+    "h": "a380e6",
+    "t": "Avro RJ85",
+    "o": "Aero-Flite",
+    "g": 3000,
+    "v": false
+  },
+  {
+    "id": "T-180",
+    "r": "N998AC",
+    "h": "adf05e",
+    "t": "DHC-8-400",
+    "o": "Aero-Flite",
+    "g": 2640,
+    "v": false
+  },
+  {
+    "id": "T-181",
+    "r": "N989AC",
+    "h": "adcc96",
+    "t": "DHC-8-400",
+    "o": "Aero-Flite",
+    "g": 2640,
+    "v": false
+  },
+  {
+    "id": "T-182",
+    "r": "N988AC",
+    "h": "adc8df",
+    "t": "DHC-8-400",
+    "o": "Aero-Flite",
+    "g": 2640,
+    "v": false
+  },
+  {
+    "id": "T-183",
+    "r": "N993AC",
+    "h": "adddcb",
+    "t": "DHC-8-400",
+    "o": "Aero-Flite",
+    "g": 2640,
+    "v": false
+  },
+  {
+    "id": "T-184",
+    "r": "N947AC",
+    "h": "ad272c",
+    "t": "DHC-8-400",
+    "o": "Aero-Flite",
+    "g": 2640,
+    "v": false
+  },
+  {
+    "id": "T-910",
+    "r": "N612AX",
+    "h": "a7f642",
+    "t": "DC-10-30",
+    "o": "10 Tanker",
+    "g": 9400,
+    "v": true
+  },
+  {
+    "id": "T-911",
+    "r": "N17085",
+    "h": "a11cbb",
+    "t": "DC-10-30",
+    "o": "10 Tanker",
+    "g": 9400,
+    "v": true
+  },
+  {
+    "id": "T-912",
+    "r": "N522AX",
+    "h": "a69072",
+    "t": "DC-10-30",
+    "o": "10 Tanker",
+    "g": 9400,
+    "v": true
+  },
+  {
+    "id": "T-914",
+    "r": "N603AX",
+    "h": "a7d27a",
+    "t": "DC-10-30",
+    "o": "10 Tanker",
+    "g": 9400,
+    "v": true
+  }
+]

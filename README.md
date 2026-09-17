@@ -1,0 +1,72 @@
+# ATV · Airtanker Vector
+
+Distance-to-fire ranking for every LAT/VLAT base, plus a live board for the 39-ship contract fleet. Built for airtanker base and dispatch workers who need a shared, bookmarkable view — not a file someone emails around.
+
+**Situational awareness only.** Not for navigation or operational dispatch. IROC remains the system of record for tasking. Fire attachment on the fleet board is inferred from ADS-B proximity and dwell.
+
+## What it does
+
+- **Base Finder** — paste a fire (decimal degrees; west longitude works without the minus), tap the map, or tap a NIFC incident. Bases sort by DTF. Filters: LAT vs VLAT, hot loading, fuel & load, MAFFS.
+- **Copy ranking / Copy link** — paste a 10-base list into chat, or send a coworker a URL that opens the same fire and filters.
+- **ETE by tanker** — published cruise TAS (FS Standards for Airtanker Operations, 2026) plus 10 min for takeoff/climb/descent. Pumpkin and daylight flags are computed at the fire. No wind, no routing, not terrain-corrected.
+- **Fleet Board** — live ADS-B of the contract roster through this app’s own proxy (adsb.one, then adsb.lol / adsb.fi). If a provider blips, the board holds the last good snapshot instead of going blank.
+- **History** — last 4 days of tar1090 traces, with this board’s own recording as fallback.
+
+Base list: ATBD PMS 507 (Jul 13 2026), 67 LAT/VLAT bases. AUS / OCF / PGD coordinates backfilled from FAA data.
+
+## Run it for the crew
+
+Needs Node 20+. From this folder:
+
+```bash
+npm install
+npm test
+npm run dev
+```
+
+Open **http://127.0.0.1:43147**. Bookmark it. On a phone or tablet, use Add to Home Screen.
+
+Production build (same port):
+
+```bash
+npm run build
+npm start
+```
+
+That process is the web app **and** the feed proxy. Workers should hit this hosted URL, not open an HTML file. Opening as `file://` is what made the old copy depend on public CORS relays.
+
+### Share a fire
+
+A ranking URL looks like:
+
+```
+http://127.0.0.1:43147/?mode=finder&lat=38.8394&lon=-105.0430&fire=Hayden%20Pass&cls=V&hl=1
+```
+
+`cls=V` is VLAT-capable only. `hl=1`, `fl=1`, `maffs=1` are the chips.
+
+## Feeds
+
+| Feed | Source | Notes |
+| --- | --- | --- |
+| Aircraft | Community ADS-B (`/api/aircraft`) | Cached ~12 s on the server so a room full of tablets does not hammer the public APIs. Last good snapshot kept up to 15 min. |
+| Fires | NIFC WFIGS Current Incident Locations (`/api/fires`) | IRWIN is the system of record. Cached 5 min. |
+| History | tar1090 globe traces (`/api/trace`) | adsb.lol / adsb.fi / adsb.one |
+
+`GET /api/health` shows which feed last succeeded.
+
+Coverage gaps at low altitude and remote fields are real. A tanker can blink off receivers mid-mission. Aircraft that shut down on a ramp stay on the board only if this session (or this browser) saw them land.
+
+## Update the roster
+
+Edit `src/data/bases.json` and `src/data/fleet.json`. If you add or remove a base or tail, update the expected counts in `src/lib/selftest.ts` (`EXPECT_BASES`, `EXPECT_FLEET`, VLAT counts). The app banners on load if those checks fail — do not ship a silent bad roster.
+
+ETE speeds live in `src/lib/ete.ts`. Change the numbers there when the Standards are revised.
+
+## Tests
+
+```bash
+npm test
+```
+
+Locks the 67 / 39 / 19 / 4 data baseline, DTF ranking from a Springs-area fire, coordinate paste (including west-without-minus), share-link round trip, and solar pumpkin offset.

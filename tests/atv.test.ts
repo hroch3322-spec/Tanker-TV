@@ -1,0 +1,158 @@
+import { describe, expect, it } from "vitest";
+import { rankingBriefing, parseShareQuery, shareQuery } from "../src/lib/briefing";
+import { eteMinutes, ETE_MODELS } from "../src/lib/ete";
+import { angDiff, brg, distNM, inAlaskaCoords, nearest } from "../src/lib/geo";
+import { esc } from "../src/lib/html";
+import { fmtETE, parsePos } from "../src/lib/parse";
+import { selfTest } from "../src/lib/selftest";
+import { solarTimes } from "../src/lib/solar";
+import bases from "../src/data/bases.json";
+import fleet from "../src/data/fleet.json";
+import type { Base, Tail } from "../src/types";
+
+const B = bases as Base[];
+const F = fleet as Tail[];
+
+describe("data integrity", () => {
+  it("passes the locked Jul 2026 baseline", () => {
+    expect(selfTest(B, F)).toEqual([]);
+  });
+
+  it("keeps COS as a VLAT / hot-load / fuel-and-load base", () => {
+    const cos = B.find((b) => b.c === "COS");
+    expect(cos).toMatchObject({ n: "Colorado Springs", v: true, l: true, m: true, hl: true, fl: true });
+  });
+
+  it("maps every contract tail to an ETE model", () => {
+    for (const f of F) {
+      expect(ETE_MODELS.some((m) => m.match && m.match.test(f.t)), f.id + " " + f.t).toBe(true);
+    }
+  });
+});
+
+describe("geometry", () => {
+  it("returns ~0 NM for the same point", () => {
+    expect(distNM(38.8133, -104.7117, 38.8133, -104.7117)).toBeCloseTo(0, 6);
+  });
+
+  it("ranks COS as DTF #1 from a fire just west of the Springs", () => {
+    const fire: [number, number] = [38.8394, -105.043];
+    const ranked = B.map((b) => ({ b, d: distNM(fire[0], fire[1], b.la, b.lo) })).sort((a, c) => a.d - c.d);
+    expect(ranked[0].b.c).toBe("COS");
+    expect(ranked[0].d).toBeGreaterThan(10);
+    expect(ranked[0].d).toBeLessThan(20);
+  });
+
+  it("computes northbound bearing along a meridian", () => {
+    expect(brg(38, -105, 39, -105)).toBeCloseTo(0, 0);
+  });
+
+  it("wraps angular difference across 360", () => {
+    expect(angDiff(350, 10)).toBeCloseTo(20, 5);
+  });
+
+  it("finds nearest base to a known field", () => {
+    const n = nearest(38.8133, -104.7117, B, (b) => b.la, (b) => b.lo);
+    expect(n?.item.c).toBe("COS");
+    expect(n?.d).toBeLessThan(1);
+  });
+});
+
+describe("parsePos", () => {
+  it("accepts decimal degrees with a minus sign", () => {
+    expect(parsePos("38.8394, -105.0430")).toEqual([38.8394, -105.043]);
+  });
+
+  it("implies west longitude when the minus sign is omitted", () => {
+    expect(parsePos("38.8394, 105.0430")).toEqual([38.8394, -105.043]);
+  });
+
+  it("honors N/W suffixes", () => {
+    expect(parsePos("38.8394N 105.0430W")).toEqual([38.8394, -105.043]);
+  });
+
+  it("rejects coordinates outside the CONUS/AK working box", () => {
+    expect(parsePos("51.5, 0.1")).toBeNull();
+    expect(parsePos("not a coord")).toBeNull();
+  });
+});
+
+describe("Alaska daylight rule box", () => {
+  it("treats Fairbanks as Alaska", () => {
+    expect(inAlaskaCoords(64.8, -147.8)).toBe("yes");
+  });
+  it("treats Colorado Springs as not Alaska", () => {
+    expect(inAlaskaCoords(38.8, -104.7)).toBe("no");
+  });
+});
+
+describe("ETE", () => {
+  it("adds the 10-minute allowance", () => {
+    // 340 kt for 170 NM is 30 min, plus 10
+    expect(eteMinutes(170, 340)).toBeCloseTo(40, 5);
+  });
+  it("formats hours and minutes", () => {
+    expect(fmtETE(40)).toBe("40 min");
+    expect(fmtETE(75)).toBe("1 h 15 m");
+  });
+});
+
+describe("solar", () => {
+  it("returns sunrise before sunset at COS in mid-September", () => {
+    const sun = solarTimes(38.8133, -104.7117, new Date(Date.UTC(2026, 8, 15, 18, 0, 0)));
+    expect(sun.sunrise).toBeInstanceOf(Date);
+    expect(sun.sunset).toBeInstanceOf(Date);
+    expect(sun.sunrise!.getTime()).toBeLessThan(sun.sunset!.getTime());
+    expect(sun.pumpkin!.getTime() - sun.sunset!.getTime()).toBe(30 * 60000);
+    expect(sun.arrivalCutoff!.getTime()).toBe(sun.sunset!.getTime() - 30 * 60000);
+  });
+});
+
+describe("share + briefing", () => {
+  it("round-trips query state", () => {
+    const q = shareQuery({
+      mode: "finder",
+      fire: [38.8394, -105.043],
+      fireName: "Hayden Pass",
+      cls: "V",
+      reqHL: true,
+      reqFL: false,
+      reqM: false,
+    });
+    const parsed = parseShareQuery(q);
+    expect(parsed.mode).toBe("finder");
+    expect(parsed.cls).toBe("V");
+    expect(parsed.reqHL).toBe(true);
+    expect(parsed.fireName).toBe("Hayden Pass");
+    expect(parsed.fire![0]).toBeCloseTo(38.8394, 4);
+    expect(parsed.fire![1]).toBeCloseTo(-105.043, 4);
+  });
+
+  it("writes a radio/chat ranking that names the closest base first", () => {
+    const fire: [number, number] = [38.8394, -105.043];
+    const results = B.map((b) => ({
+      b,
+      d: distNM(fire[0], fire[1], b.la, b.lo),
+      br: brg(fire[0], fire[1], b.la, b.lo),
+    })).sort((a, c) => a.d - c.d);
+    const text = rankingBriefing({
+      fire,
+      fireName: "Hayden Pass",
+      cls: "L",
+      reqHL: false,
+      reqFL: false,
+      reqM: false,
+      results,
+      generatedAt: new Date("2026-09-17T12:00:00Z"),
+    });
+    expect(text).toContain("Hayden Pass fire");
+    expect(text).toMatch(/1\.\s+COS\s+Colorado Springs/);
+    expect(text).toContain("Not for navigation");
+  });
+});
+
+describe("esc", () => {
+  it("neutralizes HTML in incident names", () => {
+    expect(esc('<img src=x onerror=alert(1)>')).toBe("&lt;img src=x onerror=alert(1)>");
+  });
+});

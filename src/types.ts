@@ -1,0 +1,52 @@
+export type Base = {
+  n: string;
+  c: string;
+  g: string;
+  la: number;
+  lo: number;
+  el: number;
+  v: boolean;
+  l: boolean;
+  m: boolean;
+  p: string;
+  pk: string;
+  ls: string;
+  oc: string;
+  hl: boolean;
+  fl: boolean;
+  hr: boolean;
+  rt: string;
+  rf: string;
+  d: string;
+  hz: string;
+  bf: boolean;
+};
+
+export type Tail = {
+  id: string;
+  r: string;
+  h: string;
+  t: string;
+  o: string;
+  g: number;
+  v: boolean;
+};
+
+export type EteModel = {
+  k: string;
+  n: string;
+  match: RegExp | null;
+  fire: number;
+  repo: number | null;
+  sym?: string;
+  note?: string;
+  needs?: "v" | "m";
+  gal?: number;
+  mil?: boolean;
+};
+
+export type RankedBase = {
+  b: Base;
+  d: number;
+  br: number;
+};

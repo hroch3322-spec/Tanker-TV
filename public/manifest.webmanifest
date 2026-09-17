@@ -1,0 +1,17 @@
+{
+  "name": "ATV · Airtanker Vector",
+  "short_name": "ATV",
+  "description": "DTF ranking for every LAT/VLAT base and a live contract fleet board.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FBFBFA",
+  "theme_color": "#16232E",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

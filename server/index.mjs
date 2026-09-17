@@ -1,0 +1,351 @@
+/**
+ * ATV server: first-party proxy for ADS-B + NIFC so workers don't depend on
+ * public CORS relays, plus Vite (dev) or static dist (prod) on one port.
+ */
+import { createServer } from "node:http";
+import { readFileSync, existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer as createViteServer } from "vite";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(__dirname, "..");
+const PORT = Number(process.env.PORT || 43147);
+const PROD = process.env.ATV_PROD === "1" || process.env.NODE_ENV === "production";
+
+const fleet = JSON.parse(readFileSync(join(ROOT, "src/data/fleet.json"), "utf8"));
+const HEXES = fleet.map((f) => f.h).join(",");
+
+const ADSB_PROVIDERS = [
+  "https://api.adsb.one/v2/hex/",
+  "https://api.adsb.lol/v2/hex/",
+  "https://opendata.adsb.fi/api/v2/hex/",
+];
+
+const TRACE_HOSTS = [
+  "https://globe.adsb.lol",
+  "https://globe.adsb.fi",
+  "https://globe.adsb.one",
+];
+
+const FIRE_BASE =
+  "https://services3.arcgis.com/T4QMspbfLg3qTGWY/arcgis/rest/services/";
+const FIRE_SVCS = [
+  "WFIGS_Incident_Locations_Current/FeatureServer/0",
+  "WFIGS_Incident_Locations/FeatureServer/0",
+];
+const FIRE_MIN =
+  "IrwinID,IncidentName,IncidentSize,PercentContained,POOState,FireDiscoveryDateTime,IncidentTypeCategory";
+const FIRE_EXT =
+  FIRE_MIN +
+  ",UniqueFireIdentifier,IncidentShortDescription,POOCity,POOCounty,GACC,POODispatchCenterID," +
+  "POOProtectingAgency,POOProtectingUnit,POOJurisdictionalAgency,POOLandownerKind,FireCause,FireCauseGeneral," +
+  "FireBehaviorGeneral,FireMgmtComplexity,IncidentComplexityLevel,IncidentManagementOrganization,TotalIncidentPersonnel," +
+  "PercentPerimeterToBeContained,ContainmentDateTime,ControlDateTime,PredominantFuelGroup,PrimaryFuelModel," +
+  "EstimatedCostToDate,ICS209ReportDateTime,ModifiedOnDateTime_dt,CpxName,DiscoveryAcres,FireCode,FSJobCode,FSOverrideCode";
+
+const UA = "ATV-Airtanker-Vector/15 (ops awareness tool for airtanker bases)";
+
+const acState = {
+  at: 0,
+  payload: null,
+  source: null,
+  lastError: null,
+};
+const fireState = {
+  at: 0,
+  payload: null,
+  lastError: null,
+};
+
+const AC_FRESH_MS = 12_000;
+const AC_STALE_MS = 15 * 60_000;
+const FIRE_FRESH_MS = 5 * 60_000;
+const FIRE_STALE_MS = 45 * 60_000;
+
+function json(res, status, body) {
+  const data = JSON.stringify(body);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Access-Control-Allow-Origin": "*",
+  });
+  res.end(data);
+}
+
+async function fetchTO(url, ms, extraHeaders = {}) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), ms);
+  try {
+    const r = await fetch(url, {
+      cache: "no-store",
+      signal: ctrl.signal,
+      headers: { "User-Agent": UA, Accept: "application/json", ...extraHeaders },
+    });
+    return r;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function getAircraft(force) {
+  if (!force && acState.payload && Date.now() - acState.at < AC_FRESH_MS) {
+    return {
+      ok: true,
+      stale: false,
+      cached: true,
+      source: acState.source,
+      ageSec: Math.round((Date.now() - acState.at) / 1000),
+      ...acState.payload,
+    };
+  }
+  const errors = [];
+  for (const base of ADSB_PROVIDERS) {
+    try {
+      const r = await fetchTO(base + HEXES, 8000);
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const j = await r.json();
+      if (!j || !Array.isArray(j.ac)) throw new Error("bad payload");
+      acState.at = Date.now();
+      acState.payload = j;
+      acState.source = new URL(base).hostname;
+      acState.lastError = null;
+      return {
+        ok: true,
+        stale: false,
+        cached: false,
+        source: acState.source,
+        ageSec: 0,
+        ...j,
+      };
+    } catch (e) {
+      errors.push(`${new URL(base).hostname}: ${e.name === "AbortError" ? "timeout" : e.message}`);
+    }
+  }
+  acState.lastError = errors.join("; ");
+  if (acState.payload && Date.now() - acState.at < AC_STALE_MS) {
+    return {
+      ok: true,
+      stale: true,
+      cached: true,
+      source: acState.source,
+      ageSec: Math.round((Date.now() - acState.at) / 1000),
+      lastError: acState.lastError,
+      ...acState.payload,
+    };
+  }
+  return { ok: false, stale: false, ac: [], errors, lastError: acState.lastError };
+}
+
+async function getFires(force) {
+  if (!force && fireState.payload && Date.now() - fireState.at < FIRE_FRESH_MS) {
+    return {
+      ok: true,
+      stale: false,
+      cached: true,
+      ageSec: Math.round((Date.now() - fireState.at) / 1000),
+      features: fireState.payload,
+    };
+  }
+  const qf = (f) =>
+    "/query?where=IncidentTypeCategory%3D%27WF%27&outFields=" +
+    encodeURIComponent(f) +
+    "&returnGeometry=true&outSR=4326&resultRecordCount=2000&f=json";
+  const errors = [];
+  for (const fset of [FIRE_EXT, FIRE_MIN]) {
+    for (const s of FIRE_SVCS) {
+      try {
+        const r = await fetchTO(FIRE_BASE + s + qf(fset), 15000);
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        const j = await r.json();
+        if (!j.features) throw new Error("no features");
+        fireState.at = Date.now();
+        fireState.payload = j.features;
+        fireState.lastError = null;
+        return {
+          ok: true,
+          stale: false,
+          cached: false,
+          ageSec: 0,
+          features: j.features,
+        };
+      } catch (e) {
+        errors.push(`${s}: ${e.name === "AbortError" ? "timeout" : e.message}`);
+      }
+    }
+  }
+  fireState.lastError = errors.join("; ");
+  if (fireState.payload && Date.now() - fireState.at < FIRE_STALE_MS) {
+    return {
+      ok: true,
+      stale: true,
+      cached: true,
+      ageSec: Math.round((Date.now() - fireState.at) / 1000),
+      lastError: fireState.lastError,
+      features: fireState.payload,
+    };
+  }
+  return { ok: false, features: [], errors, lastError: fireState.lastError };
+}
+
+function utcDay(off) {
+  const d = new Date(Date.now() - off * 86400000);
+  return {
+    y: d.getUTCFullYear(),
+    m: String(d.getUTCMonth() + 1).padStart(2, "0"),
+    dd: String(d.getUTCDate()).padStart(2, "0"),
+  };
+}
+
+function traceURL(host, hex, off, recent) {
+  const s2 = hex.slice(-2);
+  const file = recent ? `trace_recent_${hex}.json` : `trace_full_${hex}.json`;
+  if (off === 0) return `${host}/data/traces/${s2}/${file}`;
+  const d = utcDay(off);
+  return `${host}/globe_history/${d.y}/${d.m}/${d.dd}/traces/${s2}/trace_full_${hex}.json`;
+}
+
+async function getTrace(hex, off) {
+  const attempts = [];
+  for (const host of TRACE_HOSTS) {
+    attempts.push(traceURL(host, hex, off, false));
+    if (off === 0) attempts.push(traceURL(host, hex, 0, true));
+  }
+  const errors = [];
+  for (const url of attempts) {
+    try {
+      const r = await fetchTO(url, 12000);
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const j = await r.json();
+      if (!j || !Array.isArray(j.trace)) throw new Error("bad payload");
+      return { ok: true, host: new URL(url).hostname, ...j };
+    } catch (e) {
+      errors.push(`${url}: ${e.name === "AbortError" ? "timeout" : e.message}`);
+    }
+  }
+  return { ok: false, errors };
+}
+
+function health() {
+  return {
+    ok: true,
+    version: "15.0.0",
+    fleet: fleet.length,
+    aircraft: {
+      ok: !!acState.payload,
+      source: acState.source,
+      ageSec: acState.at ? Math.round((Date.now() - acState.at) / 1000) : null,
+      count: acState.payload?.ac?.length ?? 0,
+      lastError: acState.lastError,
+    },
+    fires: {
+      ok: !!fireState.payload,
+      ageSec: fireState.at ? Math.round((Date.now() - fireState.at) / 1000) : null,
+      count: fireState.payload?.length ?? 0,
+      lastError: fireState.lastError,
+    },
+  };
+}
+
+async function handleApi(req, res) {
+  const url = new URL(req.url, "http://localhost");
+  const path = url.pathname;
+  const force = url.searchParams.get("force") === "1";
+
+  if (path === "/api/health") {
+    json(res, 200, health());
+    return true;
+  }
+  if (path === "/api/aircraft") {
+    const body = await getAircraft(force);
+    json(res, body.ok || body.stale ? 200 : 502, body);
+    return true;
+  }
+  if (path === "/api/fires") {
+    const body = await getFires(force);
+    json(res, body.ok ? 200 : 502, body);
+    return true;
+  }
+  if (path === "/api/trace") {
+    const hex = (url.searchParams.get("hex") || "").toLowerCase();
+    const off = Number(url.searchParams.get("off") || "0");
+    if (!/^[0-9a-f]{6}$/.test(hex) || !Number.isInteger(off) || off < 0 || off > 7) {
+      json(res, 400, { ok: false, error: "hex (6 hex chars) and off (0–7) required" });
+      return true;
+    }
+    const body = await getTrace(hex, off);
+    json(res, body.ok ? 200 : 502, body);
+    return true;
+  }
+  return false;
+}
+
+async function start() {
+  let vite;
+  if (!PROD) {
+    vite = await createViteServer({
+      root: ROOT,
+      server: { middlewareMode: true, allowedHosts: true },
+      appType: "spa",
+    });
+  }
+
+  const dist = join(ROOT, "dist");
+  const mime = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".webmanifest": "application/manifest+json",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+    ".woff2": "font/woff2",
+    ".map": "application/json",
+  };
+
+  const server = createServer(async (req, res) => {
+    try {
+      if (!req.url) {
+        res.writeHead(400);
+        res.end("bad request");
+        return;
+      }
+      if (req.url.startsWith("/api/")) {
+        const handled = await handleApi(req, res);
+        if (handled) return;
+      }
+      if (!PROD) {
+        vite.middlewares(req, res, () => {
+          res.writeHead(404);
+          res.end("not found");
+        });
+        return;
+      }
+      let filePath = join(dist, decodeURIComponent(req.url.split("?")[0]));
+      if (filePath.endsWith("/") || !existsSync(filePath)) {
+        filePath = join(dist, "index.html");
+      }
+      if (!existsSync(filePath)) {
+        res.writeHead(404);
+        res.end("not found");
+        return;
+      }
+      const ext = filePath.slice(filePath.lastIndexOf("."));
+      res.writeHead(200, { "Content-Type": mime[ext] || "application/octet-stream" });
+      res.end(readFileSync(filePath));
+    } catch (e) {
+      res.writeHead(500, { "Content-Type": "text/plain" });
+      res.end("server error: " + e.message);
+    }
+  });
+
+  server.listen(PORT, "0.0.0.0", () => {
+    console.log(`ATV listening on http://127.0.0.1:${PORT} (${PROD ? "prod" : "dev"})`);
+  });
+}
+
+start().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
