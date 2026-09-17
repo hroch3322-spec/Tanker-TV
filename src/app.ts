@@ -605,6 +605,51 @@ function updateFireLabels() {
 function fireKey(fr: Fire) {
   return fr.irwin || `${fr.n}|${fr.la.toFixed(4)}|${fr.lo.toFixed(4)}`;
 }
+
+function fireFin(fr: Fire): {
+  fireCode: string | null;
+  fsJob: string | null;
+  override: string | null;
+} {
+  const x = fr.x || {};
+  const pick = (...keys: string[]) => {
+    for (const k of keys) {
+      const t = x[k];
+      if (t != null && t !== "") return String(t).trim();
+    }
+    return null;
+  };
+  const fireCode = pick("FireCode", "attr_FireCode");
+  const jc = pick("FSJobCode", "attr_FSJobCode");
+  const override = pick("FSOverrideCode", "attr_FSOverrideCode");
+  return { fireCode, fsJob: jc && fireCode ? jc + fireCode : null, override };
+}
+
+function fireCodeHoverLine(fr: Fire): string {
+  const fin = fireFin(fr);
+  const fc = fin.fireCode ? esc(fin.fireCode) : "not assigned";
+  const job = fin.fsJob
+    ? esc(fin.fsJob) + (fin.override ? " (" + esc(fin.override) + ")" : "")
+    : "not listed";
+  return `<br><span style="font-family:var(--mono);font-size:10px;color:#888">Fire code ${fc} · FS job ${job}</span>`;
+}
+
+function fireCodeHeadHTML(fr: Fire): string {
+  const fin = fireFin(fr);
+  const fc = fin.fireCode ? esc(fin.fireCode) : "Not assigned";
+  let job: string;
+  if (fin.fsJob) {
+    job = esc(fin.fsJob) + (fin.override ? ` (${esc(fin.override)})` : "");
+  } else if (fin.fireCode) {
+    job = "Not listed in feed";
+  } else {
+    job = "Not listed";
+  }
+  return `<div class="fpcodes">
+    <div><span class="k">Fire code</span> <span class="fpmono">${fc}</span></div>
+    <div><span class="k">FS job code</span> <span class="fpmono">${job}</span></div>
+  </div>`;
+}
 function fireInfoHTML(fr: Fire) {
   const x = fr.x || {};
   const v = (k: string) => {
@@ -663,17 +708,6 @@ function fireInfoHTML(fr: Fire) {
     add("Tankers on it", on.length ? on.join(", ") : "None detected");
   }
   add("Location", `<span class="fpmono">${fr.la.toFixed(4)}, ${fr.lo.toFixed(4)}</span>`);
-  add("Fire code", v("FireCode") ? `<span class="fpmono">${esc(String(v("FireCode")))}</span>` : "Not assigned");
-  {
-    const jc = v("FSJobCode"),
-      fc = v("FireCode"),
-      ov = v("FSOverrideCode");
-    let fin: string | null = null;
-    if (jc && fc)
-      fin = `<span class="fpmono">${esc(String(jc).trim() + String(fc).trim())}${ov ? ` (${esc(String(ov).trim())})` : ""}</span>${ov ? "" : ' <span style="color:var(--muted);font-weight:400">no override listed</span>'}`;
-    else if (fc) fin = '<span style="color:var(--muted);font-weight:400">Not listed in feed</span>';
-    add("FS job code", fin);
-  }
   add("Fire ID", v("UniqueFireIdentifier") ? `<span class="fpmono">${esc(String(v("UniqueFireIdentifier")))}</span>` : null);
   add("IRWIN", fr.irwin ? `<span class="fpmono">${esc(String(fr.irwin).replace(/[{}]/g, ""))}</span>` : null);
   add("209 report", when(dt("ICS209ReportDateTime")));
@@ -681,6 +715,7 @@ function fireInfoHTML(fr: Fire) {
   const pu = pk ? untilStr(pk) : "";
   return `<div class="fp">
     <h4>${esc(fr.n)}</h4>
+    ${fireCodeHeadHTML(fr)}
     <div class="fpsub">${place || "Location details not reported"}${v("CpxName") ? ` · ${esc(String(v("CpxName")))}` : ""}</div>
     ${sun.sunset ? `<div class="fpsun">Sunset ${fmtClock(sun.sunset, tz, true)} · Pumpkin ${fmtClock(pk, tz)}${pu && pu !== "passed" ? ` <span>(${pu})</span>` : ""}</div>` : ""}
     ${v("IncidentShortDescription") ? `<div class="fpdesc">${esc(String(v("IncidentShortDescription")))}</div>` : ""}
@@ -728,7 +763,7 @@ function drawMap(finderResults: RankedBase[] | null) {
     });
     if (!L.Browser.mobile)
       fm.bindTooltip(
-        `${esc(fr.n)} · ${fr.ac != null ? Math.round(fr.ac).toLocaleString() + " ac" : "size not yet reported"}${fr.pc != null ? " · " + Math.round(fr.pc) + "% cont." : ""}${fr.st ? " · " + esc(fr.st) : ""}${fr.disc ? "<br>Discovered " + fmtFireDate(fr.disc) : ""}${solLine}${fr.irwin ? '<br><span style="font-family:var(--mono);font-size:10px;color:#888">IRWIN ' + esc(shortIrwin(fr.irwin)) + "</span>" : ""}<br><b>Click for full fire info</b>`,
+        `${esc(fr.n)} · ${fr.ac != null ? Math.round(fr.ac).toLocaleString() + " ac" : "size not yet reported"}${fr.pc != null ? " · " + Math.round(fr.pc) + "% cont." : ""}${fr.st ? " · " + esc(fr.st) : ""}${fr.disc ? "<br>Discovered " + fmtFireDate(fr.disc) : ""}${solLine}${fireCodeHoverLine(fr)}<br><b>Click for full fire info</b>`,
       );
     fm.addTo(gFires);
     fm.on("click", (e) => {

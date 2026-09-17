@@ -136,6 +136,9 @@ footer{margin-top:16px;font-size:11.5px;color:var(--muted);line-height:1.5}
 .fp{max-height:300px;overflow-y:auto;min-width:200px;overscroll-behavior:contain}
 @media(max-width:520px){.fp{max-height:210px}.fp h4{font-size:14px}}
 .fp h4{margin:0 0 2px;font-size:15px}
+.fp .fpcodes{margin:2px 0 6px;line-height:1.45}
+.fp .fpcodes .k{color:var(--muted);font-size:10.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;margin-right:6px}
+.fp .fpcodes .fpmono{font-size:13.5px;font-weight:700}
 .fp .fpsub{color:var(--muted);font-size:11.5px;margin-bottom:6px}
 .fp .fpsun{background:#FFF3EE;border-left:3px solid #B2360F;padding:4px 7px;border-radius:4px;margin:6px 0;font-weight:700}
 .fp .fpsun span{font-weight:400;color:var(--muted)}
