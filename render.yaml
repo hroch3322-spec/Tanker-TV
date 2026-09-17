@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: atv-airtanker-vector
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ATV_PROD
+        value: "1"

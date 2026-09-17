@@ -35,6 +35,23 @@ npm start
 
 That process is the web app **and** the feed proxy. Workers should hit this hosted URL, not open an HTML file. Opening as `file://` is what made the old copy depend on public CORS relays.
 
+## Public internet (and updating it)
+
+Yes — you can change it whenever you want. The live site is a deploy of this repo, not a frozen copy. Typical loop:
+
+1. Edit here (roster in `src/data/bases.json` / `src/data/fleet.json`, ETE speeds in `src/lib/ete.ts`, or the app itself).
+2. Try it locally with `npm run dev` if you want a sanity check.
+3. Commit and push to `main`.
+4. The host rebuilds (usually 1–3 minutes). The public URL stays the same; coworkers already bookmarked it.
+
+Turn on **auto-deploy from `main`** on Render, Railway, or Fly so a push is the update. You do not log into the host to change a base or tail.
+
+This project still needs a GitHub (or similar) repository before a host can watch it — use **Create repo** in this window if you have not already.
+
+Dockerfile in the repo root is enough for those hosts. They must run **Node**, not static GitHub Pages. Render example: New → Web Service → this repo → Docker. It will pick `PORT` automatically and use `/api/health`.
+
+The public site has no login. Anyone with the URL gets Base Finder and the live fleet board.
+
 ### Share a fire
 
 A ranking URL looks like:

@@ -4,9 +4,8 @@
  */
 import { createServer } from "node:http";
 import { readFileSync, existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer as createViteServer } from "vite";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
@@ -283,6 +282,7 @@ async function handleApi(req, res) {
 async function start() {
   let vite;
   if (!PROD) {
+    const { createServer: createViteServer } = await import("vite");
     vite = await createViteServer({
       root: ROOT,
       server: { middlewareMode: true, allowedHosts: true },
@@ -322,8 +322,15 @@ async function start() {
         });
         return;
       }
-      let filePath = join(dist, decodeURIComponent(req.url.split("?")[0]));
-      if (filePath.endsWith("/") || !existsSync(filePath)) {
+      const rel = decodeURIComponent(req.url.split("?")[0] || "/");
+      const distRoot = resolve(dist);
+      let filePath = resolve(distRoot, "." + rel);
+      if (!filePath.startsWith(distRoot + "/") && filePath !== distRoot) {
+        res.writeHead(403);
+        res.end("forbidden");
+        return;
+      }
+      if (filePath.endsWith("/") || !existsSync(filePath) || filePath === distRoot) {
         filePath = join(dist, "index.html");
       }
       if (!existsSync(filePath)) {
@@ -341,7 +348,7 @@ async function start() {
   });
 
   server.listen(PORT, "0.0.0.0", () => {
-    console.log(`ATV listening on http://127.0.0.1:${PORT} (${PROD ? "prod" : "dev"})`);
+    console.log(`ATV listening on 0.0.0.0:${PORT} (${PROD ? "prod" : "dev"})`);
   });
 }
 
