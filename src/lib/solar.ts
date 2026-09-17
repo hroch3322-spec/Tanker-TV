@@ -1,3 +1,5 @@
+import { civilDate } from "./tz";
+
 export type SolarTimes = {
   sunrise: Date | null;
   sunset: Date | null;
@@ -6,18 +8,23 @@ export type SolarTimes = {
   pumpkin: Date | null;
   civilEnd: Date | null;
   civilStart: Date | null;
+  tz: string;
 };
 
 /**
  * Official solar times for a given lat/lon and date, via the NOAA solar algorithm.
  * CLOCK/OFFICIAL times only — they do not account for terrain shadowing.
+ * `tz` is the IANA zone at the fire/base; civil date and formatted clocks use it,
+ * not the browser timezone, so a shared tab in UTC still shows pumpkin at the fire.
  */
-export function solarTimes(lat: number, lon: number, when?: Date): SolarTimes {
+export function solarTimes(lat: number, lon: number, when?: Date, tz = "UTC"): SolarTimes {
   const date = when || new Date();
+  const civil = civilDate(date, tz);
   const rad = Math.PI / 180;
   const deg = 180 / Math.PI;
-  const start = new Date(date.getFullYear(), 0, 0);
-  const doy = Math.floor((date.getTime() - start.getTime()) / 86400000);
+  const start = Date.UTC(civil.year, 0, 0);
+  const thisDay = Date.UTC(civil.year, civil.month - 1, civil.day);
+  const doy = Math.round((thisDay - start) / 86400000);
   const y = ((2 * Math.PI) / 365) * (doy - 1 + 0.5);
   const eqt =
     229.18 *
@@ -48,9 +55,7 @@ export function solarTimes(lat: number, lon: number, when?: Date): SolarTimes {
   function mk(haDeg: number | null, rising: boolean): Date | null {
     if (haDeg == null) return null;
     const minutesUTC = 720 - 4 * (lon + (rising ? haDeg : -haDeg)) - eqt;
-    const d = new Date(
-      Date.UTC(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, 0),
-    );
+    const d = new Date(Date.UTC(civil.year, civil.month - 1, civil.day, 0, 0, 0));
     d.setUTCMinutes(d.getUTCMinutes() + minutesUTC);
     return d;
   }
@@ -71,13 +76,18 @@ export function solarTimes(lat: number, lon: number, when?: Date): SolarTimes {
     pumpkin: off(ss, 30),
     civilEnd: civEnd,
     civilStart: mk(ha(CIVIL_ZEN), true),
+    tz,
   };
 }
 
-export function fmtClock(d: Date | null | undefined): string {
-  return d
-    ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-    : "—";
+export function fmtClock(d: Date | null | undefined, tz?: string, withZone = false): string {
+  if (!d) return "—";
+  return d.toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: tz,
+    timeZoneName: withZone ? "short" : undefined,
+  });
 }
 
 export function untilStr(d: Date | null | undefined): string {

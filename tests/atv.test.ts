@@ -5,7 +5,8 @@ import { angDiff, brg, distNM, inAlaskaCoords, nearest } from "../src/lib/geo";
 import { esc } from "../src/lib/html";
 import { fmtETE, parsePos } from "../src/lib/parse";
 import { selfTest } from "../src/lib/selftest";
-import { solarTimes } from "../src/lib/solar";
+import { fmtClock, solarTimes } from "../src/lib/solar";
+import { BASE_TZ, tzFor } from "../src/lib/tz";
 import bases from "../src/data/bases.json";
 import fleet from "../src/data/fleet.json";
 import type { Base, Tail } from "../src/types";
@@ -99,12 +100,42 @@ describe("ETE", () => {
 
 describe("solar", () => {
   it("returns sunrise before sunset at COS in mid-September", () => {
-    const sun = solarTimes(38.8133, -104.7117, new Date(Date.UTC(2026, 8, 15, 18, 0, 0)));
+    const sun = solarTimes(38.8133, -104.7117, new Date(Date.UTC(2026, 8, 15, 18, 0, 0)), "America/Denver");
     expect(sun.sunrise).toBeInstanceOf(Date);
     expect(sun.sunset).toBeInstanceOf(Date);
     expect(sun.sunrise!.getTime()).toBeLessThan(sun.sunset!.getTime());
     expect(sun.pumpkin!.getTime() - sun.sunset!.getTime()).toBe(30 * 60000);
     expect(sun.arrivalCutoff!.getTime()).toBe(sun.sunset!.getTime() - 30 * 60000);
+  });
+
+  it("prints COS sunset in Mountain time even when the runtime is UTC", () => {
+    const sun = solarTimes(38.8133, -104.7117, new Date("2026-09-16T18:00:00Z"), "America/Denver");
+    expect(fmtClock(sun.sunset, "America/Denver")).toMatch(/^[67]:\d{2} PM$/);
+  });
+
+  it("treats a 12-min ETE at 7:51 PM MDT as after pumpkin, not before sunrise", () => {
+    // 01:51 UTC Sep 17 = 7:51 PM MDT Sep 16. COS sunset is ~7:06 PM MDT.
+    const when = new Date("2026-09-17T01:51:00Z");
+    const sun = solarTimes(38.8133, -104.7117, when, "America/Denver");
+    const dayEnd = new Date(sun.sunset!.getTime() + 30 * 60000);
+    const arr = new Date(when.getTime() + 12 * 60000);
+    expect(arr.getTime()).toBeGreaterThan(dayEnd.getTime());
+    expect(fmtClock(sun.sunset, "America/Denver", true)).toMatch(/PM M[DS]T/);
+  });
+});
+
+describe("base timezones", () => {
+  it("has an IANA zone for every ATBD base", () => {
+    const missing = B.filter((b) => !BASE_TZ[b.c]).map((b) => b.c);
+    const extra = Object.keys(BASE_TZ).filter((c) => !B.some((b) => b.c === c));
+    expect(missing).toEqual([]);
+    expect(extra).toEqual([]);
+  });
+
+  it("uses Phoenix (no DST) at Gateway and Denver at COS", () => {
+    expect(tzFor(33.3, -111.66, "IWA")).toBe("America/Phoenix");
+    expect(tzFor(38.81, -104.71, "COS")).toBe("America/Denver");
+    expect(tzFor(64.8, -147.8, "FAI")).toBe("America/Anchorage");
   });
 });
 

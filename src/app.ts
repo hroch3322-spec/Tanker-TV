@@ -9,6 +9,7 @@ import { esc } from "./lib/html";
 import { fmtAge, fmtETE, fmtFireDate, parsePos, shortIrwin } from "./lib/parse";
 import { selfTest } from "./lib/selftest";
 import { fmtClock, solarTimes, untilStr } from "./lib/solar";
+import { tzFor } from "./lib/tz";
 
 export const B = basesJson as Base[];
 export const F = fleetJson as Tail[];
@@ -78,6 +79,19 @@ function $(id: string): HTMLElement {
   const el = document.getElementById(id);
   if (!el) throw new Error("missing #" + id);
   return el;
+}
+
+function zone(lat: number, lon: number): string {
+  const n = nearest(lat, lon, B, (b) => b.la, (b) => b.lo);
+  return tzFor(lat, lon, n?.item.c);
+}
+
+function sunAt(lat: number, lon: number, when?: Date) {
+  return solarTimes(lat, lon, when, zone(lat, lon));
+}
+
+function clockAt(d: Date | null | undefined, lat: number, lon: number, withZone = false): string {
+  return fmtClock(d, zone(lat, lon), withZone);
 }
 
 function runSelfTest() {
@@ -244,10 +258,7 @@ function destETA(a: AcRec, fl: Tail, hex: string): Dest | null {
   best.etaMin = Math.round(min);
   best.etaLo = Math.max(1, Math.round(min * 0.85));
   best.etaHi = Math.round(min * 1.2);
-  best.etaClock = new Date(Date.now() + min * 60000).toLocaleTimeString([], {
-    hour: "numeric",
-    minute: "2-digit",
-  });
+  best.etaClock = fmtClock(new Date(Date.now() + min * 60000), zone(best.la, best.lo));
   best.lowConf = !best.confirmed;
   return best;
 }
@@ -606,13 +617,16 @@ function fireInfoHTML(fr: Fire) {
     const ms = typeof t === "number" ? t : Date.parse(String(t));
     return isNaN(ms) ? null : new Date(ms);
   };
+  const tz = zone(fr.la, fr.lo);
   const when = (d: Date | null) =>
-    d ? `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${fmtClock(d)}` : null;
+    d
+      ? `${d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: tz })} ${fmtClock(d, tz)}`
+      : null;
   const rows: string[] = [];
   const add = (k: string, val: string | null | undefined) => {
     if (val != null && val !== "") rows.push(`<dt>${k}</dt><dd>${val}</dd>`);
   };
-  const sun = solarTimes(fr.la, fr.lo);
+  const sun = sunAt(fr.la, fr.lo);
   const pk = sun.sunset ? new Date(sun.sunset.getTime() + 30 * 60000) : null;
   const place = [v("POOCity"), v("POOCounty") ? String(v("POOCounty")) + " Co." : null, fr.st ? String(fr.st).replace(/^US-/, "") : null]
     .filter(Boolean)
@@ -668,7 +682,7 @@ function fireInfoHTML(fr: Fire) {
   return `<div class="fp">
     <h4>${esc(fr.n)}</h4>
     <div class="fpsub">${place || "Location details not reported"}${v("CpxName") ? ` · ${esc(String(v("CpxName")))}` : ""}</div>
-    ${sun.sunset ? `<div class="fpsun">Sunset ${fmtClock(sun.sunset)} · Pumpkin ${fmtClock(pk)}${pu && pu !== "passed" ? ` <span>(${pu})</span>` : ""}</div>` : ""}
+    ${sun.sunset ? `<div class="fpsun">Sunset ${fmtClock(sun.sunset, tz, true)} · Pumpkin ${fmtClock(pk, tz)}${pu && pu !== "passed" ? ` <span>(${pu})</span>` : ""}</div>` : ""}
     ${v("IncidentShortDescription") ? `<div class="fpdesc">${esc(String(v("IncidentShortDescription")))}</div>` : ""}
     <dl>${rows.join("")}</dl>
     ${mode === "finder" ? `<div class="fpsub">Bases below are ranked from this fire.</div>` : `<button class="fpbtn" data-rankfire="${esc(fireKey(fr))}">Rank bases from this fire</button>`}
@@ -703,8 +717,8 @@ function drawMap(finderResults: RankedBase[] | null) {
   for (const fr of fires) {
     const sz = fr.ac || 0;
     const rad = sz >= 10000 ? 6.5 : sz >= 1000 ? 5 : sz >= 100 ? 4 : 2.5;
-    const fst = solarTimes(fr.la, fr.lo);
-    const solLine = `<br><span style="font-size:10px;color:#B2360F">🎃 ${fmtClock(fst.pumpkin)}${untilStr(fst.pumpkin) ? " (" + untilStr(fst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SS ${fmtClock(fst.sunset)} · arrive by ${fmtClock(fst.arrivalCutoff)}</span>`;
+    const fst = sunAt(fr.la, fr.lo);
+    const solLine = `<br><span style="font-size:10px;color:#B2360F">🎃 ${clockAt(fst.pumpkin, fr.la, fr.lo)}${untilStr(fst.pumpkin) ? " (" + untilStr(fst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SS ${clockAt(fst.sunset, fr.la, fr.lo)} · arrive by ${clockAt(fst.arrivalCutoff, fr.la, fr.lo)}</span>`;
     const fm = L.circleMarker([fr.la, fr.lo], {
       radius: rad,
       color: "#B2360F",
@@ -736,7 +750,7 @@ function drawMap(finderResults: RankedBase[] | null) {
     L.circleMarker([r.b.la, r.b.lo], { radius: 11, color: "#DD4A26", weight: 2.5, fill: false }).addTo(gHl);
   }
   for (const b of B) {
-    const bst = solarTimes(b.la, b.lo);
+    const bst = sunAt(b.la, b.lo);
     const m = L.circleMarker([b.la, b.lo], {
       radius: b.v ? 6 : 5,
       color: "#fff",
@@ -745,7 +759,7 @@ function drawMap(finderResults: RankedBase[] | null) {
       fillOpacity: 1,
     })
       .bindTooltip(
-        `${esc(b.n)} (${b.c}) — ${b.v ? "VLAT" : "LAT"}${b.hl ? " · hot load" : ""}<br><span style="font-size:10px;color:#B2360F">🎃 ${fmtClock(bst.pumpkin)}${untilStr(bst.pumpkin) ? " (" + untilStr(bst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SR ${fmtClock(bst.sunrise)} · SS ${fmtClock(bst.sunset)}</span>`,
+        `${esc(b.n)} (${b.c}) — ${b.v ? "VLAT" : "LAT"}${b.hl ? " · hot load" : ""}<br><span style="font-size:10px;color:#B2360F">🎃 ${clockAt(bst.pumpkin, b.la, b.lo)}${untilStr(bst.pumpkin) ? " (" + untilStr(bst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SR ${clockAt(bst.sunrise, b.la, b.lo)} · SS ${clockAt(bst.sunset, b.la, b.lo)}</span>`,
       )
       .addTo(gBases);
     if (selBase === b.c) L.circleMarker([b.la, b.lo], { radius: 12, color: "#16232E", weight: 2.2, fill: false }).addTo(gHl);
@@ -926,7 +940,8 @@ function inAlaska(la: number, lo: number) {
 function eteHTML(b: Base, d: number) {
   const now = Date.now();
   if (!fire) return "";
-  const sun = solarTimes(fire[0], fire[1]);
+  const tz = zone(fire[0], fire[1]);
+  const sun = solarTimes(fire[0], fire[1], undefined, tz);
   const ak = inAlaska(fire[0], fire[1]);
   const off = (t: Date | null, m: number) => (t ? new Date(t.getTime() + m * 60000) : null);
   const dayStart = ak ? sun.civilStart : off(sun.sunrise, -30);
@@ -948,11 +963,11 @@ function eteHTML(b: Base, d: number) {
     let light = "";
     if (!repo && dayStart && dayEnd) {
       if (arr < dayStart) {
-        light = `<span class="eteflag">Arrives before ${ak ? "civil dawn" : "sunrise − 30 min"} (${fmtClock(dayStart)}), no drops</span>`;
+        light = `<span class="eteflag">Arrives before ${ak ? "civil dawn" : "sunrise − 30 min"} (${fmtClock(dayStart, tz)}), no drops</span>`;
       } else if (arr > dayEnd) {
-        light = `<span class="eteflag">Arrives after pumpkin (${fmtClock(dayEnd)}), no drops</span>`;
+        light = `<span class="eteflag">Arrives after pumpkin (${fmtClock(dayEnd, tz)}), no drops</span>`;
       } else if (lowAmEnd && arr < lowAmEnd) {
-        light = `<span class="etewarn">Within 30 min of sunrise, aerial supervision required until ${fmtClock(lowAmEnd)}</span>`;
+        light = `<span class="etewarn">Within 30 min of sunrise, aerial supervision required until ${fmtClock(lowAmEnd, tz)}</span>`;
       } else if (lowPmStart && arr > lowPmStart) {
         const left = Math.round((dayEnd.getTime() - arr.getTime()) / 60000);
         light = `<span class="etewarn">Within 30 min of sunset, aerial supervision required · ${left} min before pumpkin</span>`;
@@ -968,7 +983,7 @@ function eteHTML(b: Base, d: number) {
         <button data-eteprof="repo" class="${repo ? "on" : ""}" aria-pressed="${repo}">Unloaded</button>
       </div>
     </div>
-    ${repo ? "" : `<div class="etesun">At the ${fireName ? "fire" : "point"}: <b>Sunset ${fmtClock(sun.sunset)}</b> · <b>Pumpkin ${fmtClock(dayEnd)}</b>${untilStr(dayEnd) && untilStr(dayEnd) !== "passed" ? ` <span>(${untilStr(dayEnd)})</span>` : ""}</div>`}`;
+    ${repo ? "" : `<div class="etesun">At the ${fireName ? "fire" : "point"}: <b>Sunset ${fmtClock(sun.sunset, tz, true)}</b> · <b>Pumpkin ${fmtClock(dayEnd, tz)}</b>${untilStr(dayEnd) && untilStr(dayEnd) !== "passed" ? ` <span>(${untilStr(dayEnd)})</span>` : ""}</div>`}`;
   for (const r of rows) {
     const who = r.m.mil
       ? "Military (MAFFS wings)"
@@ -978,7 +993,7 @@ function eteHTML(b: Base, d: number) {
     h += `<div class="eterow${r.na ? " na" : ""}">
       <div class="mdl">${r.m.n}${r.here.map((t) => `<span class="ramp">${t} here</span>`).join("")}</div>
       <div class="spd">${r.spd} kt${r.estSpd ? "*" : ""}${r.m.sym || ""}<small>${Math.round(r.spd * 1.150779)} mph</small></div>
-      <div class="tm">${fmtETE(r.min)}<small>${r.na ? "—" : (repo ? "arrives " : "over fire ") + fmtClock(r.arr)}</small></div>
+      <div class="tm">${fmtETE(r.min)}<small>${r.na ? "—" : (repo ? "arrives " : "over fire ") + fmtClock(r.arr, tz)}</small></div>
       <div class="sub2">${r.gal ? r.gal.toLocaleString() + " gal · " : ""}${who}${r.na ? ` · <span class="eteflag">${r.na}</span>` : r.light ? " · " + r.light : ""}</div>
     </div>`;
   }
@@ -987,7 +1002,7 @@ function eteHTML(b: Base, d: number) {
     .map((m) => ` ${m.sym} ${m.note}`)
     .join("");
   h += `${restricted ? '<div class="etenote eteflag">⚠ ATBD remarks restrict some airtankers at this base. Confirm before planning.</div>' : ""}
-    <div class="etenote">Direct distance ÷ published cruise TAS (${ETE_SRC}), plus a flat ${ETE_ALLOW_MIN} min for takeoff, climb, and descent. No wind or routing. Arrival clock assumes wheels-up now. ${repo ? "No light limits shown when unloaded: multi-engine airtankers aren't limited to daylight, and empty ships may fly to bases after daylight hours (PMS 505)." : `Pumpkin is ${ak ? "the end of civil twilight (Alaska rule)" : "sunset + 30 min"}, the last time a drop is allowed (PMS 505). From 30 min before sunset until pumpkin, drops need aerial supervision on scene and crew concurrence; the same applies from 30 min before to 30 min after sunrise (${fmtClock(sun.sunrise)}). Times are for the ${fireName ? "fire" : "selected point"} and are not terrain-corrected.`}${repo && rows.some((r) => r.estSpd) ? " *No unloaded speed published; loaded speed used." : ""}${tips}</div>
+    <div class="etenote">Direct distance ÷ published cruise TAS (${ETE_SRC}), plus a flat ${ETE_ALLOW_MIN} min for takeoff, climb, and descent. No wind or routing. Arrival clock assumes wheels-up now. ${repo ? "No light limits shown when unloaded: multi-engine airtankers aren't limited to daylight, and empty ships may fly to bases after daylight hours (PMS 505)." : `Pumpkin is ${ak ? "the end of civil twilight (Alaska rule)" : "sunset + 30 min"}, the last time a drop is allowed (PMS 505). From 30 min before sunset until pumpkin, drops need aerial supervision on scene and crew concurrence; the same applies from 30 min before to 30 min after sunrise (${fmtClock(sun.sunrise, tz)}). Clocks are local to the ${fireName ? "fire" : "selected point"}, not your phone, and are not terrain-corrected.`}${repo && rows.some((r) => r.estSpd) ? " *No unloaded speed published; loaded speed used." : ""}${tips}</div>
   </div>`;
   return h;
 }

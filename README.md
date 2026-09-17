@@ -8,7 +8,7 @@ Distance-to-fire ranking for every LAT/VLAT base, plus a live board for the 39-s
 
 - **Base Finder** — paste a fire (decimal degrees; west longitude works without the minus), tap the map, or tap a NIFC incident. Bases sort by DTF. Filters: LAT vs VLAT, hot loading, fuel & load, MAFFS.
 - **Copy ranking / Copy link** — paste a 10-base list into chat, or send a coworker a URL that opens the same fire and filters.
-- **ETE by tanker** — published cruise TAS (FS Standards for Airtanker Operations, 2026) plus 10 min for takeoff/climb/descent. Pumpkin and daylight flags are computed at the fire. No wind, no routing, not terrain-corrected.
+- **ETE by tanker** — published cruise TAS (FS Standards for Airtanker Operations, 2026) plus 10 min for takeoff/climb/descent. Pumpkin and daylight flags are computed at the fire and shown in that location's timezone (nearest ATB), not the phone's. No wind, no routing, not terrain-corrected.
 - **Fleet Board** — live ADS-B of the contract roster through this app’s own proxy (adsb.one, then adsb.lol / adsb.fi). If a provider blips, the board holds the last good snapshot instead of going blank.
 - **History** — last 4 days of tar1090 traces, with this board’s own recording as fallback.
 
