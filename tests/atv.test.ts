@@ -6,7 +6,7 @@ import { esc } from "../src/lib/html";
 import { fmtETE, parsePos } from "../src/lib/parse";
 import { selfTest } from "../src/lib/selftest";
 import { filterFleet, kindOf, parseFilter, parseIds } from "../src/lib/fleetFilter";
-import { mapClosedNote, mapDatesLabel, onMap } from "../src/lib/mapdates";
+import { compactDaysOff, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote } from "../src/lib/mapdates";
 import { fmtClock, solarTimes } from "../src/lib/solar";
 import { BASE_TZ, tzFor } from "../src/lib/tz";
 import bases from "../src/data/bases.json";
@@ -51,6 +51,40 @@ describe("data integrity", () => {
     expect(mapClosedNote(fhu, sep20, "America/Phoenix")).toMatch(/MAP ended Jul 21, 2026/);
     expect(onMap(ptv, sep20, "America/Los_Angeles")).toBe(true);
     expect(mapDatesLabel(ptv)).toBe("Jan 1 – Dec 31, 2026");
+  });
+
+  it("puts 2026 MAP dates and days off on airtankers from the daily report", () => {
+    const t102 = F.find((f) => f.id === "T-102")!;
+    const t103 = F.find((f) => f.id === "T-103")!;
+    const t133 = F.find((f) => f.id === "T-133")!;
+    const t138 = F.find((f) => f.id === "T-138")!;
+    const t01 = F.find((f) => f.id === "T-01")!;
+    const t03 = F.find((f) => f.id === "T-03")!;
+    const s261 = F.find((f) => f.id === "S-261")!;
+    const sep20 = new Date("2026-09-20T18:00:00Z");
+    const jan10 = new Date("2026-01-10T18:00:00Z");
+    expect(mapDatesLabel(t102)).toBe("Jan 19 – Oct 18, 2026");
+    expect(daysOffLabel(t102)).toBe("Wednesdays, Jan 21 – Oct 14, 2026");
+    expect(isDayOff(t102, sep20, "America/Chicago")).toBe(false);
+    expect(tankerMapNote(t102, sep20, "America/Chicago")).toBeNull();
+    expect(onMap(t102, jan10, "America/Chicago")).toBe(false);
+    expect(tankerMapNote(t102, jan10, "America/Chicago")).toMatch(/MAP starts Jan 19, 2026/);
+    expect(isDayOff(t103, sep20, "America/Denver")).toBe(true);
+    expect(tankerMapNote(t103, sep20, "America/Denver")).toBe("Day off today.");
+    expect(mapDatesLabel(t133)).toBe("Apr 24 – Oct 12, 2026");
+    expect(daysOffLabel(t133)).toBe("Fridays, May 8 – May 29, 2026");
+    expect(daysOffLabel(t138)).toBe("no days off listed");
+    expect(daysOffLabel(t01)).toBe("Tuesdays, Jun 16 – Sep 8, 2026; Mondays, Sep 14 – Dec 28, 2026");
+    expect(t03.mp).toBeUndefined();
+    expect(mapDatesLabel(t03)).toBeNull();
+    expect(mapDatesLabel(s261)).toBe("Feb 20 – Dec 13, 2026");
+    expect(daysOffLabel(s261)).toBe("no days off listed");
+    expect(compactDaysOff(["2026-04-28", "2026-05-11", "2026-05-18", "2026-05-25", "2026-06-01"])).toBe(
+      "Apr 28, 2026; Mondays, May 11 – Jun 1, 2026",
+    );
+    const withMap = F.filter((f) => f.mp);
+    expect(withMap.length).toBe(34);
+    expect(withMap.every((f) => f.k === "lat" || f.k === "vlat" || f.k === "scooper")).toBe(true);
   });
 
   it("maps every LAT/VLAT tail to an ETE model", () => {

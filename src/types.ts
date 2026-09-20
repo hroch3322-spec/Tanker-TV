@@ -36,6 +36,10 @@ export type Tail = {
   g: number;
   v: boolean;
   k: FleetKind;
+  /** 2026 MAP window from the Fixed Wing Daily Report Airtanker/Scooper Status (YYYY-MM-DD). */
+  mp?: [string, string][];
+  /** Scheduled days off (DO) on that MAP, YYYY-MM-DD. */
+  do?: string[];
 };
 
 export type EteModel = {

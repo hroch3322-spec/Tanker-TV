@@ -76,6 +76,20 @@ export function selfTest(B: Base[], F: Tail[]): string[] {
     if (isTanker(f) && !(f.g > 0)) fail.push(`${id}: tanker missing tank capacity`);
     if (isTanker(f) && !ETE_MODELS.some((m) => m.match && m.match.test(f.t)))
       fail.push(`${id}: type "${f.t}" has no ETE speed entry`);
+    if (f.mp) {
+      for (const pair of f.mp) {
+        if (!Array.isArray(pair) || pair.length !== 2 || !/^\d{4}-\d{2}-\d{2}$/.test(pair[0]) || !/^\d{4}-\d{2}-\d{2}$/.test(pair[1]) || pair[0] > pair[1])
+          fail.push(`${id}: bad MAP window ${JSON.stringify(pair)}`);
+      }
+    }
+    if (f.do) {
+      let prev = "";
+      for (const d of f.do) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) fail.push(`${id}: bad day off ${d}`);
+        else if (d <= prev) fail.push(`${id}: days off not sorted unique at ${d}`);
+        prev = d;
+      }
+    }
   }
   return fail;
 }

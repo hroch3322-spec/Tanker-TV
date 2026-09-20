@@ -25,7 +25,7 @@ import { fmtAge, fmtETE, fmtFireDate, parsePos, shortIrwin } from "./lib/parse";
 import { selfTest } from "./lib/selftest";
 import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
-import { mapClosedNote, mapDatesLabel, onMap } from "./lib/mapdates";
+import { daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote } from "./lib/mapdates";
 
 export const B = basesJson as Base[];
 export const F = fleetJson as Tail[];
@@ -123,6 +123,34 @@ function mapInfoHTML(b: Base) {
 
 function mapTag(b: Base) {
   return mapBits(b).closed ? '<span class="t closed">Closed</span>' : "";
+}
+
+function tankerMapBits(fl: Tail, a: AcRec | null) {
+  let tz: string | undefined;
+  if (a && a.lat != null && a.lon != null) tz = zone(a.lat, a.lon);
+  const now = new Date();
+  return {
+    dates: mapDatesLabel(fl),
+    daysOff: daysOffLabel(fl),
+    note: tankerMapNote(fl, now, tz),
+    dayOff: isDayOff(fl, now, tz),
+    offMap: onMap(fl, now, tz) === false,
+  };
+}
+
+function tankerMapHTML(fl: Tail, a: AcRec | null) {
+  const m = tankerMapBits(fl, a);
+  const dates = m.dates ? `<div class="rt">MAP <b>${esc(m.dates)}</b></div>` : "";
+  const days = m.daysOff ? `<div class="rt">Days off: ${esc(m.daysOff)}</div>` : "";
+  const note = m.note ? `<div class="${m.dayOff ? "dayoffnote" : "closednote"}">${esc(m.note)}</div>` : "";
+  return dates + days + note;
+}
+
+function tankerMapTag(fl: Tail, a: AcRec | null) {
+  const m = tankerMapBits(fl, a);
+  if (m.dayOff) return '<span class="t dayoff">Day off</span>';
+  if (m.offMap) return '<span class="t offmap">Off MAP</span>';
+  return "";
 }
 
 function sunAt(lat: number, lon: number, when?: Date) {
@@ -1366,9 +1394,10 @@ function renderFleet() {
         <button class="watchbtn${watching ? " on" : ""}" data-watchrow="${esc(s.fl.id)}" title="Add to custom watchlist">${watching ? "WATCHING" : "WATCH"}</button></div>
       <div class="amain">
         <div class="aline1"><span class="st ${s.c.code}">${s.c.code === "fire" ? "ON FIRE TRAFFIC" : s.c.code === "base" ? "AT BASE" : s.c.code === "air" ? "AIRBORNE" : s.c.code === "gndoff" ? "GND OFF-BASE" : "NO SIGNAL"}</span>${s.c.persisted ? '<span class="st nosig">SHUT DOWN</span>' : ""}
-        ${kindChip(s.fl)}<span class="where">${esc(s.c.label)}</span></div>
+        ${kindChip(s.fl)}${tankerMapTag(s.fl, s.a)}<span class="where">${esc(s.c.label)}</span></div>
         <div class="adet">${det}</div>
         <div class="aop">${s.fl.r ? s.fl.r + " · " : ""}${esc(s.fl.t)} · ${esc(s.fl.o)}</div>
+        ${tankerMapHTML(s.fl, s.a)}
       </div></div>`;
   }
   $("stat").innerHTML = "";
