@@ -20,7 +20,13 @@
     "rf": "134.0750",
     "d": "College Station Phone:(979) 428-5431",
     "hz": "Caution: Commercial Air Traffic",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-01-01",
+        "2026-10-15"
+      ]
+    ]
   },
   {
     "n": "Alamogordo",
@@ -43,7 +49,13 @@
     "rf": "120.8750",
     "d": "Alamogordo Phone:(575) 437-2286",
     "hz": "Holloman AFB Contacts Cherokee Control 126.95 or Holloman Approach 120.6.",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-03-15",
+        "2026-07-13"
+      ]
+    ]
   },
   {
     "n": "Albuquerque",
@@ -66,7 +78,21 @@
     "rf": "120.8750",
     "d": "Albuquerque Dispatch Center Phone:(505) 346-2660",
     "hz": "Caution: Balloons, Ultra Lights, and Gliders in the area. Airtanker Base Ramp limited to ST 155 (120 K on a portion of M1. See STIF) for",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-04-01",
+        "2026-08-01"
+      ],
+      [
+        "2026-08-07",
+        "2026-08-12"
+      ],
+      [
+        "2026-08-28",
+        "2026-09-30"
+      ]
+    ]
   },
   {
     "n": "Amarillo",
@@ -135,7 +161,13 @@
     "rf": "123.9750",
     "d": "CNIDC Phone:(775) 623-1558",
     "hz": "General aviation activity on airport. Military SUA/training route in area FBO: 775-635-2245 MAFFs: 1. Taxiway limit ST 157; Don't use western-most TWY",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-06-15",
+        "2026-09-30"
+      ]
+    ]
   },
   {
     "n": "Bemidji",
@@ -158,7 +190,8 @@
     "rf": "120.1250",
     "d": "MN Interagency Coordination Center Phone:(218) 327-4582",
     "hz": "Birds Please call Fixed-Wing Operations Specialist during off season- Dan Olds (218) 322-",
-    "bf": false
+    "bf": false,
+    "mp": []
   },
   {
     "n": "Billings",
@@ -181,7 +214,13 @@
     "rf": "123.9750",
     "d": "Billings Interagency Dispatch Center Phone:(406) 896-2900",
     "hz": "Center website under aviation. Updated annually Radio/Time Keeper (Hot Box) staffed only during flight operations (406) 896-2926",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-05-28",
+        "2026-09-30"
+      ]
+    ]
   },
   {
     "n": "Bishop",
@@ -227,7 +266,13 @@
     "rf": "133.5750",
     "d": "Boise Dispatch Center",
     "hz": "River. Backcountry air ops 122.9 between BOI, Salmon, McCall, and Frank Church Wilderness.",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-06-01",
+        "2026-09-30"
+      ]
+    ]
   },
   {
     "n": "Brainerd",
@@ -250,7 +295,13 @@
     "rf": "120.1250",
     "d": "Minnesota Interagency Fire Center Phone:(218) 327-4582",
     "hz": "Training South of Brainerd. Please call Fixed-Wing Operations Specialist during off season Dan Olds. 218-322-",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-04-28",
+        "2026-11-05"
+      ]
+    ]
   },
   {
     "n": "Casper",
@@ -273,7 +324,13 @@
     "rf": "122.6750",
     "d": "Casper Dispatch Center Phone:(307) 233-1140",
     "hz": "Light Post approximately 30 feet from the edge of loading pit in Pit 1.",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-06-16",
+        "2026-09-30"
+      ]
+    ]
   },
   {
     "n": "Cedar City",
@@ -296,7 +353,13 @@
     "rf": "123.9750",
     "d": "Phone:(435) 865-4600",
     "hz": "runway 08/26 bearing strength. MAFFS approved to 2S175 per letter of agreement. FBO Gate One contact number:",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-05-16",
+        "2026-09-15"
+      ]
+    ]
   },
   {
     "n": "Channel Islands",
@@ -342,7 +405,13 @@
     "rf": "122.6750",
     "d": "Cherokee Dispatch Phone:(423) 476-9761",
     "hz": "Caution: Large flocks of birds in vicinity of airport *Contact ATB before initiating VLAT Operations. Transient aircraft avoid security zone",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-03-14",
+        "2026-05-14"
+      ]
+    ]
   },
   {
     "n": "Chester",
@@ -365,7 +434,13 @@
     "rf": "123.9750",
     "d": "Susanville Dispatch Phone:(530) 257-5575",
     "hz": "LATs have been reapproved, contact ATBM for further information. No Avgas truck, recip. Aircraft use commercial pump @ FBO. Commerical Pump & Jet",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-06-15",
+        "2026-10-15"
+      ]
+    ]
   },
   {
     "n": "Chico",
@@ -411,7 +486,13 @@
     "rf": "133.5750",
     "d": "Coeur d'Alene Dispatch Phone:(208) 772-3283",
     "hz": "Aircraft maintain wing tip clearances taxiing in ramp area Hot Loading for SEATs common/LATs very uncommon. Hot Refueling for",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-05-17",
+        "2026-09-30"
+      ]
+    ]
   },
   {
     "n": "Colorado Springs",
@@ -434,7 +515,13 @@
     "rf": "133.5750",
     "d": "Pueblo Dispatch Phone:(719) 553-1600",
     "hz": "None Known at this time",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-01-12",
+        "2026-10-15"
+      ]
+    ]
   },
   {
     "n": "Delta Junction",
@@ -480,7 +567,13 @@
     "rf": "123.9750",
     "d": "Durango Dispatch Phone:(970) 385-1324",
     "hz": "See ATBM",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-05-16",
+        "2026-09-30"
+      ]
+    ]
   },
   {
     "n": "Ely",
@@ -503,7 +596,13 @@
     "rf": "120.1250",
     "d": "MNCC Aviation Desk Phone:(218) 327-4582",
     "hz": "Possible deer and moose on Runway",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-05-15",
+        "2026-07-15"
+      ]
+    ]
   },
   {
     "n": "Fairbanks International Airtanker Base",
@@ -549,7 +648,13 @@
     "rf": "123.9750",
     "d": "Tucson Interagency Fire Center Phone:(520) 202-2710",
     "hz": "VLAT is sitting on ramp may have delay.",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-04-16",
+        "2026-07-21"
+      ]
+    ]
   },
   {
     "n": "Fox",
@@ -572,7 +677,13 @@
     "rf": "119.2250",
     "d": "Angeles Phone:(661) 723-2705",
     "hz": "Avoid Prison 3 miles SW of Airfield. Solar Tower Plant 4 Miles SE of infield Night Air Attack & Type 2 Night Helicopter on base. For after hours dispatch, call ",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-04-03",
+        "2026-11-30"
+      ]
+    ]
   },
   {
     "n": "Fresno",
@@ -595,7 +706,13 @@
     "rf": "123.9750",
     "d": "Sierra National Forest ECC Phone:(559) 500-4546",
     "hz": "Air Operations for further hazards.",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-05-03",
+        "2026-10-31"
+      ]
+    ]
   },
   {
     "n": "Gateway (Phoenix)",
@@ -618,7 +735,13 @@
     "rf": "122.6750",
     "d": "PIFC Phone:(480) 457-1555",
     "hz": "acrobatics activity, crop duster in local area",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-03-22",
+        "2026-08-31"
+      ]
+    ]
   },
   {
     "n": "Grand Junction",
@@ -641,7 +764,13 @@
     "rf": "122.6750",
     "d": "Grand Junction Dispatch Phone:(970) 257-4800",
     "hz": "Construction fence along SW side of ramp. MAFFS: 1) Txwy s C,C2,C3,C4 non-wt bearing for C-130 s 2) Modified Centerlines in",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-05-18",
+        "2026-09-30"
+      ]
+    ]
   },
   {
     "n": "Helena",
@@ -664,7 +793,13 @@
     "rf": "123.9750",
     "d": "Helena Dispatch Center Phone:(406) 449-5475",
     "hz": "Very active Air Guard helicopter operations east side of the Airtanker base. 1 DC10 Only Airtanker base has additional airtanker parking available for emergency",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-07-01",
+        "2026-09-15"
+      ]
+    ]
   },
   {
     "n": "Hibbing",
@@ -687,7 +822,8 @@
     "rf": "120.1250",
     "d": "MN Interagency Coordination Center Phone:(218) 327-4558",
     "hz": "Contact base staff for info Please call Fixed-Wing Operations Specialist Dan Olds during off season; 218- 322-",
-    "bf": false
+    "bf": false,
+    "mp": []
   },
   {
     "n": "Hill AFB",
@@ -710,7 +846,13 @@
     "rf": "122.6750",
     "d": "Phone:(801) 495-7600",
     "hz": "control of the Airforce. Flight plan required for all arriving and departing aircraft. All flights departing HIF",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-06-12",
+        "2026-10-08"
+      ]
+    ]
   },
   {
     "n": "Kenai",
@@ -779,7 +921,13 @@
     "rf": "122.6750",
     "d": "Lakeview Dispatch Phone:(541) 947-6315",
     "hz": "Birds, Military flight operations, Helicopters, Crop Dusters MAFFS approved to ST 164 per letter of agreement & Military waiver. Restricted to 4",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-06-01",
+        "2026-10-15"
+      ]
+    ]
   },
   {
     "n": "La Grande",
@@ -802,7 +950,13 @@
     "rf": "133.5750",
     "d": "La Grande Dispatch Phone:(541) 963-7171",
     "hz": "Summer Months LATs limited to RWY 12/30 for taxi/takeoff/landing, LATs prioritize Taxiway C when",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-06-16",
+        "2026-09-30"
+      ]
+    ]
   },
   {
     "n": "Ladd ATB",
@@ -848,7 +1002,13 @@
     "rf": "122.6750",
     "d": "FICC Phone:(850) 523-8600",
     "hz": "Caution: Check days and hours of airport control tower operations.",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-01-26",
+        "2026-05-31"
+      ]
+    ]
   },
   {
     "n": "McCall",
@@ -871,7 +1031,13 @@
     "rf": "124.1250",
     "d": "Payette Dispatch Phone:(208) 634-2757",
     "hz": "Helicopter, Helitanker, Back Country, Life-Flight, Charter, and General Aviation. BAe-146 and RJ-85 are not approved at MYL. \"Payette Dispatch\" A/A-3 121.825 or",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-06-28",
+        "2026-09-30"
+      ]
+    ]
   },
   {
     "n": "McClellan",
@@ -940,7 +1106,13 @@
     "rf": "122.6750",
     "d": "Rogue Valley Dispatch Phone:(541) 618-2505",
     "hz": "Seasonal Paraglider Activity, South near Woodrat Mtn. Contact Frequency 151.955 VLAT Base/East Cargo Ramp freq same as MFR. Notify tower going to VLAT/BASE",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-06-01",
+        "2026-10-15"
+      ]
+    ]
   },
   {
     "n": "Missoula",
@@ -963,7 +1135,13 @@
     "rf": "122.6750",
     "d": "Missoula Dispatch Phone:(406) 829-7060",
     "hz": "specific information. No locked-wheel turns on the airport. Flight Following/ (406) 829-7060 or FAX (406) 829-7083. Hot loading for SEATs and",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-06-15",
+        "2026-09-30"
+      ]
+    ]
   },
   {
     "n": "Mojave Air and Space Port",
@@ -1009,7 +1187,13 @@
     "rf": "122.6750",
     "d": "Wenatchee Dispatch Phone:(509) 884-3473",
     "hz": "birds",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-06-01",
+        "2026-10-15"
+      ]
+    ]
   },
   {
     "n": "Ocala",
@@ -1101,7 +1285,13 @@
     "rf": "122.6750",
     "d": "Eastern Idaho Phone:(208) 524-7600",
     "hz": "below 400 ft. AGL Runway 03/21 and taxiways rated to ST175.TWY 'G' HAS NO EDGE LIGHTS OR",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-06-19",
+        "2026-09-30"
+      ]
+    ]
   },
   {
     "n": "Porterville",
@@ -1124,7 +1314,13 @@
     "rf": "123.9750",
     "d": "Porterville Dispatch",
     "hz": "Ultralight traffic on airport",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-01-01",
+        "2026-12-31"
+      ]
+    ]
   },
   {
     "n": "Prescott",
@@ -1147,7 +1343,13 @@
     "rf": "122.6750",
     "d": "Prescott Dispatch Phone:(928) 777-5700",
     "hz": "wing).",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-05-25",
+        "2026-08-06"
+      ]
+    ]
   },
   {
     "n": "Punta Gorda",
@@ -1216,7 +1418,17 @@
     "rf": "122.6750",
     "d": "Great Plains Dispatch Center Phone:(605) 399-3160",
     "hz": "Caution: Military activity within 5-mile radius. (SDANG and EAFB operations) MAFFS:1)Enter Counter clockwise, right side to pits due to hoselength.2)North loop",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-02-17",
+        "2026-02-19"
+      ],
+      [
+        "2026-05-18",
+        "2026-09-30"
+      ]
+    ]
   },
   {
     "n": "Redding",
@@ -1239,7 +1451,13 @@
     "rf": "122.6750",
     "d": "122 17.8800",
     "hz": "Caution: Extensive student flight training and large flock of migratory birds. When Applicable_ Runway 16 departures to avoid populated areas. Climb runway",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-05-09",
+        "2026-10-31"
+      ]
+    ]
   },
   {
     "n": "Redmond",
@@ -1262,7 +1480,13 @@
     "rf": "123.9750",
     "d": "Central Oregon Interagency Dispatch Phone:(541) 316-7777",
     "hz": "is REQUIRED.",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-05-12",
+        "2026-10-15"
+      ]
+    ]
   },
   {
     "n": "Rohnerville",
@@ -1308,7 +1532,13 @@
     "rf": "122.6750",
     "d": "Alamogordo Interagency Dispatch Phone:(575) 437-0778",
     "hz": "Caution: 747 aircraft parked along TWY may present wingtip clearance hazard. To activate the base contact Nate Curnutt :575-628-0311 Main Runway 13,000 ft.",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-04-01",
+        "2026-07-07"
+      ]
+    ]
   },
   {
     "n": "San Bernardino",
@@ -1331,7 +1561,13 @@
     "rf": "123.9750",
     "d": "Federal Interagency Comm Center Phone:(909) 383-5654",
     "hz": "IFR may requir zero retardant load to meet minimum climb requirements. Class \"D\" Airspace. Hang glider area North of base.",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-05-15",
+        "2026-11-15"
+      ]
+    ]
   },
   {
     "n": "Santa Maria",
@@ -1354,7 +1590,13 @@
     "rf": "122.6750",
     "d": "Los Padres Dispatch Phone:(805) 961-5727",
     "hz": "Helicopter Parking is located west of the Jet Center and Trailers. VLAT in pit 3 or Annex only. Annex is located on East Side of Airport. On-Sit hotel and",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-05-16",
+        "2026-11-30"
+      ]
+    ]
   },
   {
     "n": "Silver City",
@@ -1377,7 +1619,13 @@
     "rf": "120.8750",
     "d": "Silver City Dispatch Phone:(575) 538-5371",
     "hz": "Contact Base",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-04-01",
+        "2026-07-22"
+      ]
+    ]
   },
   {
     "n": "Siskiyou County",
@@ -1446,7 +1694,13 @@
     "rf": "123.9250",
     "d": "Sierra Front Phone:(775) 883-5995",
     "hz": "Gliders and National Guard helicopters in area, extensive training on weekends. Obtain briefing on NV SUA from Unit Aviation Manager. Smokejumper Operations.",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-05-20",
+        "2026-09-30"
+      ]
+    ]
   },
   {
     "n": "Tanacross (Tok)",
@@ -1492,7 +1746,13 @@
     "rf": "133.5750",
     "d": "South Idaho Dispatch",
     "hz": "Contact Base Manager Water only loading available and Scooper wash-down at +200 deg. MAFFS: Pits Bi-",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-05-26",
+        "2026-09-30"
+      ]
+    ]
   },
   {
     "n": "Ukiah",
@@ -1538,6 +1798,12 @@
     "rf": "123.9750",
     "d": "SDC Alternate Phone:(928) 527-3552",
     "hz": "29 near terminal building and fuel farm",
-    "bf": false
+    "bf": false,
+    "mp": [
+      [
+        "2026-05-01",
+        "2026-07-22"
+      ]
+    ]
   }
 ]

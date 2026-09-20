@@ -1,5 +1,6 @@
 import type { FleetFilter, RankedBase } from "../types";
 import { parseFilter, parseIds } from "./fleetFilter";
+import { mapClosedNote, mapDatesLabel } from "./mapdates";
 
 export function rankingBriefing(opts: {
   fire: [number, number];
@@ -37,12 +38,14 @@ export function rankingBriefing(opts: {
       r.b.hl ? "hot-load" : "",
       r.b.fl ? "fuel+load" : "",
       r.b.m ? "MAFFS" : "",
+      mapClosedNote(r.b, opts.generatedAt) ? "CLOSED" : "",
       r.b.g,
     ]
       .filter(Boolean)
       .join(" ");
+    const map = mapDatesLabel(r.b);
     lines.push(
-      `${String(i + 1).padStart(2, " ")}. ${r.b.c.padEnd(4, " ")} ${r.b.n}  ${String(Math.round(r.d)).padStart(4, " ")} NM  ${String(Math.round(r.br)).padStart(3, "0")}°T  ${tags}`,
+      `${String(i + 1).padStart(2, " ")}. ${r.b.c.padEnd(4, " ")} ${r.b.n}  ${String(Math.round(r.d)).padStart(4, " ")} NM  ${String(Math.round(r.br)).padStart(3, "0")}°T  ${tags}${map ? `  MAP ${map}` : ""}`,
     );
   }
 

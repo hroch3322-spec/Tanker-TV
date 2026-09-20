@@ -20,6 +20,8 @@ export type Base = {
   d: string;
   hz: string;
   bf: boolean;
+  /** 2026 MAP windows from the Fixed Wing Daily Report Airtanker Base MAP (YYYY-MM-DD). */
+  mp?: [string, string][];
 };
 
 export type FleetKind = "lat" | "vlat" | "scooper" | "lead" | "aa";

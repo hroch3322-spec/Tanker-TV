@@ -84,7 +84,7 @@ Coverage gaps at low altitude and remote fields are real. A tanker can blink off
 
 ## Update the roster
 
-Edit `src/data/bases.json` and `src/data/fleet.json`. If you add or remove a base or tail, update the expected counts in `src/lib/selftest.ts` (`EXPECT_BASES`, `EXPECT_FLEET`, LAT/VLAT/scooper/lead/air-attack counts). The app banners on load if those checks fail — do not ship a silent bad roster.
+Edit `src/data/bases.json` and `src/data/fleet.json`. MAP open/close windows live on each base as `mp` (from the Fixed Wing Daily Report Airtanker Base MAP). If you add or remove a base or tail, update the expected counts in `src/lib/selftest.ts` (`EXPECT_BASES`, `EXPECT_FLEET`, LAT/VLAT/scooper/lead/air-attack counts). The app banners on load if those checks fail — do not ship a silent bad roster.
 
 ETE speeds live in `src/lib/ete.ts`. Change the numbers there when the Standards are revised.
 

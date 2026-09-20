@@ -6,6 +6,7 @@ import { esc } from "../src/lib/html";
 import { fmtETE, parsePos } from "../src/lib/parse";
 import { selfTest } from "../src/lib/selftest";
 import { filterFleet, kindOf, parseFilter, parseIds } from "../src/lib/fleetFilter";
+import { mapClosedNote, mapDatesLabel, onMap } from "../src/lib/mapdates";
 import { fmtClock, solarTimes } from "../src/lib/solar";
 import { BASE_TZ, tzFor } from "../src/lib/tz";
 import bases from "../src/data/bases.json";
@@ -36,6 +37,20 @@ describe("data integrity", () => {
   it("keeps COS as a VLAT / hot-load / fuel-and-load base", () => {
     const cos = B.find((b) => b.c === "COS");
     expect(cos).toMatchObject({ n: "Colorado Springs", v: true, l: true, m: true, hl: true, fl: true });
+  });
+
+  it("uses 2026 daily-report MAP dates and flags closed bases", () => {
+    const cos = B.find((b) => b.c === "COS")!;
+    const fhu = B.find((b) => b.c === "FHU")!;
+    const ptv = B.find((b) => b.c === "PTV")!;
+    const sep20 = new Date("2026-09-20T18:00:00Z");
+    expect(mapDatesLabel(cos)).toBe("Jan 12 – Oct 15, 2026");
+    expect(onMap(cos, sep20, "America/Denver")).toBe(true);
+    expect(mapClosedNote(cos, sep20, "America/Denver")).toBeNull();
+    expect(onMap(fhu, sep20, "America/Phoenix")).toBe(false);
+    expect(mapClosedNote(fhu, sep20, "America/Phoenix")).toMatch(/MAP ended Jul 21, 2026/);
+    expect(onMap(ptv, sep20, "America/Los_Angeles")).toBe(true);
+    expect(mapDatesLabel(ptv)).toBe("Jan 1 – Dec 31, 2026");
   });
 
   it("maps every LAT/VLAT tail to an ETE model", () => {
@@ -212,6 +227,7 @@ describe("share + briefing", () => {
     });
     expect(text).toContain("Hayden Pass fire");
     expect(text).toMatch(/1\.\s+COS\s+Colorado Springs/);
+    expect(text).toContain("MAP Jan 12 – Oct 15, 2026");
     expect(text).toContain("Not for navigation");
   });
 });

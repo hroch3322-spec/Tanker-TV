@@ -55,6 +55,8 @@ button{font:inherit;cursor:pointer}
 .t.fnl{background:#E7F2EB;color:var(--ok)}
 .t.gacc{background:var(--panel);color:var(--muted)}
 .t.bf{background:#FFF6D9;color:#8A6D00}
+.t.closed{background:#9C1B0F;color:#fff}
+.closednote{margin-top:6px;background:#FDECE5;border:1px solid #F3C4B4;color:#9C3315;border-radius:7px;padding:7px 9px;font-size:13px;font-weight:700}
 .t.scooper{background:#D8F1EA;color:#0F6B56}
 .t.lead{background:#EBE4F3;color:#5B3E8C}
 .t.aa{background:#FBF0DC;color:#8A5A00}

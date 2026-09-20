@@ -25,6 +25,7 @@ import { fmtAge, fmtETE, fmtFireDate, parsePos, shortIrwin } from "./lib/parse";
 import { selfTest } from "./lib/selftest";
 import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
+import { mapClosedNote, mapDatesLabel, onMap } from "./lib/mapdates";
 
 export const B = basesJson as Base[];
 export const F = fleetJson as Tail[];
@@ -99,6 +100,29 @@ function $(id: string): HTMLElement {
 function zone(lat: number, lon: number): string {
   const n = nearest(lat, lon, B, (b) => b.la, (b) => b.lo);
   return tzFor(lat, lon, n?.item.c);
+}
+
+function mapBits(b: Base) {
+  const tz = zone(b.la, b.lo);
+  const now = new Date();
+  return {
+    dates: mapDatesLabel(b),
+    note: mapClosedNote(b, now, tz),
+    closed: onMap(b, now, tz) === false,
+  };
+}
+
+function mapInfoHTML(b: Base) {
+  const m = mapBits(b);
+  const dates = m.dates
+    ? `<div class="rt">MAP <b>${esc(m.dates)}</b></div>`
+    : "";
+  const note = m.note ? `<div class="closednote">${esc(m.note)}</div>` : "";
+  return dates + note;
+}
+
+function mapTag(b: Base) {
+  return mapBits(b).closed ? '<span class="t closed">Closed</span>' : "";
 }
 
 function sunAt(lat: number, lon: number, when?: Date) {
@@ -805,15 +829,16 @@ function drawMap(finderResults: RankedBase[] | null) {
   }
   for (const b of B) {
     const bst = sunAt(b.la, b.lo);
+    const mb = mapBits(b);
     const m = L.circleMarker([b.la, b.lo], {
       radius: b.v ? 6 : 5,
       color: "#fff",
       weight: 1.4,
       fillColor: b.v ? "#20558A" : "#8C99A4",
-      fillOpacity: 1,
+      fillOpacity: mb.closed ? 0.35 : 1,
     })
       .bindTooltip(
-        `${esc(b.n)} (${b.c}) — ${b.v ? "VLAT" : "LAT"}${b.hl ? " · hot load" : ""}<br><span style="font-size:10px;color:#B2360F">🎃 ${clockAt(bst.pumpkin, b.la, b.lo)}${untilStr(bst.pumpkin) ? " (" + untilStr(bst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SR ${clockAt(bst.sunrise, b.la, b.lo)} · SS ${clockAt(bst.sunset, b.la, b.lo)}</span>`,
+        `${esc(b.n)} (${b.c}) — ${b.v ? "VLAT" : "LAT"}${b.hl ? " · hot load" : ""}${mb.closed ? " · CLOSED" : ""}${mb.dates ? "<br>MAP " + esc(mb.dates) : ""}<br><span style="font-size:10px;color:#B2360F">🎃 ${clockAt(bst.pumpkin, b.la, b.lo)}${untilStr(bst.pumpkin) ? " (" + untilStr(bst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SR ${clockAt(bst.sunrise, b.la, b.lo)} · SS ${clockAt(bst.sunset, b.la, b.lo)}</span>`,
       )
       .addTo(gBases);
     if (selBase === b.c) L.circleMarker([b.la, b.lo], { radius: 12, color: "#16232E", weight: 2.2, fill: false }).addTo(gHl);
@@ -997,7 +1022,8 @@ function deckHTML() {
     }
   }
   return `<div class="card"><div class="bname">${esc(b.n)}<span class="code">${b.c}</span></div>
-    <div class="tags">${b.v ? '<span class="t vlat">VLAT</span>' : ""}${b.l ? '<span class="t lat">LAT</span>' : ""}${b.m ? '<span class="t maffs">MAFFS</span>' : ""}${b.hl ? '<span class="t hot">Hot load</span>' : ""}${b.fl ? '<span class="t fnl">Fuel &amp; load</span>' : ""}<span class="t gacc">${b.g}</span></div>
+    <div class="tags">${b.v ? '<span class="t vlat">VLAT</span>' : ""}${b.l ? '<span class="t lat">LAT</span>' : ""}${b.m ? '<span class="t maffs">MAFFS</span>' : ""}${b.hl ? '<span class="t hot">Hot load</span>' : ""}${b.fl ? '<span class="t fnl">Fuel &amp; load</span>' : ""}<span class="t gacc">${b.g}</span>${mapTag(b)}</div>
+    ${mapInfoHTML(b)}
     <div class="mstats"><span>PITS <b>${b.p || "—"}</b></span><span>PARK <b>${b.pk || "—"}</b></span><span>SIMUL <b>${b.ls || "—"}</b></span><span>OFFLOAD <b>${b.oc || "—"}</b></span></div>
     ${b.rt ? `<div class="rt">Retardant: <b>${esc(b.rt)}</b></div>` : ""}
     <div class="meta">${b.rf ? "Ramp " + b.rf + " · " : ""}Dispatch: ${esc(b.d || "—")}</div>
@@ -1119,14 +1145,15 @@ function renderFinder() {
       const ct = fleetStates().filter((s) => s.c.code === "base" && s.c.base && s.c.base.c === b.c).length;
       if (ct) deckCt = `<span class="t" style="background:#1B2733;color:#fff">${ct} ON RAMP</span>`;
     }
-    h += `<div class="row">
+    h += `<div class="row" data-base="${b.c}">
       <div class="dme"><div class="nm">${Math.round(r.d)}</div><div class="u">DTF NM · #${i + 1}</div>
         <div class="brg">${String(Math.round(r.br)).padStart(3, "0")}°T</div>
         <div class="rbar"><i style="width:${Math.max(6, (r.d / maxd) * 100).toFixed(0)}%"></i></div></div>
       <div class="bmain">
         <div class="bname">${esc(b.n)}<span class="code">${b.c}</span></div>
-        <div class="tags">${b.v ? '<span class="t vlat">VLAT</span>' : ""}${b.l ? '<span class="t lat">LAT</span>' : ""}${b.m ? '<span class="t maffs">MAFFS</span>' : ""}${b.hl ? '<span class="t hot">Hot load</span>' : ""}${b.fl ? '<span class="t fnl">Fuel &amp; load</span>' : ""}<span class="t gacc">${b.g}</span>${b.bf ? '<span class="t bf">FAA coords</span>' : ""}${deckCt}</div>
+        <div class="tags">${b.v ? '<span class="t vlat">VLAT</span>' : ""}${b.l ? '<span class="t lat">LAT</span>' : ""}${b.m ? '<span class="t maffs">MAFFS</span>' : ""}${b.hl ? '<span class="t hot">Hot load</span>' : ""}${b.fl ? '<span class="t fnl">Fuel &amp; load</span>' : ""}<span class="t gacc">${b.g}</span>${b.bf ? '<span class="t bf">FAA coords</span>' : ""}${mapTag(b)}${deckCt}</div>
         <div class="mstats"><span>PITS <b>${b.p || "—"}</b></span><span>PARK <b>${b.pk || "—"}</b></span><span>SIMUL <b>${b.ls || "—"}</b></span><span>OFFLOAD <b>${b.oc || "—"}</b></span><span>ELEV <b>${b.el ?? "—"}</b></span></div>
+        ${mapInfoHTML(b)}
         ${b.rt ? `<div class="rt">Retardant: <b>${esc(b.rt)}</b></div>` : '<div class="rt" style="color:var(--muted)">Retardant: not listed in ATBD</div>'}
         <div class="meta">${b.rf ? "Ramp " + b.rf + " · " : ""}Dispatch: ${esc(b.d || "—")}</div>
         ${b.hz ? `<div class="hz">⚠ ${esc(b.hz)}</div>` : ""}
@@ -1718,6 +1745,14 @@ function bind() {
     if (p && p.dataset.eteprof !== eteProfile) {
       eteProfile = p.dataset.eteprof as "fire" | "repo";
       render();
+      return;
+    }
+    const row = (e.target as HTMLElement).closest("[data-base]") as HTMLElement | null;
+    if (row && row.dataset.base) {
+      selBase = row.dataset.base;
+      selHex = null;
+      render();
+      $("deckPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
   });
   $("go").onclick = () => {

@@ -46,6 +46,12 @@ export function selfTest(B: Base[], F: Tail[]): string[] {
       if (seenCode[b.c]) fail.push(`duplicate base code ${b.c}`);
       seenCode[b.c] = 1;
     }
+    if (b.mp) {
+      for (const pair of b.mp) {
+        if (!Array.isArray(pair) || pair.length !== 2 || !/^\d{4}-\d{2}-\d{2}$/.test(pair[0]) || !/^\d{4}-\d{2}-\d{2}$/.test(pair[1]) || pair[0] > pair[1])
+          fail.push(`${id}: bad MAP window ${JSON.stringify(pair)}`);
+      }
+    }
   }
 
   const seenHex: Record<string, number> = {};
