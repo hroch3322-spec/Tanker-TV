@@ -1,7 +1,7 @@
 {
   "name": "ATV · Airtanker Vector",
   "short_name": "ATV",
-  "description": "DTF ranking for every LAT/VLAT base and a live contract fleet board.",
+  "description": "DTF ranking for every LAT/VLAT base and a live LAT / VLAT / scooper / lead / air attack board.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#FBFBFA",

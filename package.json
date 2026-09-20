@@ -1,9 +1,9 @@
 {
   "name": "atv-airtanker-vector",
   "private": true,
-  "version": "15.0.0",
+  "version": "16.0.0",
   "type": "module",
-  "description": "ATV · Airtanker Vector — DTF ranking and live LAT/VLAT fleet board for airtanker base workers.",
+  "description": "ATV · Airtanker Vector — DTF ranking and live LAT/VLAT/scooper/lead/air-attack fleet board for airtanker base workers.",
   "scripts": {
     "dev": "node server/index.mjs",
     "build": "vite build",

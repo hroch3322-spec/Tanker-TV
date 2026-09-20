@@ -1,4 +1,5 @@
-import type { RankedBase } from "../types";
+import type { FleetFilter, RankedBase } from "../types";
+import { parseFilter, parseIds } from "./fleetFilter";
 
 export function rankingBriefing(opts: {
   fire: [number, number];
@@ -64,6 +65,8 @@ export function shareQuery(opts: {
   reqHL: boolean;
   reqFL: boolean;
   reqM: boolean;
+  fleetFilter?: FleetFilter;
+  customIds?: Iterable<string>;
 }): string {
   const q = new URLSearchParams();
   q.set("mode", opts.mode);
@@ -76,6 +79,11 @@ export function shareQuery(opts: {
   if (opts.reqHL) q.set("hl", "1");
   if (opts.reqFL) q.set("fl", "1");
   if (opts.reqM) q.set("maffs", "1");
+  if (opts.fleetFilter && opts.fleetFilter !== "all") q.set("ff", opts.fleetFilter);
+  if (opts.fleetFilter === "custom" && opts.customIds) {
+    const ids = [...opts.customIds];
+    if (ids.length) q.set("ids", ids.join(","));
+  }
   return q.toString();
 }
 
@@ -87,6 +95,9 @@ export function parseShareQuery(search: string): {
   reqHL: boolean;
   reqFL: boolean;
   reqM: boolean;
+  fleetFilter: FleetFilter;
+  customIds: string[] | null;
+  hasFleetFilter: boolean;
 } {
   const q = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   const lat = parseFloat(q.get("lat") || "");
@@ -95,6 +106,8 @@ export function parseShareQuery(search: string): {
     isFinite(lat) && isFinite(lon) && lat >= 15 && lat <= 75 && lon <= -60 && lon >= -180
       ? ([lat, lon] as [number, number])
       : null;
+  const hasFleetFilter = q.has("ff") || q.has("ids");
+  const ids = parseIds(q.get("ids"));
   return {
     mode: q.get("mode") === "fleet" ? "fleet" : "finder",
     fire,
@@ -103,5 +116,8 @@ export function parseShareQuery(search: string): {
     reqHL: q.get("hl") === "1",
     reqFL: q.get("fl") === "1",
     reqM: q.get("maffs") === "1",
+    fleetFilter: q.has("ids") && !q.get("ff") ? "custom" : parseFilter(q.get("ff")),
+    customIds: q.has("ids") ? ids : null,
+    hasFleetFilter,
   };
 }

@@ -22,6 +22,9 @@ export type Base = {
   bf: boolean;
 };
 
+export type FleetKind = "lat" | "vlat" | "scooper" | "lead" | "aa";
+export type FleetFilter = "all" | FleetKind | "custom";
+
 export type Tail = {
   id: string;
   r: string;
@@ -30,6 +33,7 @@ export type Tail = {
   o: string;
   g: number;
   v: boolean;
+  k: FleetKind;
 };
 
 export type EteModel = {

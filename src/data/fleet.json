@@ -6,7 +6,8 @@
     "t": "BAe 146-200",
     "o": "Neptune Aviation",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-02",
@@ -15,7 +16,8 @@
     "t": "BAe 146-200",
     "o": "Neptune Aviation",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-03",
@@ -24,7 +26,8 @@
     "t": "BAe 146-200",
     "o": "Neptune Aviation",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-10",
@@ -33,7 +36,8 @@
     "t": "BAe 146-200",
     "o": "Neptune Aviation",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-12",
@@ -42,7 +46,8 @@
     "t": "BAe 146-200",
     "o": "Neptune Aviation",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-15",
@@ -51,7 +56,8 @@
     "t": "BAe 146-200",
     "o": "Neptune Aviation",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-16",
@@ -60,7 +66,8 @@
     "t": "BAe 146-200",
     "o": "Neptune Aviation",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-40",
@@ -69,7 +76,8 @@
     "t": "BAe 146-200",
     "o": "Neptune Aviation",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-41",
@@ -78,7 +86,8 @@
     "t": "BAe 146-200",
     "o": "Neptune Aviation",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-101",
@@ -87,7 +96,8 @@
     "t": "MD-87",
     "o": "Erickson Aero Tanker",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-102",
@@ -96,7 +106,8 @@
     "t": "MD-87",
     "o": "Erickson Aero Tanker",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-103",
@@ -105,7 +116,8 @@
     "t": "MD-87",
     "o": "Erickson Aero Tanker",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-104",
@@ -114,7 +126,8 @@
     "t": "MD-87",
     "o": "Erickson Aero Tanker",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-105",
@@ -123,7 +136,8 @@
     "t": "MD-87",
     "o": "Erickson Aero Tanker",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-106",
@@ -132,7 +146,8 @@
     "t": "MD-87",
     "o": "Erickson Aero Tanker",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-107",
@@ -141,7 +156,8 @@
     "t": "MD-87",
     "o": "Erickson Aero Tanker",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-131",
@@ -150,7 +166,8 @@
     "t": "C-130Q",
     "o": "Coulson Aviation",
     "g": 4000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-132",
@@ -159,7 +176,8 @@
     "t": "C-130H",
     "o": "Coulson Aviation",
     "g": 4000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-133",
@@ -168,7 +186,8 @@
     "t": "C-130H",
     "o": "Coulson Aviation",
     "g": 4000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-136",
@@ -177,7 +196,8 @@
     "t": "C-130H",
     "o": "Coulson Aviation",
     "g": 4000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-137",
@@ -186,7 +206,8 @@
     "t": "B737-300",
     "o": "Coulson Aviation",
     "g": 4000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-138",
@@ -195,7 +216,8 @@
     "t": "C-130H",
     "o": "Coulson Aviation",
     "g": 4000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-160",
@@ -204,7 +226,8 @@
     "t": "Avro RJ85",
     "o": "Aero-Flite",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-161",
@@ -213,7 +236,8 @@
     "t": "Avro RJ85",
     "o": "Aero-Flite",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-162",
@@ -222,7 +246,8 @@
     "t": "Avro RJ85",
     "o": "Aero-Flite",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-163",
@@ -231,7 +256,8 @@
     "t": "Avro RJ85",
     "o": "Aero-Flite",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-164",
@@ -240,7 +266,8 @@
     "t": "Avro RJ85",
     "o": "Aero-Flite",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-167",
@@ -249,7 +276,8 @@
     "t": "Avro RJ85",
     "o": "Aero-Flite",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-168",
@@ -258,7 +286,8 @@
     "t": "Avro RJ85",
     "o": "Aero-Flite",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-169",
@@ -267,7 +296,8 @@
     "t": "Avro RJ85",
     "o": "Aero-Flite",
     "g": 3000,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-180",
@@ -276,7 +306,8 @@
     "t": "DHC-8-400",
     "o": "Aero-Flite",
     "g": 2640,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-181",
@@ -285,7 +316,8 @@
     "t": "DHC-8-400",
     "o": "Aero-Flite",
     "g": 2640,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-182",
@@ -294,7 +326,8 @@
     "t": "DHC-8-400",
     "o": "Aero-Flite",
     "g": 2640,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-183",
@@ -303,7 +336,8 @@
     "t": "DHC-8-400",
     "o": "Aero-Flite",
     "g": 2640,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-184",
@@ -312,7 +346,8 @@
     "t": "DHC-8-400",
     "o": "Aero-Flite",
     "g": 2640,
-    "v": false
+    "v": false,
+    "k": "lat"
   },
   {
     "id": "T-910",
@@ -321,7 +356,8 @@
     "t": "DC-10-30",
     "o": "10 Tanker",
     "g": 9400,
-    "v": true
+    "v": true,
+    "k": "vlat"
   },
   {
     "id": "T-911",
@@ -330,7 +366,8 @@
     "t": "DC-10-30",
     "o": "10 Tanker",
     "g": 9400,
-    "v": true
+    "v": true,
+    "k": "vlat"
   },
   {
     "id": "T-912",
@@ -339,7 +376,8 @@
     "t": "DC-10-30",
     "o": "10 Tanker",
     "g": 9400,
-    "v": true
+    "v": true,
+    "k": "vlat"
   },
   {
     "id": "T-914",
@@ -348,6 +386,677 @@
     "t": "DC-10-30",
     "o": "10 Tanker",
     "g": 9400,
-    "v": true
+    "v": true,
+    "k": "vlat"
+  },
+  {
+    "id": "S-261",
+    "r": "N392AC",
+    "h": "a48a3a",
+    "t": "CL-415",
+    "o": "Aero-Flite",
+    "g": 1621,
+    "v": false,
+    "k": "scooper"
+  },
+  {
+    "id": "S-262",
+    "r": "N386AC",
+    "h": "a47197",
+    "t": "CL-415",
+    "o": "Aero-Flite",
+    "g": 1621,
+    "v": false,
+    "k": "scooper"
+  },
+  {
+    "id": "S-263",
+    "r": "N385AC",
+    "h": "a46de0",
+    "t": "CL-415",
+    "o": "Aero-Flite",
+    "g": 1621,
+    "v": false,
+    "k": "scooper"
+  },
+  {
+    "id": "S-281",
+    "r": "N415BT",
+    "h": "a4e6de",
+    "t": "CL-415EAF",
+    "o": "Bridger Aerospace",
+    "g": 1621,
+    "v": false,
+    "k": "scooper"
+  },
+  {
+    "id": "S-283",
+    "r": "N418BT",
+    "h": "a4f203",
+    "t": "CL-415EAF",
+    "o": "Bridger Aerospace",
+    "g": 1621,
+    "v": false,
+    "k": "scooper"
+  },
+  {
+    "id": "S-284",
+    "r": "N419BT",
+    "h": "a4f5ba",
+    "t": "CL-415EAF",
+    "o": "Bridger Aerospace",
+    "g": 1621,
+    "v": false,
+    "k": "scooper"
+  },
+  {
+    "id": "S-285",
+    "r": "N406BT",
+    "h": "a4c316",
+    "t": "CL-415EAF",
+    "o": "Bridger Aerospace",
+    "g": 1621,
+    "v": false,
+    "k": "scooper"
+  },
+  {
+    "id": "L-12",
+    "r": "N160HE",
+    "h": "a0f262",
+    "t": "Leadplane",
+    "o": "USFS",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "L-15",
+    "r": "N32EA",
+    "h": "a36c5c",
+    "t": "Leadplane",
+    "o": "USFS",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "L-16",
+    "r": "N175JA",
+    "h": "a12c89",
+    "t": "Leadplane",
+    "o": "USFS",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "L-33",
+    "r": "N556MC",
+    "h": "a716cb",
+    "t": "Leadplane",
+    "o": "USFS",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "L-42",
+    "r": "N530BR",
+    "h": "a6b096",
+    "t": "Leadplane",
+    "o": "USFS",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "L-43",
+    "r": "",
+    "h": "",
+    "t": "Leadplane",
+    "o": "USFS",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "L-45",
+    "r": "N907JP",
+    "h": "ac8a03",
+    "t": "Leadplane",
+    "o": "USFS",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "L-50",
+    "r": "",
+    "h": "",
+    "t": "Leadplane",
+    "o": "USFS",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "L-51",
+    "r": "N508GE",
+    "h": "a65843",
+    "t": "Leadplane",
+    "o": "USFS",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "L-55",
+    "r": "",
+    "h": "",
+    "t": "Leadplane",
+    "o": "USFS",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "L-59",
+    "r": "N250HR",
+    "h": "a2583d",
+    "t": "Leadplane",
+    "o": "USFS",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "L-61",
+    "r": "N62GT",
+    "h": "a8148c",
+    "t": "Leadplane",
+    "o": "USFS",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "L-64",
+    "r": "N24HD",
+    "h": "a22e59",
+    "t": "Leadplane",
+    "o": "USFS",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "L-70",
+    "r": "",
+    "h": "",
+    "t": "Leadplane",
+    "o": "Western Air Pilots",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "L-71",
+    "r": "",
+    "h": "",
+    "t": "Leadplane",
+    "o": "9 Line",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "L-73",
+    "r": "",
+    "h": "",
+    "t": "Leadplane",
+    "o": "9 Line",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "L-74",
+    "r": "N250CL",
+    "h": "a257bb",
+    "t": "Leadplane",
+    "o": "9 Line",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "L-75",
+    "r": "",
+    "h": "",
+    "t": "Leadplane",
+    "o": "9 Line",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "L-76",
+    "r": "",
+    "h": "",
+    "t": "Leadplane",
+    "o": "9 Line",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "L-77",
+    "r": "",
+    "h": "",
+    "t": "Leadplane",
+    "o": "9 Line",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "L-78",
+    "r": "",
+    "h": "",
+    "t": "Leadplane",
+    "o": "Western Air Pilots",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "L-79",
+    "r": "",
+    "h": "",
+    "t": "Leadplane",
+    "o": "9 Line",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "K-3",
+    "r": "N162GC",
+    "h": "a0f9b5",
+    "t": "Leadplane",
+    "o": "BLM",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "K-5",
+    "r": "N618",
+    "h": "a80c75",
+    "t": "Leadplane",
+    "o": "BLM",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "K-6",
+    "r": "",
+    "h": "",
+    "t": "Leadplane",
+    "o": "BLM",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "K-7",
+    "r": "N50GG",
+    "h": "a63834",
+    "t": "Leadplane",
+    "o": "BLM",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "K-8",
+    "r": "N42FC",
+    "h": "a4f9c6",
+    "t": "Leadplane",
+    "o": "BLM",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "A-4",
+    "r": "",
+    "h": "",
+    "t": "Leadplane",
+    "o": "Alaska",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "A-10",
+    "r": "N2GG",
+    "h": "a18dee",
+    "t": "Leadplane",
+    "o": "Alaska",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "A-5",
+    "r": "",
+    "h": "",
+    "t": "Leadplane",
+    "o": "Alaska",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "C-7",
+    "r": "N9GA",
+    "h": "ac6b11",
+    "t": "Leadplane",
+    "o": "Cal Fire",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "C-8",
+    "r": "N470DF",
+    "h": "a5c16b",
+    "t": "Leadplane",
+    "o": "Cal Fire",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "C-6",
+    "r": "",
+    "h": "",
+    "t": "Leadplane",
+    "o": "Cal Fire",
+    "g": 0,
+    "v": false,
+    "k": "lead"
+  },
+  {
+    "id": "AA101",
+    "r": "N548CG",
+    "h": "a6f5dd",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA102",
+    "r": "N112EE",
+    "h": "a0340a",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA103",
+    "r": "N557PG",
+    "h": "a71ab8",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA201",
+    "r": "N552CG",
+    "h": "a70712",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA202",
+    "r": "N400DS",
+    "h": "a4acfd",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA203",
+    "r": "N322MA",
+    "h": "a376d2",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA303",
+    "r": "N127HJ",
+    "h": "a06e6b",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA305",
+    "r": "",
+    "h": "",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA309",
+    "r": "N916JR",
+    "h": "acadcd",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA312",
+    "r": "N78NA",
+    "h": "aa8f5a",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA401",
+    "r": "N79BE",
+    "h": "aab5ca",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA402",
+    "r": "N711PB",
+    "h": "a9810b",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA505",
+    "r": "N32WS",
+    "h": "a36dfc",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA506",
+    "r": "N690HB",
+    "h": "a92b67",
+    "t": "Twin Commander 690",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA507",
+    "r": "N690RA",
+    "h": "a92c2e",
+    "t": "Twin Commander 690",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA512",
+    "r": "N8PQ",
+    "h": "aade7f",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA515",
+    "r": "",
+    "h": "",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA517",
+    "r": "N690JK",
+    "h": "a92b88",
+    "t": "Twin Commander 690",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA550",
+    "r": "N44NC",
+    "h": "a54973",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA551",
+    "r": "N50X",
+    "h": "a639a4",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA552",
+    "r": "N108SA",
+    "h": "a023fd",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA601",
+    "r": "N40SM",
+    "h": "a4abe4",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA602",
+    "r": "N93ME",
+    "h": "ace468",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA610",
+    "r": "N71AA",
+    "h": "a979b5",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA616",
+    "r": "N690AR",
+    "h": "a92ac6",
+    "t": "Twin Commander 690",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA617",
+    "r": "N197GB",
+    "h": "a182c4",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
+  },
+  {
+    "id": "AA621",
+    "r": "N76WA",
+    "h": "aa4124",
+    "t": "Air Attack",
+    "o": "Air Attack",
+    "g": 0,
+    "v": false,
+    "k": "aa"
   }
 ]

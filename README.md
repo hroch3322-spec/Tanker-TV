@@ -1,6 +1,6 @@
 # ATV · Airtanker Vector
 
-Distance-to-fire ranking for every LAT/VLAT base, plus a live board for the 39-ship contract fleet. Built for airtanker base and dispatch workers who need a shared, bookmarkable view — not a file someone emails around.
+Distance-to-fire ranking for every LAT/VLAT base, plus a live board for the LAT, VLAT, scooper, lead/ASM, and air attack roster from the 2026 Fixed Wing Daily Report. Built for airtanker base and dispatch workers who need a shared, bookmarkable view — not a file someone emails around.
 
 **Situational awareness only.** Not for navigation or operational dispatch. IROC remains the system of record for tasking. Fire attachment on the fleet board is inferred from ADS-B proximity and dwell.
 
@@ -9,7 +9,7 @@ Distance-to-fire ranking for every LAT/VLAT base, plus a live board for the 39-s
 - **Base Finder** — paste a fire (decimal degrees; west longitude works without the minus), tap the map, or tap a NIFC incident. Bases sort by DTF. Filters: LAT vs VLAT, hot loading, fuel & load, MAFFS.
 - **Copy ranking / Copy link** — paste a 10-base list into chat, or send a coworker a URL that opens the same fire and filters.
 - **ETE by tanker** — published cruise TAS (FS Standards for Airtanker Operations, 2026) plus 10 min for takeoff/climb/descent. Pumpkin and daylight flags are computed at the fire and shown in that location's timezone (nearest ATB), not the phone's. No wind, no routing, not terrain-corrected.
-- **Fleet Board** — live ADS-B of the contract roster through this app’s own proxy (adsb.one, then adsb.lol / adsb.fi). If a provider blips, the board holds the last good snapshot instead of going blank.
+- **Fleet Board** — live ADS-B of LAT, VLAT, scooper, lead/ASM, and air attack tails through this app’s own proxy (adsb.one, then adsb.lol / adsb.fi). Filter the board to one type, or build a custom watchlist of only the aircraft you care about. If a provider blips, the board holds the last good snapshot instead of going blank.
 - **History** — last 4 days of tar1090 traces, with this board’s own recording as fallback.
 
 Base list: ATBD PMS 507 (Jul 13 2026), 67 LAT/VLAT bases. AUS / OCF / PGD coordinates backfilled from FAA data.
@@ -62,6 +62,14 @@ http://127.0.0.1:43147/?mode=finder&lat=38.8394&lon=-105.0430&fire=Hayden%20Pass
 
 `cls=V` is VLAT-capable only. `hl=1`, `fl=1`, `maffs=1` are the chips.
 
+A fleet-board URL looks like:
+
+```
+http://127.0.0.1:43147/?mode=fleet&ff=scooper
+```
+
+`ff` is `all` (default), `lat`, `vlat`, `scooper`, `lead`, `aa`, or `custom`. A custom watchlist is `ff=custom&ids=T-910,S-261,AA402,L-12`.
+
 ## Feeds
 
 | Feed | Source | Notes |
@@ -76,7 +84,7 @@ Coverage gaps at low altitude and remote fields are real. A tanker can blink off
 
 ## Update the roster
 
-Edit `src/data/bases.json` and `src/data/fleet.json`. If you add or remove a base or tail, update the expected counts in `src/lib/selftest.ts` (`EXPECT_BASES`, `EXPECT_FLEET`, VLAT counts). The app banners on load if those checks fail — do not ship a silent bad roster.
+Edit `src/data/bases.json` and `src/data/fleet.json`. If you add or remove a base or tail, update the expected counts in `src/lib/selftest.ts` (`EXPECT_BASES`, `EXPECT_FLEET`, LAT/VLAT/scooper/lead/air-attack counts). The app banners on load if those checks fail — do not ship a silent bad roster.
 
 ETE speeds live in `src/lib/ete.ts`. Change the numbers there when the Standards are revised.
 
@@ -86,4 +94,4 @@ ETE speeds live in `src/lib/ete.ts`. Change the numbers there when the Standards
 npm test
 ```
 
-Locks the 67 / 39 / 19 / 4 data baseline, DTF ranking from a Springs-area fire, coordinate paste (including west-without-minus), share-link round trip, and solar pumpkin offset.
+Locks the 67-base / 106-aircraft / 19 / 4 data baseline (LAT, VLAT, scooper, lead/ASM, air attack), DTF ranking from a Springs-area fire, coordinate paste (including west-without-minus), share-link round trip, fleet type/custom filters, and solar pumpkin offset.

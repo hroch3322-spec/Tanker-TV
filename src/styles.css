@@ -55,6 +55,9 @@ button{font:inherit;cursor:pointer}
 .t.fnl{background:#E7F2EB;color:var(--ok)}
 .t.gacc{background:var(--panel);color:var(--muted)}
 .t.bf{background:#FFF6D9;color:#8A6D00}
+.t.scooper{background:#D8F1EA;color:#0F6B56}
+.t.lead{background:#EBE4F3;color:#5B3E8C}
+.t.aa{background:#FBF0DC;color:#8A5A00}
 .mstats{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:7px;font-family:var(--mono);font-size:12px;color:var(--muted)}
 .mstats b{color:var(--ink);font-weight:700}
 .rt{margin-top:5px;font-size:12.5px}
@@ -98,11 +101,31 @@ footer{margin-top:16px;font-size:11.5px;color:var(--muted);line-height:1.5}
 .cnt.base{background:#E4EBF3;color:var(--blue)}
 .cnt.air{background:#FBF0DC;color:var(--amber)}
 .refresh{border:1.5px solid var(--line);background:#fff;border-radius:8px;padding:7px 13px;font-weight:800;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink)}
+.fleetkind{display:flex;flex-wrap:wrap;gap:7px;margin:8px 0 6px}
+.fleetkind button{border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:6px 12px;font-size:12px;font-weight:700;letter-spacing:.04em;color:var(--muted)}
+.fleetkind button.on{border-color:var(--ink);background:var(--ink);color:#fff}
+.custombox{margin-top:8px;background:var(--panel);border-radius:8px;padding:10px}
+.customhead{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.customhead .ttl{font-size:12.5px;font-weight:800}
+.customacts{display:flex;gap:6px;flex-wrap:wrap}
+.customacts button,.watchall{border:1.5px solid var(--line);background:#fff;border-radius:7px;padding:4px 9px;font-size:11px;font-weight:800;letter-spacing:.04em;color:var(--ink)}
+.customq{width:100%;font:14px var(--mono);padding:7px 9px;border:1.5px solid var(--line);border-radius:7px;background:#fff;color:var(--ink);margin-bottom:8px}
+.customgrp{margin:8px 0 4px;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:800;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.customgrp button{border:none;background:none;color:var(--blue);font-size:11px;font-weight:800;letter-spacing:.04em;padding:0}
+.customgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:4px}
+.customitem{display:flex;align-items:flex-start;gap:6px;font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:7px;padding:6px 8px;cursor:pointer}
+.customitem input{margin-top:2px}
+.customitem .cid{font-family:var(--mono);font-weight:800}
+.customitem .csub{display:block;font-size:10.5px;color:var(--muted)}
+.customitem.nohex{opacity:.75}
+.watchbtn{margin-top:6px;border:1.5px solid var(--line);background:#fff;border-radius:6px;padding:3px 8px;font-size:10.5px;font-weight:800;letter-spacing:.06em;color:var(--muted);cursor:pointer}
+.fleetkind button .n{font-family:var(--mono);opacity:.8;margin-left:3px}
+.histbtn:disabled{opacity:.4;cursor:not-allowed}
 .upd{font-family:var(--mono);font-size:11.5px;color:var(--muted)}
 .err{background:#FDECE5;border:1px solid #F3C4B4;color:#9C3315;border-radius:8px;padding:9px 12px;font-size:13px;margin-bottom:10px}
 .arow{display:flex;gap:11px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:7px;align-items:flex-start;cursor:pointer}
 .arow.sel{outline:2px solid var(--ink)}
-.tno{min-width:64px;flex-shrink:0}
+.tno{min-width:72px;flex-shrink:0}
 .tno .n{font-family:var(--mono);font-size:18px;font-weight:800}
 .tno .cls{font-size:10px;font-weight:800;letter-spacing:.1em;color:var(--muted)}
 .amain{flex:1;min-width:0}

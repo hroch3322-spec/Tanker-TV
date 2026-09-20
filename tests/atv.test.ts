@@ -5,6 +5,7 @@ import { angDiff, brg, distNM, inAlaskaCoords, nearest } from "../src/lib/geo";
 import { esc } from "../src/lib/html";
 import { fmtETE, parsePos } from "../src/lib/parse";
 import { selfTest } from "../src/lib/selftest";
+import { filterFleet, kindOf, parseFilter, parseIds } from "../src/lib/fleetFilter";
 import { fmtClock, solarTimes } from "../src/lib/solar";
 import { BASE_TZ, tzFor } from "../src/lib/tz";
 import bases from "../src/data/bases.json";
@@ -19,13 +20,26 @@ describe("data integrity", () => {
     expect(selfTest(B, F)).toEqual([]);
   });
 
+  it("includes LAT, VLAT, scooper, lead/ASM, and air attack tails", () => {
+    const counts = { lat: 0, vlat: 0, scooper: 0, lead: 0, aa: 0 };
+    for (const f of F) counts[kindOf(f)]++;
+    expect(counts.lat).toBe(35);
+    expect(counts.vlat).toBe(4);
+    expect(counts.scooper).toBe(7);
+    expect(counts.lead).toBe(33);
+    expect(counts.aa).toBe(27);
+    expect(F.some((f) => f.id === "S-261" && f.r === "N392AC")).toBe(true);
+    expect(F.some((f) => f.id === "L-12" && f.r === "N160HE")).toBe(true);
+    expect(F.some((f) => f.id === "AA402" && f.r === "N711PB")).toBe(true);
+  });
+
   it("keeps COS as a VLAT / hot-load / fuel-and-load base", () => {
     const cos = B.find((b) => b.c === "COS");
     expect(cos).toMatchObject({ n: "Colorado Springs", v: true, l: true, m: true, hl: true, fl: true });
   });
 
-  it("maps every contract tail to an ETE model", () => {
-    for (const f of F) {
+  it("maps every LAT/VLAT tail to an ETE model", () => {
+    for (const f of F.filter((t) => t.k === "lat" || t.k === "vlat")) {
       expect(ETE_MODELS.some((m) => m.match && m.match.test(f.t)), f.id + " " + f.t).toBe(true);
     }
   });
@@ -159,6 +173,26 @@ describe("share + briefing", () => {
     expect(parsed.fire![1]).toBeCloseTo(-105.043, 4);
   });
 
+  it("round-trips fleet type filter and a custom watchlist", () => {
+    const q = shareQuery({
+      mode: "fleet",
+      fire: null,
+      fireName: null,
+      cls: "L",
+      reqHL: false,
+      reqFL: false,
+      reqM: false,
+      fleetFilter: "custom",
+      customIds: ["T-910", "S-261", "AA402", "L-12"],
+    });
+    const parsed = parseShareQuery(q);
+    expect(parsed.mode).toBe("fleet");
+    expect(parsed.fleetFilter).toBe("custom");
+    expect(parsed.customIds).toEqual(["T-910", "S-261", "AA402", "L-12"]);
+    expect(parseFilter("scooper")).toBe("scooper");
+    expect(parseIds("T-01,T-01, S-261")).toEqual(["T-01", "S-261"]);
+  });
+
   it("writes a radio/chat ranking that names the closest base first", () => {
     const fire: [number, number] = [38.8394, -105.043];
     const results = B.map((b) => ({
@@ -185,5 +219,16 @@ describe("share + briefing", () => {
 describe("esc", () => {
   it("neutralizes HTML in incident names", () => {
     expect(esc('<img src=x onerror=alert(1)>')).toBe("&lt;img src=x onerror=alert(1)>");
+  });
+});
+
+describe("fleet filters", () => {
+  it("returns only scoopers, or a custom subset", () => {
+    const scoop = filterFleet(F, "scooper", []);
+    expect(scoop.length).toBe(7);
+    expect(scoop.every((f) => f.k === "scooper")).toBe(true);
+    const custom = filterFleet(F, "custom", ["T-910", "S-261", "AA402"]);
+    expect(custom.map((f) => f.id).sort()).toEqual(["AA402", "S-261", "T-910"]);
+    expect(filterFleet(F, "all", []).length).toBe(F.length);
   });
 });

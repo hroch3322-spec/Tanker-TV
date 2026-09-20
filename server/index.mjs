@@ -13,7 +13,9 @@ const PORT = Number(process.env.PORT || 43147);
 const PROD = process.env.ATV_PROD === "1" || process.env.NODE_ENV === "production";
 
 const fleet = JSON.parse(readFileSync(join(ROOT, "src/data/fleet.json"), "utf8"));
-const HEXES = fleet.map((f) => f.h).join(",");
+const HEXES = fleet.map((f) => f.h).filter((h) => /^[0-9a-f]{6}$/i.test(h || ""));
+const HEX_CHUNKS = [];
+for (let i = 0; i < HEXES.length; i += 40) HEX_CHUNKS.push(HEXES.slice(i, i + 40).join(","));
 
 const ADSB_PROVIDERS = [
   "https://api.adsb.one/v2/hex/",
@@ -43,7 +45,7 @@ const FIRE_EXT =
   "PercentPerimeterToBeContained,ContainmentDateTime,ControlDateTime,PredominantFuelGroup,PrimaryFuelModel," +
   "EstimatedCostToDate,ICS209ReportDateTime,ModifiedOnDateTime_dt,CpxName,DiscoveryAcres,FireCode,FSJobCode,FSOverrideCode";
 
-const UA = "ATV-Airtanker-Vector/15 (ops awareness tool for airtanker bases)";
+const UA = "ATV-Airtanker-Vector/16 (ops awareness tool for airtanker bases)";
 
 const acState = {
   at: 0,
@@ -101,12 +103,20 @@ async function getAircraft(force) {
   const errors = [];
   for (const base of ADSB_PROVIDERS) {
     try {
-      const r = await fetchTO(base + HEXES, 8000);
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      const j = await r.json();
-      if (!j || !Array.isArray(j.ac)) throw new Error("bad payload");
+      const chunks = [];
+      for (const hexes of HEX_CHUNKS) {
+        const r = await fetchTO(base + hexes, 8000);
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        const j = await r.json();
+        if (!j || !Array.isArray(j.ac)) throw new Error("bad payload");
+        chunks.push(j);
+      }
+      const merged = {
+        ...chunks[0],
+        ac: chunks.flatMap((j) => j.ac || []),
+      };
       acState.at = Date.now();
-      acState.payload = j;
+      acState.payload = merged;
       acState.source = new URL(base).hostname;
       acState.lastError = null;
       return {
@@ -115,7 +125,7 @@ async function getAircraft(force) {
         cached: false,
         source: acState.source,
         ageSec: 0,
-        ...j,
+        ...merged,
       };
     } catch (e) {
       errors.push(`${new URL(base).hostname}: ${e.name === "AbortError" ? "timeout" : e.message}`);
@@ -228,8 +238,8 @@ async function getTrace(hex, off) {
 function health() {
   return {
     ok: true,
-    version: "15.0.0",
-    fleet: fleet.length,
+    version: "16.0.0",
+    fleet: HEXES.length,
     aircraft: {
       ok: !!acState.payload,
       source: acState.source,

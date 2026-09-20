@@ -1,9 +1,24 @@
 import L from "leaflet";
 import basesJson from "./data/bases.json";
 import fleetJson from "./data/fleet.json";
-import type { Base, RankedBase, Tail } from "./types";
+import type { Base, FleetFilter, RankedBase, Tail } from "./types";
 import { rankingBriefing, parseShareQuery, shareQuery } from "./lib/briefing";
 import { ETE_ALLOW_MIN, ETE_MODELS, ETE_SRC } from "./lib/ete";
+import {
+  FLEET_FILTERS,
+  KIND_GROUP,
+  KIND_LABEL,
+  KIND_ORDER,
+  classLine,
+  filterFleet,
+  hasHex,
+  isTanker,
+  kindOf,
+  loadSavedFilter,
+  loadWatch,
+  saveFilter,
+  saveWatch,
+} from "./lib/fleetFilter";
 import { angDiff, brg, distNM, inAlaskaCoords, nearest } from "./lib/geo";
 import { esc } from "./lib/html";
 import { fmtAge, fmtETE, fmtFireDate, parsePos, shortIrwin } from "./lib/parse";
@@ -217,7 +232,7 @@ function destETA(a: AcRec, fl: Tail, hex: string): Dest | null {
   const vt = vtrend(a, hex);
   const cands: Dest[] = [];
   for (const b of B) {
-    if (fl && (fl.v ? !b.v : !b.l)) continue;
+    if (isTanker(fl) && (fl.v ? !b.v : !b.l)) continue;
     const d = distNM(a.lat, a.lon, b.la, b.lo);
     if (d < 3 || d > DEST_MAX_NM) continue;
     cands.push({ type: "base", name: b.n, code: b.c, d, la: b.la, lo: b.lo, lowConf: false });
@@ -273,6 +288,10 @@ let fire: [number, number] | null = null,
   reqFL = false,
   reqM = false,
   showAll = false;
+let fleetFilter: FleetFilter = "all";
+let customIds = new Set<string>();
+let customOpen = false;
+let customQuery = "";
 let ac: Record<string, AcRec> = {},
   fires: Fire[] = [],
   lastUpdate: number | null = null,
@@ -702,10 +721,10 @@ function fireInfoHTML(fr: Fire) {
     add("Nearest VLAT base", `${nbV.item.c} · DTF ${Math.round(nbV.d)} NM`);
   if (mode === "fleet" && lastUpdate) {
     const k = fireKey(fr);
-    const on = fleetStates()
+    const on = shownStates()
       .filter((s) => s.c.code === "fire" && s.c.fire && fireKey(s.c.fire) === k)
       .map((s) => s.fl.id);
-    add("Tankers on it", on.length ? on.join(", ") : "None detected");
+    add("Aircraft on it", on.length ? on.join(", ") : "None detected");
   }
   add("Location", `<span class="fpmono">${fr.la.toFixed(4)}, ${fr.lo.toFixed(4)}</span>`);
   add("Fire ID", v("UniqueFireIdentifier") ? `<span class="fpmono">${esc(String(v("UniqueFireIdentifier")))}</span>` : null);
@@ -807,7 +826,7 @@ function drawMap(finderResults: RankedBase[] | null) {
     });
   }
   if (mode === "fleet") {
-    for (const st of fleetStates()) {
+    for (const st of shownStates()) {
       const a = st.a;
       if (!a || a.lat == null || a.lon == null) continue;
       const col =
@@ -856,7 +875,7 @@ function drawMap(finderResults: RankedBase[] | null) {
   $("mapnote").innerHTML =
     mode === "finder"
       ? '● <span style="color:var(--blue);font-weight:700">VLAT-capable</span> &nbsp;● <span style="color:#8C99A4;font-weight:700">LAT</span> &nbsp;✕ <span style="color:var(--fire);font-weight:700">fire position</span> — tap the map to set it; tap a base for its ramp.'
-      : '▲ tanker (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;● base &nbsp;· all current wildfires (sized by acreage). Tap a base, aircraft, or fire.';
+      : '▲ aircraft (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;● base &nbsp;· all current wildfires (sized by acreage). Tap a base, aircraft, or fire. Use LAT / VLAT / Scooper / Leads / Air Attacks or Custom to hide the rest.';
   $("mapnote").innerHTML += ` Fire names show when ${FIRE_LABEL_MAX} or fewer fires are in view.`;
   updateFireLabels();
   if (firePopupKey && firePopup && map.hasLayer(firePopup)) {
@@ -929,6 +948,33 @@ function fleetStates(): FleetState[] {
   });
 }
 
+function roster(): Tail[] {
+  return filterFleet(F, fleetFilter, customIds);
+}
+
+function shownStates(): FleetState[] {
+  const ids = new Set(roster().map((f) => f.id));
+  return fleetStates().filter((s) => ids.has(s.fl.id));
+}
+
+function persistWatch() {
+  saveWatch([...customIds]);
+}
+
+function setFleetFilter(next: FleetFilter) {
+  fleetFilter = next;
+  saveFilter(next);
+  if (next === "custom") customOpen = true;
+  render();
+}
+
+function toggleWatch(id: string) {
+  if (customIds.has(id)) customIds.delete(id);
+  else customIds.add(id);
+  persistWatch();
+  render();
+}
+
 function deckHTML() {
   if (!selBase) return "";
   const b = B.find((x) => x.c === selBase);
@@ -936,11 +982,11 @@ function deckHTML() {
   const onDeck: FleetState[] = [];
   const inbound: { st: FleetState; d: number; eta: number | null }[] = [];
   if (lastUpdate) {
-    for (const st of fleetStates()) {
+    for (const st of shownStates()) {
       const a = st.a;
       if (!a || a.lat == null || a.lon == null) continue;
       if (st.c.code === "base" && st.c.base && st.c.base.c === b.c) onDeck.push(st);
-      else if (a.alt !== "ground" && typeof a.gs === "number" && a.gs > 60 && (st.fl.v ? b.v : b.l)) {
+      else if (a.alt !== "ground" && typeof a.gs === "number" && a.gs > 60 && (!isTanker(st.fl) || (st.fl.v ? b.v : b.l))) {
         const d = distNM(a.lat, a.lon, b.la, b.lo);
         if (d < 60 && typeof a.track === "number") {
           const bg = brg(a.lat, a.lon, b.la, b.lo);
@@ -1100,8 +1146,124 @@ function renderFinder() {
 }
 
 const PRI: Record<Classif["code"], number> = { fire: 0, air: 1, gndoff: 2, base: 3, nosig: 4 };
+
+function kindChip(fl: Tail): string {
+  const k = kindOf(fl);
+  return `<span class="t ${k}">${esc(KIND_LABEL[k])}</span>`;
+}
+
+function renderFleetKindBar() {
+  $("fleetKind").innerHTML = FLEET_FILTERS.map((f) => {
+    const n = f.id === "all" ? F.length : f.id === "custom" ? customIds.size : F.filter((t) => kindOf(t) === f.id).length;
+    return `<button type="button" data-ff="${f.id}" class="${fleetFilter === f.id ? "on" : ""}" aria-pressed="${fleetFilter === f.id}">${esc(f.label)} <span class="n">${n}</span></button>`;
+  }).join("");
+}
+
+function renderCustomPanel() {
+  const el = $("customPanel");
+  const hint = $("fleetFilterHint");
+  const shown = roster().length;
+  if (fleetFilter === "all") {
+    hint.textContent = `Tracking all ${F.length} aircraft. Star a ship to add it to Custom, or tap a type to hide the rest.`;
+  } else if (fleetFilter === "custom") {
+    hint.textContent = shown
+      ? `Custom watchlist — ${shown} aircraft. Only these show on the map and board.`
+      : "Custom watchlist is empty — check the aircraft you want to see.";
+  } else {
+    hint.textContent = `Showing ${shown} ${FLEET_FILTERS.find((f) => f.id === fleetFilter)?.label || ""} aircraft.`;
+  }
+  if (fleetFilter !== "custom" && !customOpen) {
+    el.innerHTML = "";
+    return;
+  }
+  const q = customQuery.trim().toLowerCase();
+  let h = `<div class="custombox"><div class="customhead"><div class="ttl">Custom watchlist · ${customIds.size} selected</div>
+    <div class="customacts">
+      <button type="button" data-watchact="none">Clear</button>
+      <button type="button" data-watchact="trackable">All with ADS-B</button>
+      <button type="button" data-watchact="close">${customOpen ? "Hide picker" : "Edit list"}</button>
+    </div></div>`;
+  if (customOpen) {
+    h += `<input class="customq" id="customQ" type="search" placeholder="Filter by callsign, N-number, type…" value="${esc(customQuery)}">`;
+    for (const k of KIND_ORDER) {
+      const group = F.filter((f) => kindOf(f) === k);
+      const vis = q
+        ? group.filter((f) => (f.id + " " + f.r + " " + f.t + " " + f.o).toLowerCase().includes(q))
+        : group;
+      if (!vis.length) continue;
+      const allOn = vis.every((f) => customIds.has(f.id));
+      h += `<div class="customgrp">${esc(KIND_GROUP[k])} <button type="button" data-watchgrp="${k}">${allOn ? "None" : "All"}</button></div>
+        <div class="customgrid">`;
+      for (const f of vis) {
+        const on = customIds.has(f.id);
+        h += `<label class="customitem${hasHex(f) ? "" : " nohex"}"><input type="checkbox" data-watch="${esc(f.id)}" ${on ? "checked" : ""}>
+          <span><span class="cid">${esc(f.id)}</span>${f.r ? " · " + esc(f.r) : ""}
+          <span class="csub">${esc(f.t)}${hasHex(f) ? "" : " · no tail on daily report"}</span></span></label>`;
+      }
+      h += `</div>`;
+    }
+  }
+  h += `</div>`;
+  el.innerHTML = h;
+  const qel = document.getElementById("customQ") as HTMLInputElement | null;
+  if (qel) {
+    qel.oninput = () => {
+      customQuery = qel.value;
+      const pos = qel.selectionStart;
+      renderCustomPanel();
+      const again = document.getElementById("customQ") as HTMLInputElement | null;
+      if (again) {
+        again.focus();
+        if (pos != null) again.setSelectionRange(pos, pos);
+      }
+    };
+  }
+  bindCustomPanel();
+}
+
+function bindCustomPanel() {
+  $("customPanel").onclick = (e) => {
+    const t = e.target as HTMLElement;
+    const act = t.closest("[data-watchact]") as HTMLElement | null;
+    if (act) {
+      const a = act.dataset.watchact;
+      if (a === "none") customIds = new Set();
+      if (a === "trackable") customIds = new Set(F.filter(hasHex).map((f) => f.id));
+      if (a === "close") customOpen = !customOpen;
+      persistWatch();
+      render();
+      return;
+    }
+    const g = t.closest("[data-watchgrp]") as HTMLElement | null;
+    if (g) {
+      const k = g.dataset.watchgrp as ReturnType<typeof kindOf>;
+      const group = F.filter((f) => kindOf(f) === k);
+      const vis = customQuery.trim()
+        ? group.filter((f) => (f.id + " " + f.r + " " + f.t + " " + f.o).toLowerCase().includes(customQuery.trim().toLowerCase()))
+        : group;
+      const allOn = vis.every((f) => customIds.has(f.id));
+      for (const f of vis) {
+        if (allOn) customIds.delete(f.id);
+        else customIds.add(f.id);
+      }
+      persistWatch();
+      render();
+    }
+  };
+  $("customPanel").onchange = (e) => {
+    const box = e.target as HTMLInputElement;
+    if (!box.dataset.watch) return;
+    if (box.checked) customIds.add(box.dataset.watch);
+    else customIds.delete(box.dataset.watch);
+    persistWatch();
+    render();
+  };
+}
+
 function renderFleet() {
-  const states = fleetStates();
+  renderFleetKindBar();
+  renderCustomPanel();
+  const states = shownStates();
   const cts = { fire: 0, base: 0, air: 0, gndoff: 0, nosig: 0 };
   states.forEach((s) => {
     cts[s.c.code]++;
@@ -1121,6 +1283,8 @@ function renderFleet() {
   const order = [...states].sort((a, b) => {
     const p = PRI[a.c.code] - PRI[b.c.code];
     if (p) return p;
+    const ka = KIND_ORDER.indexOf(kindOf(a.fl)) - KIND_ORDER.indexOf(kindOf(b.fl));
+    if (ka) return ka;
     return a.fl.id.localeCompare(b.fl.id, undefined, { numeric: true });
   });
   let h = "",
@@ -1132,6 +1296,9 @@ function renderFleet() {
     base: "At bases",
     nosig: "No signal",
   };
+  if (!order.length) {
+    h = `<div class="empty">${fleetFilter === "custom" ? "No aircraft on your custom list. Check the ones you want to track." : "No aircraft match this filter."}</div>`;
+  }
   for (const s of order) {
     const g = GRP[s.c.code];
     if (g !== lastGrp) {
@@ -1162,21 +1329,28 @@ function renderFleet() {
         }
       }
       if (s.c.code === "gndoff" && s.c.nb) det += ` · nearest base ${s.c.nb.item.c} ${Math.round(s.c.nb.d)} NM`;
+    } else if (!hasHex(s.fl)) {
+      det = "No N-number on the 2026 daily report — ADS-B tracking needs a tail.";
     } else det = "Never seen this session — LADD-blocked, transponder off, or out of coverage.";
-    h += `<div class="arow ${selHex === s.fl.h ? "sel" : ""}" data-h="${s.fl.h}">
-      <div class="tno"><div class="n">${s.fl.id}</div><div class="cls">${s.fl.v ? "VLAT" : "LAT"} · ${s.fl.g.toLocaleString()}</div><button class="histbtn" data-hh="${s.fl.h}">HIST</button></div>
+    const watching = customIds.has(s.fl.id);
+    h += `<div class="arow ${selHex === s.fl.h ? "sel" : ""}" data-h="${s.fl.h}" data-id="${esc(s.fl.id)}">
+      <div class="tno"><div class="n">${s.fl.id}</div><div class="cls">${esc(classLine(s.fl))}</div>
+        <button class="histbtn" data-hh="${s.fl.h}" ${hasHex(s.fl) ? "" : "disabled"}>HIST</button>
+        <button class="watchbtn${watching ? " on" : ""}" data-watchrow="${esc(s.fl.id)}" title="Add to custom watchlist">${watching ? "WATCHING" : "WATCH"}</button></div>
       <div class="amain">
         <div class="aline1"><span class="st ${s.c.code}">${s.c.code === "fire" ? "ON FIRE TRAFFIC" : s.c.code === "base" ? "AT BASE" : s.c.code === "air" ? "AIRBORNE" : s.c.code === "gndoff" ? "GND OFF-BASE" : "NO SIGNAL"}</span>${s.c.persisted ? '<span class="st nosig">SHUT DOWN</span>' : ""}
-        <span class="where">${esc(s.c.label)}</span></div>
+        ${kindChip(s.fl)}<span class="where">${esc(s.c.label)}</span></div>
         <div class="adet">${det}</div>
-        <div class="aop">${s.fl.r} · ${esc(s.fl.t)} · ${esc(s.fl.o)}</div>
+        <div class="aop">${s.fl.r ? s.fl.r + " · " : ""}${esc(s.fl.t)} · ${esc(s.fl.o)}</div>
       </div></div>`;
   }
   $("stat").innerHTML = "";
   $("list").innerHTML = h;
   document.querySelectorAll(".arow").forEach((el) => {
     (el as HTMLElement).onclick = () => {
-      selHex = (el as HTMLElement).dataset.h === selHex ? null : ((el as HTMLElement).dataset.h as string);
+      const hex = (el as HTMLElement).dataset.h || "";
+      if (!hex) return;
+      selHex = hex === selHex ? null : hex;
       selBase = null;
       render();
       if (selHex && mapReady && map) {
@@ -1188,14 +1362,21 @@ function renderFleet() {
   document.querySelectorAll(".histbtn").forEach((b) => {
     (b as HTMLElement).onclick = (e) => {
       e.stopPropagation();
-      showHistory((b as HTMLElement).dataset.hh as string);
+      const hex = (b as HTMLElement).dataset.hh as string;
+      if (hex) showHistory(hex);
+    };
+  });
+  document.querySelectorAll("[data-watchrow]").forEach((b) => {
+    (b as HTMLElement).onclick = (e) => {
+      e.stopPropagation();
+      toggleWatch((b as HTMLElement).dataset.watchrow as string);
     };
   });
   drawMap(null);
 }
 
 function writeURL() {
-  const q = shareQuery({ mode, fire, fireName, cls, reqHL, reqFL, reqM });
+  const q = shareQuery({ mode, fire, fireName, cls, reqHL, reqFL, reqM, fleetFilter, customIds });
   const next = q ? "?" + q : location.pathname;
   if (location.search.replace(/^\?/, "") === q) return;
   history.replaceState(null, "", next);
@@ -1361,6 +1542,7 @@ function durStr(s: number) {
   return h ? h + "h" + String(m).padStart(2, "0") : m + " min";
 }
 async function showHistory(hex: string) {
+  if (!hex || !/^[0-9a-f]{6}$/.test(hex)) return;
   const fl = F.find((f) => f.h === hex);
   if (!fl) return;
   const el = $("histPanel");
@@ -1463,6 +1645,19 @@ function applyShare(search: string) {
   reqHL = s.reqHL;
   reqFL = s.reqFL;
   reqM = s.reqM;
+  if (s.customIds) {
+    customIds = new Set(s.customIds);
+    persistWatch();
+  } else {
+    customIds = new Set(loadWatch());
+  }
+  if (s.hasFleetFilter) {
+    fleetFilter = s.fleetFilter;
+    saveFilter(fleetFilter);
+  } else {
+    fleetFilter = loadSavedFilter();
+  }
+  if (fleetFilter === "custom") customOpen = true;
   if (fire) ($("pos") as HTMLInputElement).value = fire[0] + ", " + fire[1];
   $("segL").classList.toggle("on", cls === "L");
   $("segV").classList.toggle("on", cls === "V");
@@ -1503,6 +1698,11 @@ function bind() {
     startFleetPoll();
   };
   $("refreshBtn").onclick = () => refresh();
+  $("fleetKind").onclick = (e) => {
+    const btn = (e.target as HTMLElement).closest("[data-ff]") as HTMLElement | null;
+    if (!btn || !btn.dataset.ff) return;
+    setFleetFilter(btn.dataset.ff as FleetFilter);
+  };
   $("list").addEventListener("click", (e) => {
     const t = (e.target as HTMLElement).closest("[data-ete]") as HTMLElement | null;
     if (t) {
