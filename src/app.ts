@@ -650,6 +650,14 @@ function fireXIcon() {
      <path d="M7,7 L19,19 M7,19 L19,7" stroke="#DD4A26" stroke-width="3" stroke-linecap="round"/></svg>`,
   });
 }
+function tankerNumIcon(id: string, stack: number) {
+  return L.divIcon({
+    className: "tnlbl",
+    iconSize: [52, 14],
+    iconAnchor: [-6, 7 - stack * 13],
+    html: `<span>${esc(id)}</span>`,
+  });
+}
 function acIcon(col: string, rot: number, sel: boolean, stale: boolean | "dim") {
   const op = stale === "dim" ? 0.7 : stale ? 0.45 : 1;
   return L.divIcon({
@@ -872,16 +880,16 @@ function drawMap(finderResults: RankedBase[] | null) {
       const open = onMap(b, new Date(), zone(b.la, b.lo));
       if (!inScope) {
         fill = "#C5CDD3";
-        radius = 4;
+        radius = 2;
       } else if (open === true) {
         fill = "#2E7D4F";
-        radius = 14;
+        radius = 7;
       } else if (open === false) {
         fill = "#9C1B0F";
-        radius = 10;
+        radius = 5;
       } else {
         fill = "#8C99A4";
-        radius = 6;
+        radius = 3;
       }
       tacNote = `<br>${open === true ? "OPEN on MAP" : open === false ? "CLOSED on MAP" : "no MAP on the daily report"}`;
     }
@@ -906,26 +914,20 @@ function drawMap(finderResults: RankedBase[] | null) {
     });
   }
   if (mode === "fleet" || mode === "tac") {
+    const rampStack = new Map<string, number>();
     for (const st of mode === "tac" ? fleetStates() : shownStates()) {
       const a = st.a;
       if (!a || a.lat == null || a.lon == null) continue;
       const off = isDayOff(st.fl, new Date(), a.lat != null && a.lon != null ? zone(a.lat, a.lon) : undefined);
-      const atOpenBase =
-        mode === "tac" &&
-        st.c.code === "base" &&
-        !!st.c.base &&
-        onMap(st.c.base, new Date(), zone(st.c.base.la, st.c.base.lo)) === true;
       const col = off
         ? "#6B4C9A"
         : st.c.code === "fire"
           ? "#DD4A26"
-          : atOpenBase
-            ? "#2E7D4F"
-            : st.c.code === "base"
-              ? "#20558A"
-              : st.c.code === "air"
-                ? "#B87708"
-                : "#8C99A4";
+          : st.c.code === "base"
+            ? "#20558A"
+            : st.c.code === "air"
+              ? "#B87708"
+              : "#8C99A4";
       const rot = typeof a.track === "number" ? a.track : 0;
       const alt = a.alt === "ground" ? "GND" : a.alt != null ? Math.round(a.alt).toLocaleString() + " ft" : "—";
       const dst = st.c.code === "air" ? destETA(a, st.fl, st.fl.h) : null;
@@ -949,9 +951,14 @@ function drawMap(finderResults: RankedBase[] | null) {
             ")" +
             (dst.lowConf ? " · low conf" : "")
         : "";
-      const m = L.marker([a.lat, a.lon], {
-        icon: acIcon(col, rot, selHex === st.fl.h, st.c.persisted ? "dim" : st.c.stale || st.c.code === "nosig"),
-      })
+      const onRamp = mode === "tac" && st.c.code === "base" && !!st.c.base;
+      let icon = acIcon(col, rot, selHex === st.fl.h, st.c.persisted ? "dim" : st.c.stale || st.c.code === "nosig");
+      if (onRamp && st.c.base) {
+        const n = rampStack.get(st.c.base.c) ?? 0;
+        rampStack.set(st.c.base.c, n + 1);
+        icon = tankerNumIcon(st.fl.id, n);
+      }
+      const m = L.marker([a.lat, a.lon], { icon })
         .bindTooltip(
           `${st.fl.id} · ${st.fl.r} · ${esc(st.fl.t)}<br>${esc(st.c.label)}${off ? "<br><b>DAYS OFF</b>" : ""}${st.c.persisted ? " · shut down, last seen " + fmtAge(a.age) + " ago" : " · " + alt + (typeof a.gs === "number" ? " · " + Math.round(a.gs) + " kt" : "")}${dstTxt}`,
         )
@@ -971,7 +978,7 @@ function drawMap(finderResults: RankedBase[] | null) {
     mode === "finder"
       ? '● <span style="color:var(--blue);font-weight:700">VLAT-capable</span> &nbsp;● <span style="color:#8C99A4;font-weight:700">LAT</span> &nbsp;✕ <span style="color:var(--fire);font-weight:700">fire position</span> — tap the map to set it; tap a base for its ramp.'
       : mode === "tac"
-        ? '● <span style="color:var(--ok);font-weight:700">open on MAP</span> &nbsp;● <span style="color:#9C1B0F;font-weight:700">closed on MAP</span> &nbsp;● gray no MAP &nbsp;▲ tanker (<span style="color:#2E7D4F;font-weight:700">at an open base</span> / <span style="color:#6B4C9A;font-weight:700">days off</span> / <span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--amber);font-weight:700">airborne</span>). Bases outside this report are faded.'
+        ? '● <span style="color:var(--ok);font-weight:700">open on MAP</span> &nbsp;● <span style="color:#9C1B0F;font-weight:700">closed on MAP</span> &nbsp;● gray no MAP. A tanker on a ramp is its number. ▲ is airborne, working a fire, or days off. Bases outside this report are faded.'
         : '▲ aircraft (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;● base &nbsp;· all current wildfires (sized by acreage). Tap a base, aircraft, or fire. Use LAT / VLAT / Scooper / Leads / Air Attacks or Custom to hide the rest.';
   $("mapnote").innerHTML += ` Fire names show when ${FIRE_LABEL_MAX} or fewer fires are in view.`;
   updateFireLabels();
