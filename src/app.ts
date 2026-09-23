@@ -3,6 +3,7 @@ import basesJson from "./data/bases.json";
 import fleetJson from "./data/fleet.json";
 import type { Base, FleetFilter, RankedBase, Tail } from "./types";
 import { rankingBriefing, parseShareQuery, shareQuery } from "./lib/briefing";
+import { buildTacReport, formatTacReport, type TacBaseRow, type TacShip } from "./lib/tac";
 import { ETE_ALLOW_MIN, ETE_MODELS, ETE_SRC } from "./lib/ete";
 import {
   FLEET_FILTERS,
@@ -159,6 +160,10 @@ function sunAt(lat: number, lon: number, when?: Date) {
 
 function clockAt(d: Date | null | undefined, lat: number, lon: number, withZone = false): string {
   return fmtClock(d, zone(lat, lon), withZone);
+}
+
+function nowClock(lat: number, lon: number): string {
+  return fmtClock(new Date(), zone(lat, lon), true);
 }
 
 function runSelfTest() {
@@ -330,7 +335,8 @@ function destETA(a: AcRec, fl: Tail, hex: string): Dest | null {
   return best;
 }
 
-let mode: "finder" | "fleet" = "finder";
+let mode: "finder" | "fleet" | "tac" = "finder";
+let tacScope = "national";
 let eteOpen = new Set<string>(),
   eteProfile: "fire" | "repo" = "fire";
 let fire: [number, number] | null = null,
@@ -355,6 +361,34 @@ let acStale = false,
   acSource = "",
   lastRanked: RankedBase[] = [];
 let lastFeedMsg = "";
+
+const BASE_OPEN_KEY = "tb_base_open";
+const DAYS_OFF_KEY = "tb_days_off";
+let baseOpen: Record<string, "open" | "closed"> = {};
+let daysOff: Record<string, boolean> = {};
+try {
+  const rawOpen = localStorage.getItem(BASE_OPEN_KEY);
+  const parsedOpen = rawOpen ? (JSON.parse(rawOpen) as Record<string, unknown>) : {};
+  for (const b of B) {
+    const st = parsedOpen[b.c];
+    if (st === "open" || st === "closed") baseOpen[b.c] = st;
+  }
+  const rawOff = localStorage.getItem(DAYS_OFF_KEY);
+  const parsedOff = rawOff ? (JSON.parse(rawOff) as Record<string, unknown>) : {};
+  for (const fl of F) {
+    if (parsedOff[fl.id] === true) daysOff[fl.id] = true;
+  }
+} catch {
+  /* ignore quota / private mode */
+}
+function saveTacMarks() {
+  try {
+    localStorage.setItem(BASE_OPEN_KEY, JSON.stringify(baseOpen));
+    localStorage.setItem(DAYS_OFF_KEY, JSON.stringify(daysOff));
+  } catch {
+    /* ignore */
+  }
+}
 
 const AT_BASE_NM = 3,
   WORKING_NM = 10,
@@ -736,7 +770,7 @@ function fireInfoHTML(fr: Fire) {
   const tz = zone(fr.la, fr.lo);
   const when = (d: Date | null) =>
     d
-      ? `${d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: tz })} ${fmtClock(d, tz)}`
+      ? `${d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: tz })} ${fmtClock(d, tz, true)}`
       : null;
   const rows: string[] = [];
   const add = (k: string, val: string | null | undefined) => {
@@ -785,10 +819,10 @@ function fireInfoHTML(fr: Fire) {
   add("Last updated", when(dt("ModifiedOnDateTime_dt")));
   const pu = pk ? untilStr(pk) : "";
   return `<div class="fp">
-    <h4>${esc(fr.n)}</h4>
+    <div class="fptop"><h4>${esc(fr.n)}</h4><span class="nowtz" title="Current local time at the fire">${nowClock(fr.la, fr.lo)}</span></div>
     ${fireCodeHeadHTML(fr)}
     <div class="fpsub">${place || "Location details not reported"}${v("CpxName") ? ` · ${esc(String(v("CpxName")))}` : ""}</div>
-    ${sun.sunset ? `<div class="fpsun">Sunset ${fmtClock(sun.sunset, tz, true)} · Pumpkin ${fmtClock(pk, tz)}${pu && pu !== "passed" ? ` <span>(${pu})</span>` : ""}</div>` : ""}
+    ${sun.sunset ? `<div class="fpsun">Sunset ${fmtClock(sun.sunset, tz, true)} · Pumpkin ${fmtClock(pk, tz, true)}${pu && pu !== "passed" ? ` <span>(${pu})</span>` : ""}</div>` : ""}
     ${v("IncidentShortDescription") ? `<div class="fpdesc">${esc(String(v("IncidentShortDescription")))}</div>` : ""}
     <dl>${rows.join("")}</dl>
     ${mode === "finder" ? `<div class="fpsub">Bases below are ranked from this fire.</div>` : `<button class="fpbtn" data-rankfire="${esc(fireKey(fr))}">Rank bases from this fire</button>`}
@@ -858,32 +892,54 @@ function drawMap(finderResults: RankedBase[] | null) {
   for (const b of B) {
     const bst = sunAt(b.la, b.lo);
     const mb = mapBits(b);
+    let fill = b.v ? "#20558A" : "#8C99A4";
+    let radius = b.v ? 6 : 5;
+    let tacNote = "";
+    if (mode === "tac") {
+      const inScope = tacScope === "national" || b.g === tacScope;
+      const st = baseOpen[b.c];
+      if (!inScope) {
+        fill = "#C5CDD3";
+        radius = 4;
+      } else if (st === "open") fill = "#2E7D4F";
+      else if (st === "closed") fill = "#9C1B0F";
+      else fill = "#8C99A4";
+      tacNote = `<br>${st === "open" ? "OPEN" : st === "closed" ? "CLOSED" : "open/closed not marked"}`;
+    }
     const m = L.circleMarker([b.la, b.lo], {
-      radius: b.v ? 6 : 5,
+      radius,
       color: "#fff",
       weight: 1.4,
-      fillColor: b.v ? "#20558A" : "#8C99A4",
-      fillOpacity: mb.closed ? 0.35 : 1,
+      fillColor: fill,
+      fillOpacity: mode === "tac" ? 1 : mb.closed ? 0.35 : 1,
     })
       .bindTooltip(
-        `${esc(b.n)} (${b.c}) — ${b.v ? "VLAT" : "LAT"}${b.hl ? " · hot load" : ""}${mb.closed ? " · CLOSED" : ""}${mb.dates ? "<br>MAP " + esc(mb.dates) : ""}<br><span style="font-size:10px;color:#B2360F">🎃 ${clockAt(bst.pumpkin, b.la, b.lo)}${untilStr(bst.pumpkin) ? " (" + untilStr(bst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SR ${clockAt(bst.sunrise, b.la, b.lo)} · SS ${clockAt(bst.sunset, b.la, b.lo)}</span>`,
+        `${esc(b.n)} (${b.c}) — ${b.v ? "VLAT" : "LAT"}${b.hl ? " · hot load" : ""}${mb.closed ? " · CLOSED" : ""}${tacNote}${mb.dates ? "<br>MAP " + esc(mb.dates) : ""}<br><span style="font-size:10px;color:#B2360F">🎃 ${clockAt(bst.pumpkin, b.la, b.lo)}${untilStr(bst.pumpkin) ? " (" + untilStr(bst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SR ${clockAt(bst.sunrise, b.la, b.lo)} · SS ${clockAt(bst.sunset, b.la, b.lo)}</span>`,
       )
       .addTo(gBases);
     if (selBase === b.c) L.circleMarker([b.la, b.lo], { radius: 12, color: "#16232E", weight: 2.2, fill: false }).addTo(gHl);
     m.on("click", (e) => {
       L.DomEvent.stopPropagation(e);
-      selBase = b.c;
+      selBase = selBase === b.c ? null : b.c;
       selHex = null;
       render();
-      $("deckPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      if (selBase) $("deckPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
     });
   }
-  if (mode === "fleet") {
-    for (const st of shownStates()) {
+  if (mode === "fleet" || mode === "tac") {
+    for (const st of mode === "tac" ? fleetStates() : shownStates()) {
       const a = st.a;
       if (!a || a.lat == null || a.lon == null) continue;
-      const col =
-        st.c.code === "fire" ? "#DD4A26" : st.c.code === "base" ? "#20558A" : st.c.code === "air" ? "#B87708" : "#8C99A4";
+      const off = !!daysOff[st.fl.id];
+      const col = off
+        ? "#6B4C9A"
+        : st.c.code === "fire"
+          ? "#DD4A26"
+          : st.c.code === "base"
+            ? "#20558A"
+            : st.c.code === "air"
+              ? "#B87708"
+              : "#8C99A4";
       const rot = typeof a.track === "number" ? a.track : 0;
       const alt = a.alt === "ground" ? "GND" : a.alt != null ? Math.round(a.alt).toLocaleString() + " ft" : "—";
       const dst = st.c.code === "air" ? destETA(a, st.fl, st.fl.h) : null;
@@ -911,7 +967,7 @@ function drawMap(finderResults: RankedBase[] | null) {
         icon: acIcon(col, rot, selHex === st.fl.h, st.c.persisted ? "dim" : st.c.stale || st.c.code === "nosig"),
       })
         .bindTooltip(
-          `${st.fl.id} · ${st.fl.r} · ${esc(st.fl.t)}<br>${esc(st.c.label)}${st.c.persisted ? " · shut down, last seen " + fmtAge(a.age) + " ago" : " · " + alt + (typeof a.gs === "number" ? " · " + Math.round(a.gs) + " kt" : "")}${dstTxt}`,
+          `${st.fl.id} · ${st.fl.r} · ${esc(st.fl.t)}<br>${esc(st.c.label)}${off ? "<br><b>DAYS OFF</b>" : ""}${st.c.persisted ? " · shut down, last seen " + fmtAge(a.age) + " ago" : " · " + alt + (typeof a.gs === "number" ? " · " + Math.round(a.gs) + " kt" : "")}${dstTxt}`,
         )
         .addTo(gAc);
       m.on("click", (e) => {
@@ -928,7 +984,9 @@ function drawMap(finderResults: RankedBase[] | null) {
   $("mapnote").innerHTML =
     mode === "finder"
       ? '● <span style="color:var(--blue);font-weight:700">VLAT-capable</span> &nbsp;● <span style="color:#8C99A4;font-weight:700">LAT</span> &nbsp;✕ <span style="color:var(--fire);font-weight:700">fire position</span> — tap the map to set it; tap a base for its ramp.'
-      : '▲ aircraft (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;● base &nbsp;· all current wildfires (sized by acreage). Tap a base, aircraft, or fire. Use LAT / VLAT / Scooper / Leads / Air Attacks or Custom to hide the rest.';
+      : mode === "tac"
+        ? '● <span style="color:var(--ok);font-weight:700">open</span> &nbsp;● <span style="color:#9C1B0F;font-weight:700">closed</span> &nbsp;● gray not marked &nbsp;▲ tanker (<span style="color:#6B4C9A;font-weight:700">days off</span> / <span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span>). Bases outside this report are faded.'
+        : '▲ aircraft (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;● base &nbsp;· all current wildfires (sized by acreage). Tap a base, aircraft, or fire. Use LAT / VLAT / Scooper / Leads / Air Attacks or Custom to hide the rest.';
   $("mapnote").innerHTML += ` Fire names show when ${FIRE_LABEL_MAX} or fewer fires are in view.`;
   updateFireLabels();
   if (firePopupKey && firePopup && map.hasLayer(firePopup)) {
@@ -1049,7 +1107,7 @@ function deckHTML() {
       }
     }
   }
-  return `<div class="card"><div class="bname">${esc(b.n)}<span class="code">${b.c}</span></div>
+  return `<div class="card"><div class="bhead"><div class="bname">${esc(b.n)}<span class="code">${b.c}</span></div><div class="bhead-r"><span class="nowtz" title="Current local time at the base">${nowClock(b.la, b.lo)}</span><button class="deckclose" type="button" data-deckclose aria-label="Clear selected base">Clear ✕</button></div></div>
     <div class="tags">${b.v ? '<span class="t vlat">VLAT</span>' : ""}${b.l ? '<span class="t lat">LAT</span>' : ""}${b.m ? '<span class="t maffs">MAFFS</span>' : ""}${b.hl ? '<span class="t hot">Hot load</span>' : ""}${b.fl ? '<span class="t fnl">Fuel &amp; load</span>' : ""}<span class="t gacc">${b.g}</span>${mapTag(b)}</div>
     ${mapInfoHTML(b)}
     <div class="mstats"><span>PITS <b>${b.p || "—"}</b></span><span>PARK <b>${b.pk || "—"}</b></span><span>SIMUL <b>${b.ls || "—"}</b></span><span>OFFLOAD <b>${b.oc || "—"}</b></span></div>
@@ -1076,6 +1134,9 @@ function eteHTML(b: Base, d: number) {
   const now = Date.now();
   if (!fire) return "";
   const tz = zone(fire[0], fire[1]);
+  const baseTz = zone(b.la, b.lo);
+  const crossTz = baseTz !== tz;
+  const departNow = new Date(now);
   const sun = solarTimes(fire[0], fire[1], undefined, tz);
   const ak = inAlaska(fire[0], fire[1]);
   const off = (t: Date | null, m: number) => (t ? new Date(t.getTime() + m * 60000) : null);
@@ -1098,11 +1159,11 @@ function eteHTML(b: Base, d: number) {
     let light = "";
     if (!repo && dayStart && dayEnd) {
       if (arr < dayStart) {
-        light = `<span class="eteflag">Arrives before ${ak ? "civil dawn" : "sunrise − 30 min"} (${fmtClock(dayStart, tz)}), no drops</span>`;
+        light = `<span class="eteflag">Arrives before ${ak ? "civil dawn" : "sunrise − 30 min"} (${fmtClock(dayStart, tz, true)}), no drops</span>`;
       } else if (arr > dayEnd) {
-        light = `<span class="eteflag">Arrives after pumpkin (${fmtClock(dayEnd, tz)}), no drops</span>`;
+        light = `<span class="eteflag">Arrives after pumpkin (${fmtClock(dayEnd, tz, true)}), no drops</span>`;
       } else if (lowAmEnd && arr < lowAmEnd) {
-        light = `<span class="etewarn">Within 30 min of sunrise, aerial supervision required until ${fmtClock(lowAmEnd, tz)}</span>`;
+        light = `<span class="etewarn">Within 30 min of sunrise, aerial supervision required until ${fmtClock(lowAmEnd, tz, true)}</span>`;
       } else if (lowPmStart && arr > lowPmStart) {
         const left = Math.round((dayEnd.getTime() - arr.getTime()) / 60000);
         light = `<span class="etewarn">Within 30 min of sunset, aerial supervision required · ${left} min before pumpkin</span>`;
@@ -1118,17 +1179,26 @@ function eteHTML(b: Base, d: number) {
         <button data-eteprof="repo" class="${repo ? "on" : ""}" aria-pressed="${repo}">Unloaded</button>
       </div>
     </div>
-    ${repo ? "" : `<div class="etesun">At the ${fireName ? "fire" : "point"}: <b>Sunset ${fmtClock(sun.sunset, tz, true)}</b> · <b>Pumpkin ${fmtClock(dayEnd, tz)}</b>${untilStr(dayEnd) && untilStr(dayEnd) !== "passed" ? ` <span>(${untilStr(dayEnd)})</span>` : ""}</div>`}`;
+    ${repo ? "" : `<div class="etesun">At the ${fireName ? "fire" : "point"}: <b>Sunset ${fmtClock(sun.sunset, tz, true)}</b> · <b>Pumpkin ${fmtClock(dayEnd, tz, true)}</b>${untilStr(dayEnd) && untilStr(dayEnd) !== "passed" ? ` <span>(${untilStr(dayEnd)})</span>` : ""}</div>`}
+    ${crossTz ? `<div class="etetz">${b.c} is on a different clock than the ${fireName ? "fire" : "point"} — legs below show <b>departure in ${b.c} time</b> and <b>arrival in ${fireName ? "fire" : "point"} time</b>.</div>` : ""}`;
+  const dest = fireName ? esc(fireName) : "point";
   for (const r of rows) {
     const who = r.m.mil
       ? "Military (MAFFS wings)"
       : r.ships.length
         ? `${r.ships.length} on roster · ${r.ships.map((f) => f.id).join(", ")}`
         : "None on roster";
+    const arrVerb = repo ? "arrives " : "over fire ";
+    const tmSmall = r.na ? "—" : crossTz ? arrVerb.trim() : arrVerb + fmtClock(r.arr, tz, true);
+    const legLine =
+      !r.na && crossTz
+        ? `<div class="eteleg">Depart <b>${b.c}</b> ${fmtClock(departNow, baseTz, true)} → ${repo ? "arrive" : "over"} <b>${dest}</b> ${fmtClock(r.arr, tz, true)} <span>· ${fmtETE(r.min)} en route</span></div>`
+        : "";
     h += `<div class="eterow${r.na ? " na" : ""}">
       <div class="mdl">${r.m.n}${r.here.map((t) => `<span class="ramp">${t} here</span>`).join("")}</div>
       <div class="spd">${r.spd} kt${r.estSpd ? "*" : ""}${r.m.sym || ""}<small>${Math.round(r.spd * 1.150779)} mph</small></div>
-      <div class="tm">${fmtETE(r.min)}<small>${r.na ? "—" : (repo ? "arrives " : "over fire ") + fmtClock(r.arr, tz)}</small></div>
+      <div class="tm">${fmtETE(r.min)}<small>${tmSmall}</small></div>
+      ${legLine}
       <div class="sub2">${r.gal ? r.gal.toLocaleString() + " gal · " : ""}${who}${r.na ? ` · <span class="eteflag">${r.na}</span>` : r.light ? " · " + r.light : ""}</div>
     </div>`;
   }
@@ -1137,7 +1207,7 @@ function eteHTML(b: Base, d: number) {
     .map((m) => ` ${m.sym} ${m.note}`)
     .join("");
   h += `${restricted ? '<div class="etenote eteflag">⚠ ATBD remarks restrict some airtankers at this base. Confirm before planning.</div>' : ""}
-    <div class="etenote">Direct distance ÷ published cruise TAS (${ETE_SRC}), plus a flat ${ETE_ALLOW_MIN} min for takeoff, climb, and descent. No wind or routing. Arrival clock assumes wheels-up now. ${repo ? "No light limits shown when unloaded: multi-engine airtankers aren't limited to daylight, and empty ships may fly to bases after daylight hours (PMS 505)." : `Pumpkin is ${ak ? "the end of civil twilight (Alaska rule)" : "sunset + 30 min"}, the last time a drop is allowed (PMS 505). From 30 min before sunset until pumpkin, drops need aerial supervision on scene and crew concurrence; the same applies from 30 min before to 30 min after sunrise (${fmtClock(sun.sunrise, tz)}). Clocks are local to the ${fireName ? "fire" : "selected point"}, not your phone, and are not terrain-corrected.`}${repo && rows.some((r) => r.estSpd) ? " *No unloaded speed published; loaded speed used." : ""}${tips}</div>
+    <div class="etenote">Direct distance ÷ published cruise TAS (${ETE_SRC}), plus a flat ${ETE_ALLOW_MIN} min for takeoff, climb, and descent. No wind or routing. Arrival clock assumes wheels-up now. ${repo ? "No light limits shown when unloaded: multi-engine airtankers aren't limited to daylight, and empty ships may fly to bases after daylight hours (PMS 505)." : `Pumpkin is ${ak ? "the end of civil twilight (Alaska rule)" : "sunset + 30 min"}, the last time a drop is allowed (PMS 505). From 30 min before sunset until pumpkin, drops need aerial supervision on scene and crew concurrence; the same applies from 30 min before to 30 min after sunrise (${fmtClock(sun.sunrise, tz, true)}). Clocks are local to the ${fireName ? "fire" : "selected point"}, not your phone, and are not terrain-corrected.`}${repo && rows.some((r) => r.estSpd) ? " *No unloaded speed published; loaded speed used." : ""}${tips}</div>
   </div>`;
   return h;
 }
@@ -1145,7 +1215,7 @@ function eteHTML(b: Base, d: number) {
 function rankResults(): RankedBase[] {
   if (!fire) return [];
   return filteredBases()
-    .map((b) => ({ b, d: distNM(fire![0], fire![1], b.la, b.lo), br: brg(fire![0], fire![1], b.la, b.lo) }))
+    .map((b) => ({ b, d: distNM(fire![0], fire![1], b.la, b.lo), br: brg(b.la, b.lo, fire![0], fire![1]) }))
     .sort((a, c) => a.d - c.d);
 }
 
@@ -1175,7 +1245,7 @@ function renderFinder() {
     }
     h += `<div class="row" data-base="${b.c}">
       <div class="dme"><div class="nm">${Math.round(r.d)}</div><div class="u">DTF NM · #${i + 1}</div>
-        <div class="brg">${String(Math.round(r.br)).padStart(3, "0")}°T</div>
+        <div class="brg" title="Heading from base to fire">${String(Math.round(r.br)).padStart(3, "0")}°T</div>
         <div class="rbar"><i style="width:${Math.max(6, (r.d / maxd) * 100).toFixed(0)}%"></i></div></div>
       <div class="bmain">
         <div class="bname">${esc(b.n)}<span class="code">${b.c}</span></div>
@@ -1431,8 +1501,118 @@ function renderFleet() {
   drawMap(null);
 }
 
+function tacWhere(st: FleetState): { where: string; atBase: string | null; area: string | null } {
+  const c = st.c;
+  if (c.code === "base" && c.base) {
+    const where = c.persisted && st.a ? `${c.label} · shut down, last seen ${fmtAge(st.a.age)} ago` : c.label;
+    return { where, atBase: c.base.c, area: c.base.g };
+  }
+  if (st.a && st.a.lat != null && st.a.lon != null) {
+    const nb = c.nb ?? nearest(st.a.lat, st.a.lon, B, (b) => b.la, (b) => b.lo);
+    let where = c.label;
+    if ((c.code === "air" || c.code === "gndoff") && nb) where = `${c.label} · nearest ${nb.item.c} ${Math.round(nb.d)} NM`;
+    return { where, atBase: null, area: nb?.item.g ?? null };
+  }
+  return { where: c.label, atBase: null, area: null };
+}
+
+function tacRows(): { bases: TacBaseRow[]; ships: TacShip[] } {
+  const bases: TacBaseRow[] = B.map((b) => ({
+    code: b.c,
+    name: b.n,
+    gacc: b.g,
+    status: baseOpen[b.c] ?? null,
+  }));
+  const ships: TacShip[] = fleetStates().map((st) => {
+    const place = tacWhere(st);
+    return {
+      id: st.fl.id,
+      reg: st.fl.r,
+      type: st.fl.t,
+      daysOff: !!daysOff[st.fl.id],
+      where: place.where,
+      atBase: place.atBase,
+      area: place.area,
+      kind: st.c.code,
+    };
+  });
+  return { bases, ships };
+}
+
+function dutySeg(id: string, off: boolean): string {
+  return `<div class="tacseg" role="group" aria-label="${esc(id)} duty">
+    <button type="button" data-duty="${esc(id)}" data-off="0" class="${off ? "" : "on"}" aria-pressed="${!off}">On duty</button>
+    <button type="button" data-duty="${esc(id)}" data-off="1" class="${off ? "on" : ""}" aria-pressed="${off}">Days off</button>
+  </div>`;
+}
+
+function shipHTML(s: TacShip): string {
+  const badge = s.daysOff
+    ? '<span class="st off">Days off</span>'
+    : '<span class="st duty">On duty</span>';
+  return `<div class="tacship">
+    <div class="who">${badge} <span class="id">${esc(s.id)}</span> ${esc(s.reg)} · ${esc(s.type)}
+      <div class="where">${esc(s.where)}</div>
+    </div>
+    ${dutySeg(s.id, s.daysOff)}
+  </div>`;
+}
+
+function renderTac() {
+  const rows = tacRows();
+  const built = buildTacReport(tacScope, rows.bases, rows.ships);
+  const asOf = lastUpdate ? new Date(lastUpdate).toLocaleTimeString() : null;
+  $("stat").innerHTML = "";
+  $("list").innerHTML = "";
+  $("tacStat").innerHTML = `<b>${built.openCount}</b> open · <b>${built.closedCount}</b> closed · <b>${built.unmarkedCount}</b> not marked · <b>${built.daysOffCount}</b> days off · <b>${built.shipCount}</b> aircraft${asOf ? " · positions " + esc(asOf) : " · no ADS-B snapshot yet"}`;
+  let h = "";
+  for (const g of built.groups) {
+    if (built.scope === "national") h += `<div class="grp">${esc(g.name)} · ${esc(g.gacc)}</div>`;
+    for (const row of g.bases) {
+      const st = row.base.status;
+      const badge =
+        st === "open"
+          ? '<span class="st open">Open</span>'
+          : st === "closed"
+            ? '<span class="st closed">Closed</span>'
+            : '<span class="st nosig">Not marked</span>';
+      h += `<div class="tacbase">
+        <div class="tacbasehead">
+          <button type="button" class="tacname" data-tacbase="${esc(row.base.code)}">${badge} ${esc(row.base.name)}<span class="code">${esc(row.base.code)}</span></button>
+          <div class="tacseg" role="group" aria-label="${esc(row.base.name)} open or closed">
+            <button type="button" data-baseopen="${esc(row.base.code)}" data-open="open" class="${st === "open" ? "on" : ""}" aria-pressed="${st === "open"}">Open</button>
+            <button type="button" data-baseopen="${esc(row.base.code)}" data-open="closed" class="${st === "closed" ? "on" : ""}" aria-pressed="${st === "closed"}">Closed</button>
+          </div>
+        </div>
+        ${row.ships.length ? `<div class="tacships">${row.ships.map(shipHTML).join("")}</div>` : '<div class="tacempty">No aircraft on this ramp.</div>'}
+      </div>`;
+    }
+  }
+  h += `<div class="grp">Not on a ramp</div>`;
+  h += built.offRamp.length
+    ? `<div class="tacships">${built.offRamp.map(shipHTML).join("")}</div>`
+    : built.shipCount
+      ? '<div class="tacempty">Every aircraft in this report is on a ramp.</div>'
+      : '<div class="tacempty">No aircraft positioned in this region yet. Ships with no signal are listed on the national report.</div>';
+  $("tacList").innerHTML = h;
+  const errEl = $("tacErr");
+  errEl.innerHTML = lastFeedMsg;
+  drawMap(null);
+}
+
 function writeURL() {
-  const q = shareQuery({ mode, fire, fireName, cls, reqHL, reqFL, reqM, fleetFilter, customIds });
+  const q = shareQuery({
+    mode,
+    fire,
+    fireName,
+    cls,
+    reqHL,
+    reqFL,
+    reqM,
+    fleetFilter,
+    customIds,
+    gacc: mode === "tac" ? tacScope : null,
+  });
   const next = q ? "?" + q : location.pathname;
   if (location.search.replace(/^\?/, "") === q) return;
   history.replaceState(null, "", next);
@@ -1441,7 +1621,8 @@ function writeURL() {
 function render() {
   $("deckPanel").innerHTML = deckHTML();
   if (mode === "finder") renderFinder();
-  else renderFleet();
+  else if (mode === "fleet") renderFleet();
+  else renderTac();
   writeURL();
 }
 
@@ -1668,15 +1849,26 @@ async function showHistory(hex: string) {
   el.querySelector(".histclose")?.addEventListener("click", () => el.replaceChildren());
 }
 
+function setTacChips() {
+  document.querySelectorAll<HTMLButtonElement>("[data-tacscope]").forEach((el) => {
+    const on = el.dataset.tacscope === tacScope;
+    el.classList.toggle("on", on);
+    el.setAttribute("aria-pressed", String(on));
+  });
+}
+
 function setModeUI() {
   $("mFinder").classList.toggle("on", mode === "finder");
   $("mFleet").classList.toggle("on", mode === "fleet");
+  $("mTac").classList.toggle("on", mode === "tac");
   $("finderUI").style.display = mode === "finder" ? "" : "none";
   $("fleetUI").style.display = mode === "fleet" ? "" : "none";
+  $("tacUI").style.display = mode === "tac" ? "" : "none";
+  setTacChips();
 }
 
 function toast(msg: string) {
-  const el = $("shareToast");
+  const el = mode === "tac" ? $("tacToast") : $("shareToast");
   el.textContent = msg;
   window.setTimeout(() => {
     if (el.textContent === msg) el.textContent = "";
@@ -1687,7 +1879,16 @@ async function copyText(text: string, ok: string) {
   try {
     await navigator.clipboard.writeText(text);
     toast(ok);
+    const btn = document.activeElement;
+    if (btn instanceof HTMLButtonElement && (btn.id === "copyTac" || btn.id === "copyRank" || btn.id === "copyLink" || btn.id === "copyTacLink")) {
+      const prev = btn.textContent;
+      btn.textContent = "Copied";
+      window.setTimeout(() => {
+        if (btn.textContent === "Copied") btn.textContent = prev;
+      }, 2500);
+    }
   } catch {
+    toast("Clipboard blocked — copy from the dialog.");
     window.prompt("Copy this:", text);
   }
 }
@@ -1695,6 +1896,7 @@ async function copyText(text: string, ok: string) {
 function applyShare(search: string) {
   const s = parseShareQuery(search);
   mode = s.mode;
+  if (s.mode === "tac") tacScope = s.gacc || "national";
   fire = s.fire;
   fireName = s.fireName;
   cls = s.cls;
@@ -1732,14 +1934,20 @@ function startFleetPoll() {
   if (!timer) {
     refresh();
     timer = setInterval(() => {
-      if (mode === "fleet" && !document.hidden) refresh();
+      if ((mode === "fleet" || mode === "tac") && !document.hidden) refresh();
     }, 30000);
-  } else if (mode === "fleet") {
+  } else if (mode === "fleet" || mode === "tac") {
     refresh();
   }
 }
 
 function bind() {
+  $("deckPanel").addEventListener("click", (e) => {
+    if ((e.target as HTMLElement).closest("[data-deckclose]")) {
+      selBase = null;
+      render();
+    }
+  });
   $("mFinder").onclick = () => {
     mode = "finder";
     setModeUI();
@@ -1753,13 +1961,47 @@ function bind() {
     render();
     startFleetPoll();
   };
+  $("mTac").onclick = () => {
+    mode = "tac";
+    setModeUI();
+    if (map) map.closePopup();
+    render();
+    startFleetPoll();
+  };
   $("refreshBtn").onclick = () => refresh();
   $("fleetKind").onclick = (e) => {
     const btn = (e.target as HTMLElement).closest("[data-ff]") as HTMLElement | null;
     if (!btn || !btn.dataset.ff) return;
     setFleetFilter(btn.dataset.ff as FleetFilter);
   };
-  $("list").addEventListener("click", (e) => {
+  const onListClick = (e: Event) => {
+    const openBtn = (e.target as HTMLElement).closest("[data-baseopen]") as HTMLElement | null;
+    if (openBtn && mode === "tac") {
+      const code = openBtn.dataset.baseopen || "";
+      const next = openBtn.dataset.open === "closed" ? "closed" : "open";
+      if (baseOpen[code] === next) delete baseOpen[code];
+      else baseOpen[code] = next;
+      saveTacMarks();
+      render();
+      return;
+    }
+    const dutyBtn = (e.target as HTMLElement).closest("[data-duty]") as HTMLElement | null;
+    if (dutyBtn && mode === "tac") {
+      const id = dutyBtn.dataset.duty || "";
+      if (dutyBtn.dataset.off === "1") daysOff[id] = true;
+      else delete daysOff[id];
+      saveTacMarks();
+      render();
+      return;
+    }
+    const baseBtn = (e.target as HTMLElement).closest("[data-tacbase]") as HTMLElement | null;
+    if (baseBtn && mode === "tac") {
+      selBase = baseBtn.dataset.tacbase || null;
+      selHex = null;
+      render();
+      $("deckPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return;
+    }
     const t = (e.target as HTMLElement).closest("[data-ete]") as HTMLElement | null;
     if (t) {
       const c = t.dataset.ete as string;
@@ -1783,7 +2025,9 @@ function bind() {
       render();
       $("deckPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
-  });
+  };
+  $("list").addEventListener("click", onListClick);
+  $("tacList").addEventListener("click", onListClick);
   $("go").onclick = () => {
     const p = parsePos(($("pos") as HTMLInputElement).value);
     if (!p) {
@@ -1846,6 +2090,27 @@ function bind() {
     const url = location.origin + location.pathname + (location.search || "");
     copyText(url, "Link copied — coworker opens the same fire and filters.");
   };
+  $("tacScopes").addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement).closest("[data-tacscope]") as HTMLElement | null;
+    if (!btn?.dataset.tacscope || btn.dataset.tacscope === tacScope) return;
+    tacScope = btn.dataset.tacscope;
+    setTacChips();
+    render();
+  });
+  $("copyTac").onclick = () => {
+    const rows = tacRows();
+    const built = buildTacReport(tacScope, rows.bases, rows.ships);
+    const asOf = lastUpdate ? new Date(lastUpdate).toLocaleString() : null;
+    copyText(
+      formatTacReport(built, new Date(), asOf),
+      "Tac report copied — paste into chat. Not a resource order.",
+    );
+  };
+  $("copyTacLink").onclick = () => {
+    const url = location.origin + location.pathname + (location.search || "");
+    copyText(url, "Link copied — coworker opens this Tac Report. Open/closed and days off stay on each device.");
+  };
+  $("tacRefresh").onclick = () => refresh();
   window.addEventListener("online", () => {
     if (mode === "fleet") refresh();
   });
@@ -1860,5 +2125,5 @@ export function boot() {
   render();
   if (fire && mapReady && map) map.setView(fire, 7);
   pollFires().then(() => render());
-  if (mode === "fleet") startFleetPoll();
+  if (mode === "fleet" || mode === "tac") startFleetPoll();
 }

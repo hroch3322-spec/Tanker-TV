@@ -27,6 +27,7 @@
       <li><b>Copy link</b> shares the fire, class, and filters. They land on the same ranking.</li>
       <li><b>ETE by tanker</b> uses published cruise TAS plus 10 min for takeoff/climb/descent, with pumpkin / daylight flags at the fire. No wind. No routing.</li>
       <li><b>Fleet Board</b> is live ADS-B of the fixed-wing roster (LAT, VLAT, scooper, lead/ASM, air attack). Filter by type, or build a custom watchlist of only the aircraft you care about. “Working fire” is inferred from proximity and dwell — IROC remains the system of record for tasking.</li>
+      <li><b>Tac Report</b> is a regional or national rollup. Mark which bases are open, see where each aircraft is from the live fleet feed, and mark which ships are on days off. Copy report pastes that picture into chat. Those marks stay on this device.</li>
     </ul>
     <p>Bookmark this page. On a phone or tablet, use Add to Home Screen. Base ranking still works if the live feeds drop; the board will say so instead of going blank.</p>
   </div>
@@ -34,7 +35,8 @@
 
 <div class="modeseg" role="tablist">
   <button id="mFinder" class="on" role="tab">Base Finder</button>
-  <button id="mFleet" role="tab">Fleet Board · Live</button>
+  <button id="mFleet" role="tab">Fleet Board</button>
+  <button id="mTac" role="tab">Tac Report</button>
 </div>
 
 <div id="finderUI">
@@ -74,6 +76,35 @@
     <div class="upd" id="upd">Not yet updated — press Refresh or wait for auto-poll (30 s).</div>
   </div>
   <div id="fleetErr"></div>
+</div>
+
+<div id="tacUI" style="display:none">
+  <div class="card">
+    <label class="f" id="tacScopeLabel">Report</label>
+    <div class="chips" id="tacScopes" role="group" aria-labelledby="tacScopeLabel">
+      <button type="button" class="chip on" data-tacscope="national" aria-pressed="true">National</button>
+      <button type="button" class="chip" data-tacscope="AKCC" aria-pressed="false">Alaska</button>
+      <button type="button" class="chip" data-tacscope="NWCC" aria-pressed="false">Northwest</button>
+      <button type="button" class="chip" data-tacscope="NOCC" aria-pressed="false">NorCal</button>
+      <button type="button" class="chip" data-tacscope="SOCC" aria-pressed="false">SoCal</button>
+      <button type="button" class="chip" data-tacscope="NRCC" aria-pressed="false">N. Rockies</button>
+      <button type="button" class="chip" data-tacscope="GBCC" aria-pressed="false">Great Basin</button>
+      <button type="button" class="chip" data-tacscope="SWCC" aria-pressed="false">Southwest</button>
+      <button type="button" class="chip" data-tacscope="RMCC" aria-pressed="false">Rockies</button>
+      <button type="button" class="chip" data-tacscope="EACC" aria-pressed="false">Eastern</button>
+      <button type="button" class="chip" data-tacscope="SACC" aria-pressed="false">Southern</button>
+    </div>
+    <div class="sharebar">
+      <button type="button" id="copyTac">Copy report</button>
+      <button type="button" id="copyTacLink">Copy link</button>
+      <button type="button" id="tacRefresh">Refresh positions</button>
+    </div>
+    <div class="hint">Choose a region or the national report. Mark a base open or closed (tap the highlighted choice again to clear it), and mark each aircraft on duty or on days off. Location comes from the live fleet feed. Marks stay on this device — they are not an IROC order.</div>
+    <div class="toast" id="tacToast" aria-live="polite"></div>
+  </div>
+  <div id="tacErr"></div>
+  <div class="stat" id="tacStat"></div>
+  <div id="tacList"></div>
 </div>
 
 <div class="card">

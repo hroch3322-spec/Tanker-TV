@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { rankingBriefing, parseShareQuery, shareQuery } from "../src/lib/briefing";
+import { buildTacReport, formatTacReport, unknownGaccs, type TacBaseRow, type TacShip } from "../src/lib/tac";
 import { eteMinutes, ETE_MODELS } from "../src/lib/ete";
 import { angDiff, brg, distNM, inAlaskaCoords, nearest } from "../src/lib/geo";
 import { esc } from "../src/lib/html";
@@ -109,6 +110,16 @@ describe("geometry", () => {
 
   it("computes northbound bearing along a meridian", () => {
     expect(brg(38, -105, 39, -105)).toBeCloseTo(0, 0);
+  });
+
+  it("reports the azimuth from the base to the fire, not fire to base", () => {
+    const fire: [number, number] = [38.8394, -105.043];
+    const cos = B.find((b) => b.c === "COS")!;
+    const toFire = brg(cos.la, cos.lo, fire[0], fire[1]);
+    const fromFire = brg(fire[0], fire[1], cos.la, cos.lo);
+    expect(toFire).toBeGreaterThan(250);
+    expect(toFire).toBeLessThan(290);
+    expect(angDiff(toFire, fromFire)).toBeGreaterThan(175);
   });
 
   it("wraps angular difference across 360", () => {
@@ -247,7 +258,7 @@ describe("share + briefing", () => {
     const results = B.map((b) => ({
       b,
       d: distNM(fire[0], fire[1], b.la, b.lo),
-      br: brg(fire[0], fire[1], b.la, b.lo),
+      br: brg(b.la, b.lo, fire[0], fire[1]),
     })).sort((a, c) => a.d - c.d);
     const text = rankingBriefing({
       fire,
@@ -263,6 +274,140 @@ describe("share + briefing", () => {
     expect(text).toMatch(/1\.\s+COS\s+Colorado Springs/);
     expect(text).toContain("MAP Jan 12 – Oct 15, 2026");
     expect(text).toContain("Not for navigation");
+  });
+});
+
+describe("tactical report", () => {
+  const bases: TacBaseRow[] = [
+    { code: "COS", name: "Colorado Springs", gacc: "RMCC", status: "open" },
+    { code: "BIL", name: "Billings", gacc: "NRCC", status: "closed" },
+    { code: "DEN", name: "Denver", gacc: "RMCC", status: null },
+  ];
+  const ships: TacShip[] = [
+    {
+      id: "T-101",
+      reg: "N612AX",
+      type: "DC-10-30",
+      daysOff: false,
+      where: "At Colorado Springs",
+      atBase: "COS",
+      area: "RMCC",
+      kind: "base",
+    },
+    {
+      id: "T-910",
+      reg: "N17085",
+      type: "C-130",
+      daysOff: true,
+      where: "At Colorado Springs",
+      atBase: "COS",
+      area: "RMCC",
+      kind: "base",
+    },
+    {
+      id: "T-01",
+      reg: "N473NA",
+      type: "BAe 146-200",
+      daysOff: false,
+      where: "Airborne · nearest BIL 40 NM",
+      atBase: null,
+      area: "NRCC",
+      kind: "air",
+    },
+    {
+      id: "T-40",
+      reg: "N470NA",
+      type: "BAe 146-200",
+      daysOff: true,
+      where: "No signal",
+      atBase: null,
+      area: null,
+      kind: "nosig",
+    },
+  ];
+
+  it("knows a geographic area for every base", () => {
+    expect(unknownGaccs(B)).toEqual([]);
+  });
+
+  it("puts open bases, ramp aircraft, and days off on a regional report", () => {
+    const report = buildTacReport("RMCC", bases, ships);
+    expect(report.scopeLabel).toBe("Rocky Mountain (RMCC)");
+    expect(report.openCount).toBe(1);
+    expect(report.closedCount).toBe(0);
+    expect(report.unmarkedCount).toBe(1);
+    expect(report.groups.map((g) => g.gacc)).toEqual(["RMCC"]);
+    const cos = report.groups[0].bases.find((row) => row.base.code === "COS");
+    expect(cos?.ships.map((s) => s.id)).toEqual(["T-101", "T-910"]);
+    expect(report.offRamp.map((s) => s.id)).toEqual([]);
+    expect(report.daysOffCount).toBe(1);
+    const text = formatTacReport(report, new Date("2026-09-23T16:00:00Z"), "4:00 PM");
+    expect(text).toContain("ATV TACTICAL REPORT — ROCKY MOUNTAIN (RMCC)");
+    expect(text).toContain("OPEN       COS  Colorado Springs");
+    expect(text).toContain("T-101  N612AX   ON DUTY");
+    expect(text).toContain("T-910  N17085   DAYS OFF");
+    expect(text).toContain("NOT MARKED DEN  Denver");
+    expect(text).toContain("(no aircraft on ramp)");
+    expect(text).not.toContain("Billings");
+    expect(text).not.toContain("T-01");
+    expect(text).not.toContain("T-40");
+  });
+
+  it("rolls every region into the national report and keeps off-ramp ships", () => {
+    const report = buildTacReport("national", bases, ships);
+    expect(report.groups.map((g) => g.gacc)).toEqual(["NRCC", "RMCC"]);
+    expect(report.shipCount).toBe(4);
+    expect(report.daysOffCount).toBe(2);
+    expect(report.offRamp.map((s) => s.id)).toEqual(["T-01", "T-40"]);
+    const text = formatTacReport(report, new Date("2026-09-23T16:00:00Z"), null);
+    expect(text).toContain("ATV TACTICAL REPORT — NATIONAL");
+    expect(text).toContain("NORTHERN ROCKIES (NRCC)");
+    expect(text).toContain("CLOSED     BIL  Billings");
+    expect(text).toContain("NOT ON A RAMP");
+    expect(text).toContain("T-01   N473NA   ON DUTY");
+    expect(text).toContain("T-40   N470NA   DAYS OFF");
+    expect(text).toContain("no ADS-B snapshot yet");
+  });
+
+  it("round-trips a regional tac report link", () => {
+    const q = shareQuery({
+      mode: "tac",
+      fire: null,
+      fireName: null,
+      cls: "L",
+      reqHL: false,
+      reqFL: false,
+      reqM: false,
+      gacc: "RMCC",
+    });
+    expect(q).toContain("mode=tac");
+    expect(q).toContain("gacc=RMCC");
+    const parsed = parseShareQuery(q);
+    expect(parsed.mode).toBe("tac");
+    expect(parsed.gacc).toBe("RMCC");
+    expect(parseShareQuery("mode=tac").gacc).toBeNull();
+    expect(parseShareQuery("mode=tac&gacc=NOPE").gacc).toBeNull();
+    expect(parseShareQuery("mode=fleet").mode).toBe("fleet");
+  });
+});
+
+describe("clock zone labels", () => {
+  it("appends the timezone abbreviation only when withZone is set", () => {
+    const d = new Date("2026-09-16T22:00:00Z");
+    expect(fmtClock(d, "America/Denver")).toBe("4:00 PM");
+    expect(fmtClock(d, "America/Denver", true)).toBe("4:00 PM MDT");
+    expect(fmtClock(d, "America/Los_Angeles", true)).toBe("3:00 PM PDT");
+  });
+
+  it("renders a cross-timezone leg with each end shown in its own zone", () => {
+    const depart = new Date("2026-07-15T23:00:00Z");
+    const arrive = new Date(depart.getTime() + 120 * 60000);
+    const dep = fmtClock(depart, "America/Los_Angeles", true);
+    const arr = fmtClock(arrive, "America/Denver", true);
+    expect(dep).toBe("4:00 PM PDT");
+    expect(arr).toBe("7:00 PM MDT");
+    expect(fmtClock(arrive, "America/Los_Angeles", true)).toBe("6:00 PM PDT");
+    expect(dep).not.toEqual(arr);
   });
 });
 
