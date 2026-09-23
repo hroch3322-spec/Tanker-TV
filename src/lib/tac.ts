@@ -32,6 +32,8 @@ export type TacShip = {
   reg: string;
   type: string;
   daysOff: boolean;
+  /** Read from the aircraft MAP: Day off, Off MAP, On MAP, or an em dash when no calendar exists. */
+  duty: string;
   where: string;
   atBase: string | null;
   area: string | null;
@@ -42,7 +44,9 @@ export type TacBaseRow = {
   code: string;
   name: string;
   gacc: string;
+  /** From the base MAP window. Null means the daily report lists no MAP for this base. */
   status: BaseStatus | null;
+  map: string | null;
 };
 
 export type TacGroup = {
@@ -129,14 +133,25 @@ export function buildTacReport(scope: string, bases: TacBaseRow[], ships: TacShi
   };
 }
 
-function dutyWord(daysOff: boolean): string {
-  return daysOff ? "DAYS OFF" : "ON DUTY";
-}
-
 function statusWord(status: BaseStatus | null): string {
   if (status === "open") return "OPEN";
   if (status === "closed") return "CLOSED";
-  return "NOT MARKED";
+  return "NO MAP";
+}
+
+const SHEET_HEAD = ["Area", "Base", "Code", "MAP", "Open", "Tail", "N-number", "Type", "Where", "Duty"];
+
+function sheetLine(cells: string[]): string {
+  return cells.join("\t");
+}
+
+function baseCells(area: string, base: TacBaseRow): string[] {
+  return [area, base.name, base.code, base.map ?? "", statusWord(base.status)];
+}
+
+function shipCells(ship: TacShip | null): string[] {
+  if (!ship) return ["", "", "", "", ""];
+  return [ship.id, ship.reg, ship.type, ship.where, ship.duty];
 }
 
 export function formatTacReport(report: TacBuilt, generatedAt = new Date(), adsbAsOf: string | null = null): string {
@@ -144,31 +159,26 @@ export function formatTacReport(report: TacBuilt, generatedAt = new Date(), adsb
     `ATV TACTICAL REPORT — ${report.scopeLabel.toUpperCase()}`,
     `Generated ${generatedAt.toLocaleString("en-US")}`,
     adsbAsOf ? `Aircraft positions as of ${adsbAsOf}` : "Aircraft positions: no ADS-B snapshot yet",
-    `Bases open ${report.openCount} · closed ${report.closedCount} · not marked ${report.unmarkedCount}`,
+    `Bases open ${report.openCount} · closed ${report.closedCount} · no MAP ${report.unmarkedCount}`,
     `Aircraft in report ${report.shipCount} · days off ${report.daysOffCount}`,
-    "",
+    sheetLine(SHEET_HEAD),
   ];
   for (const g of report.groups) {
-    if (report.scope === NATIONAL) lines.push(`${g.name.toUpperCase()} (${g.gacc})`);
     for (const row of g.bases) {
-      lines.push(`${statusWord(row.base.status).padEnd(10, " ")} ${row.base.code.padEnd(4, " ")} ${row.base.name}`);
-      if (!row.ships.length) lines.push("             (no aircraft on ramp)");
-      for (const s of row.ships) {
-        lines.push(
-          `             ${s.id.padEnd(6, " ")} ${s.reg.padEnd(8, " ")} ${dutyWord(s.daysOff).padEnd(8, " ")} ${s.type} · ${s.where}`,
-        );
-      }
+      if (!row.ships.length) lines.push(sheetLine([...baseCells(g.name, row.base), ...shipCells(null)]));
+      for (const s of row.ships) lines.push(sheetLine([...baseCells(g.name, row.base), ...shipCells(s)]));
     }
-    lines.push("");
   }
-  lines.push("NOT ON A RAMP");
-  if (!report.offRamp.length) lines.push("  (none)");
+  if (!report.offRamp.length) {
+    lines.push(sheetLine(["", "Not on a ramp", "", "", "", "", "", "", "", ""]));
+  }
   for (const s of report.offRamp) {
-    lines.push(`  ${s.id.padEnd(6, " ")} ${s.reg.padEnd(8, " ")} ${dutyWord(s.daysOff).padEnd(8, " ")} ${s.type} · ${s.where}`);
+    const area = s.area ? gaccName(s.area) : "";
+    lines.push(sheetLine([area, "Not on a ramp", "", "", "", ...shipCells(s)]));
   }
   lines.push("");
   lines.push(
-    "Situational awareness only. Open/closed and days off are crew marks on this device, not an IROC order. Confirm with the base and dispatch.",
+    "Situational awareness only. Base open/closed is the 2026 MAP on the base. Aircraft duty is that ship's MAP. Not an IROC order.",
   );
   return lines.join("\n");
 }

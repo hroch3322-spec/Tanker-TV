@@ -27,7 +27,7 @@
       <li><b>Copy link</b> shares the fire, class, and filters. They land on the same ranking.</li>
       <li><b>ETE by tanker</b> uses published cruise TAS plus 10 min for takeoff/climb/descent, with pumpkin / daylight flags at the fire. No wind. No routing.</li>
       <li><b>Fleet Board</b> is live ADS-B of the fixed-wing roster (LAT, VLAT, scooper, lead/ASM, air attack). Filter by type, or build a custom watchlist of only the aircraft you care about. “Working fire” is inferred from proximity and dwell — IROC remains the system of record for tasking.</li>
-      <li><b>Tac Report</b> is a regional or national rollup. Mark which bases are open, see where each aircraft is from the live fleet feed, and mark which ships are on days off. Copy report pastes that picture into chat. Those marks stay on this device.</li>
+      <li><b>Tac Report</b> is a compact sheet for a region or the whole country. Whether a base is open comes from its MAP. Who is on the ramp, and whether that ship is on a day off, comes from the live feed and that aircraft’s MAP.</li>
     </ul>
     <p>Bookmark this page. On a phone or tablet, use Add to Home Screen. Base ranking still works if the live feeds drop; the board will say so instead of going blank.</p>
   </div>
@@ -99,7 +99,7 @@
       <button type="button" id="copyTacLink">Copy link</button>
       <button type="button" id="tacRefresh">Refresh positions</button>
     </div>
-    <div class="hint">Choose a region or the national report. Mark a base open or closed (tap the highlighted choice again to clear it), and mark each aircraft on duty or on days off. Location comes from the live fleet feed. Marks stay on this device — they are not an IROC order.</div>
+    <div class="hint">Open or closed is the base MAP, not a switch you set. Who is still on that ramp comes from the live fleet feed. Day off and Off MAP come from the aircraft MAP.</div>
     <div class="toast" id="tacToast" aria-live="polite"></div>
   </div>
   <div id="tacErr"></div>

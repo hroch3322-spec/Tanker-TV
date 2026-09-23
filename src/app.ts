@@ -3,7 +3,7 @@ import basesJson from "./data/bases.json";
 import fleetJson from "./data/fleet.json";
 import type { Base, FleetFilter, RankedBase, Tail } from "./types";
 import { rankingBriefing, parseShareQuery, shareQuery } from "./lib/briefing";
-import { buildTacReport, formatTacReport, type TacBaseRow, type TacShip } from "./lib/tac";
+import { buildTacReport, formatTacReport, gaccName, type TacBaseRow, type TacShip } from "./lib/tac";
 import { ETE_ALLOW_MIN, ETE_MODELS, ETE_SRC } from "./lib/ete";
 import {
   FLEET_FILTERS,
@@ -361,34 +361,6 @@ let acStale = false,
   acSource = "",
   lastRanked: RankedBase[] = [];
 let lastFeedMsg = "";
-
-const BASE_OPEN_KEY = "tb_base_open";
-const DAYS_OFF_KEY = "tb_days_off";
-let baseOpen: Record<string, "open" | "closed"> = {};
-let daysOff: Record<string, boolean> = {};
-try {
-  const rawOpen = localStorage.getItem(BASE_OPEN_KEY);
-  const parsedOpen = rawOpen ? (JSON.parse(rawOpen) as Record<string, unknown>) : {};
-  for (const b of B) {
-    const st = parsedOpen[b.c];
-    if (st === "open" || st === "closed") baseOpen[b.c] = st;
-  }
-  const rawOff = localStorage.getItem(DAYS_OFF_KEY);
-  const parsedOff = rawOff ? (JSON.parse(rawOff) as Record<string, unknown>) : {};
-  for (const fl of F) {
-    if (parsedOff[fl.id] === true) daysOff[fl.id] = true;
-  }
-} catch {
-  /* ignore quota / private mode */
-}
-function saveTacMarks() {
-  try {
-    localStorage.setItem(BASE_OPEN_KEY, JSON.stringify(baseOpen));
-    localStorage.setItem(DAYS_OFF_KEY, JSON.stringify(daysOff));
-  } catch {
-    /* ignore */
-  }
-}
 
 const AT_BASE_NM = 3,
   WORKING_NM = 10,
@@ -897,14 +869,14 @@ function drawMap(finderResults: RankedBase[] | null) {
     let tacNote = "";
     if (mode === "tac") {
       const inScope = tacScope === "national" || b.g === tacScope;
-      const st = baseOpen[b.c];
+      const open = onMap(b, new Date(), zone(b.la, b.lo));
       if (!inScope) {
         fill = "#C5CDD3";
         radius = 4;
-      } else if (st === "open") fill = "#2E7D4F";
-      else if (st === "closed") fill = "#9C1B0F";
+      } else if (open === true) fill = "#2E7D4F";
+      else if (open === false) fill = "#9C1B0F";
       else fill = "#8C99A4";
-      tacNote = `<br>${st === "open" ? "OPEN" : st === "closed" ? "CLOSED" : "open/closed not marked"}`;
+      tacNote = `<br>${open === true ? "OPEN on MAP" : open === false ? "CLOSED on MAP" : "no MAP on the daily report"}`;
     }
     const m = L.circleMarker([b.la, b.lo], {
       radius,
@@ -930,7 +902,7 @@ function drawMap(finderResults: RankedBase[] | null) {
     for (const st of mode === "tac" ? fleetStates() : shownStates()) {
       const a = st.a;
       if (!a || a.lat == null || a.lon == null) continue;
-      const off = !!daysOff[st.fl.id];
+      const off = isDayOff(st.fl, new Date(), a.lat != null && a.lon != null ? zone(a.lat, a.lon) : undefined);
       const col = off
         ? "#6B4C9A"
         : st.c.code === "fire"
@@ -1516,20 +1488,36 @@ function tacWhere(st: FleetState): { where: string; atBase: string | null; area:
   return { where: c.label, atBase: null, area: null };
 }
 
+function shipDuty(fl: Tail, a: AcRec | null): { daysOff: boolean; duty: string } {
+  const tz = a && a.lat != null && a.lon != null ? zone(a.lat, a.lon) : undefined;
+  const now = new Date();
+  const daysOff = isDayOff(fl, now, tz);
+  const open = onMap(fl, now, tz);
+  const duty = daysOff ? "Day off" : open === false ? "Off MAP" : open === true ? "On MAP" : "—";
+  return { daysOff, duty };
+}
+
 function tacRows(): { bases: TacBaseRow[]; ships: TacShip[] } {
-  const bases: TacBaseRow[] = B.map((b) => ({
-    code: b.c,
-    name: b.n,
-    gacc: b.g,
-    status: baseOpen[b.c] ?? null,
-  }));
+  const now = new Date();
+  const bases: TacBaseRow[] = B.map((b) => {
+    const open = onMap(b, now, zone(b.la, b.lo));
+    return {
+      code: b.c,
+      name: b.n,
+      gacc: b.g,
+      status: open === true ? "open" : open === false ? "closed" : null,
+      map: mapDatesLabel(b),
+    };
+  });
   const ships: TacShip[] = fleetStates().map((st) => {
     const place = tacWhere(st);
+    const duty = shipDuty(st.fl, st.a);
     return {
       id: st.fl.id,
       reg: st.fl.r,
       type: st.fl.t,
-      daysOff: !!daysOff[st.fl.id],
+      daysOff: duty.daysOff,
+      duty: duty.duty,
       where: place.where,
       atBase: place.atBase,
       area: place.area,
@@ -1539,23 +1527,20 @@ function tacRows(): { bases: TacBaseRow[]; ships: TacShip[] } {
   return { bases, ships };
 }
 
-function dutySeg(id: string, off: boolean): string {
-  return `<div class="tacseg" role="group" aria-label="${esc(id)} duty">
-    <button type="button" data-duty="${esc(id)}" data-off="0" class="${off ? "" : "on"}" aria-pressed="${!off}">On duty</button>
-    <button type="button" data-duty="${esc(id)}" data-off="1" class="${off ? "on" : ""}" aria-pressed="${off}">Days off</button>
-  </div>`;
+function openCell(status: TacBaseRow["status"]): string {
+  if (status === "open") return '<td class="open">Open</td>';
+  if (status === "closed") return '<td class="shut">Closed</td>';
+  return '<td class="muted">No MAP</td>';
 }
 
-function shipHTML(s: TacShip): string {
-  const badge = s.daysOff
-    ? '<span class="st off">Days off</span>'
-    : '<span class="st duty">On duty</span>';
-  return `<div class="tacship">
-    <div class="who">${badge} <span class="id">${esc(s.id)}</span> ${esc(s.reg)} · ${esc(s.type)}
-      <div class="where">${esc(s.where)}</div>
-    </div>
-    ${dutySeg(s.id, s.daysOff)}
-  </div>`;
+function shipCells(s: TacShip | null): string {
+  if (!s) return "<td></td><td></td><td></td><td></td><td></td>";
+  const dutyCls = s.daysOff ? "off" : s.duty === "Off MAP" ? "shut" : "";
+  return `<td class="mono">${esc(s.id)}</td><td class="mono">${esc(s.reg)}</td><td>${esc(s.type)}</td><td>${esc(s.where)}</td><td class="${dutyCls}">${esc(s.duty)}</td>`;
+}
+
+function baseCells(area: string, base: TacBaseRow): string {
+  return `<td>${esc(area)}</td><td><button type="button" class="sheetbase" data-tacbase="${esc(base.code)}">${esc(base.name)}</button></td><td class="mono">${esc(base.code)}</td><td>${base.map ? esc(base.map) : ""}</td>${openCell(base.status)}`;
 }
 
 function renderTac() {
@@ -1564,37 +1549,25 @@ function renderTac() {
   const asOf = lastUpdate ? new Date(lastUpdate).toLocaleTimeString() : null;
   $("stat").innerHTML = "";
   $("list").innerHTML = "";
-  $("tacStat").innerHTML = `<b>${built.openCount}</b> open · <b>${built.closedCount}</b> closed · <b>${built.unmarkedCount}</b> not marked · <b>${built.daysOffCount}</b> days off · <b>${built.shipCount}</b> aircraft${asOf ? " · positions " + esc(asOf) : " · no ADS-B snapshot yet"}`;
-  let h = "";
+  $("tacStat").innerHTML = `<b>${built.openCount}</b> open · <b>${built.closedCount}</b> closed · <b>${built.unmarkedCount}</b> no MAP · <b>${built.daysOffCount}</b> day off · <b>${built.shipCount}</b> aircraft${asOf ? " · positions " + esc(asOf) : " · no ADS-B snapshot yet"}`;
+  const body: string[] = [];
   for (const g of built.groups) {
-    if (built.scope === "national") h += `<div class="grp">${esc(g.name)} · ${esc(g.gacc)}</div>`;
     for (const row of g.bases) {
-      const st = row.base.status;
-      const badge =
-        st === "open"
-          ? '<span class="st open">Open</span>'
-          : st === "closed"
-            ? '<span class="st closed">Closed</span>'
-            : '<span class="st nosig">Not marked</span>';
-      h += `<div class="tacbase">
-        <div class="tacbasehead">
-          <button type="button" class="tacname" data-tacbase="${esc(row.base.code)}">${badge} ${esc(row.base.name)}<span class="code">${esc(row.base.code)}</span></button>
-          <div class="tacseg" role="group" aria-label="${esc(row.base.name)} open or closed">
-            <button type="button" data-baseopen="${esc(row.base.code)}" data-open="open" class="${st === "open" ? "on" : ""}" aria-pressed="${st === "open"}">Open</button>
-            <button type="button" data-baseopen="${esc(row.base.code)}" data-open="closed" class="${st === "closed" ? "on" : ""}" aria-pressed="${st === "closed"}">Closed</button>
-          </div>
-        </div>
-        ${row.ships.length ? `<div class="tacships">${row.ships.map(shipHTML).join("")}</div>` : '<div class="tacempty">No aircraft on this ramp.</div>'}
-      </div>`;
+      const cls = row.base.status === "closed" ? "closed" : "";
+      if (!row.ships.length) body.push(`<tr class="${cls}">${baseCells(g.name, row.base)}${shipCells(null)}</tr>`);
+      for (const s of row.ships) body.push(`<tr class="${cls}${s.daysOff ? " off" : ""}">${baseCells(g.name, row.base)}${shipCells(s)}</tr>`);
     }
   }
-  h += `<div class="grp">Not on a ramp</div>`;
-  h += built.offRamp.length
-    ? `<div class="tacships">${built.offRamp.map(shipHTML).join("")}</div>`
-    : built.shipCount
-      ? '<div class="tacempty">Every aircraft in this report is on a ramp.</div>'
-      : '<div class="tacempty">No aircraft positioned in this region yet. Ships with no signal are listed on the national report.</div>';
-  $("tacList").innerHTML = h;
+  if (!built.offRamp.length) {
+    body.push(`<tr class="section"><td></td><td colspan="9">Not on a ramp</td></tr>`);
+  }
+  for (const s of built.offRamp) {
+    const area = s.area ? gaccName(s.area) : "";
+    body.push(
+      `<tr class="${s.daysOff ? "off" : ""}"><td>${esc(area)}</td><td>Not on a ramp</td><td></td><td></td><td></td>${shipCells(s)}</tr>`,
+    );
+  }
+  $("tacList").innerHTML = `<div class="sheetwrap"><table class="sheet"><thead><tr><th>Area</th><th>Base</th><th>Code</th><th>MAP</th><th>Open</th><th>Tail</th><th>N-number</th><th>Type</th><th>Where</th><th>Duty</th></tr></thead><tbody>${body.join("")}</tbody></table></div>`;
   const errEl = $("tacErr");
   errEl.innerHTML = lastFeedMsg;
   drawMap(null);
@@ -1975,25 +1948,6 @@ function bind() {
     setFleetFilter(btn.dataset.ff as FleetFilter);
   };
   const onListClick = (e: Event) => {
-    const openBtn = (e.target as HTMLElement).closest("[data-baseopen]") as HTMLElement | null;
-    if (openBtn && mode === "tac") {
-      const code = openBtn.dataset.baseopen || "";
-      const next = openBtn.dataset.open === "closed" ? "closed" : "open";
-      if (baseOpen[code] === next) delete baseOpen[code];
-      else baseOpen[code] = next;
-      saveTacMarks();
-      render();
-      return;
-    }
-    const dutyBtn = (e.target as HTMLElement).closest("[data-duty]") as HTMLElement | null;
-    if (dutyBtn && mode === "tac") {
-      const id = dutyBtn.dataset.duty || "";
-      if (dutyBtn.dataset.off === "1") daysOff[id] = true;
-      else delete daysOff[id];
-      saveTacMarks();
-      render();
-      return;
-    }
     const baseBtn = (e.target as HTMLElement).closest("[data-tacbase]") as HTMLElement | null;
     if (baseBtn && mode === "tac") {
       selBase = baseBtn.dataset.tacbase || null;
@@ -2103,12 +2057,12 @@ function bind() {
     const asOf = lastUpdate ? new Date(lastUpdate).toLocaleString() : null;
     copyText(
       formatTacReport(built, new Date(), asOf),
-      "Tac report copied — paste into chat. Not a resource order.",
+      "Tac report copied — paste into a spreadsheet. Not a resource order.",
     );
   };
   $("copyTacLink").onclick = () => {
     const url = location.origin + location.pathname + (location.search || "");
-    copyText(url, "Link copied — coworker opens this Tac Report. Open/closed and days off stay on each device.");
+    copyText(url, "Link copied — coworker opens this Tac Report.");
   };
   $("tacRefresh").onclick = () => refresh();
   window.addEventListener("online", () => {

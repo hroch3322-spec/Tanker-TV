@@ -279,9 +279,9 @@ describe("share + briefing", () => {
 
 describe("tactical report", () => {
   const bases: TacBaseRow[] = [
-    { code: "COS", name: "Colorado Springs", gacc: "RMCC", status: "open" },
-    { code: "BIL", name: "Billings", gacc: "NRCC", status: "closed" },
-    { code: "DEN", name: "Denver", gacc: "RMCC", status: null },
+    { code: "COS", name: "Colorado Springs", gacc: "RMCC", status: "open", map: "Jan 12 – Oct 15, 2026" },
+    { code: "BIL", name: "Billings", gacc: "NRCC", status: "closed", map: "May 1 – Aug 31, 2026" },
+    { code: "DEN", name: "Denver", gacc: "RMCC", status: null, map: null },
   ];
   const ships: TacShip[] = [
     {
@@ -289,6 +289,7 @@ describe("tactical report", () => {
       reg: "N612AX",
       type: "DC-10-30",
       daysOff: false,
+      duty: "On MAP",
       where: "At Colorado Springs",
       atBase: "COS",
       area: "RMCC",
@@ -299,6 +300,7 @@ describe("tactical report", () => {
       reg: "N17085",
       type: "C-130",
       daysOff: true,
+      duty: "Day off",
       where: "At Colorado Springs",
       atBase: "COS",
       area: "RMCC",
@@ -309,6 +311,7 @@ describe("tactical report", () => {
       reg: "N473NA",
       type: "BAe 146-200",
       daysOff: false,
+      duty: "On MAP",
       where: "Airborne · nearest BIL 40 NM",
       atBase: null,
       area: "NRCC",
@@ -319,6 +322,7 @@ describe("tactical report", () => {
       reg: "N470NA",
       type: "BAe 146-200",
       daysOff: true,
+      duty: "Day off",
       where: "No signal",
       atBase: null,
       area: null,
@@ -343,11 +347,9 @@ describe("tactical report", () => {
     expect(report.daysOffCount).toBe(1);
     const text = formatTacReport(report, new Date("2026-09-23T16:00:00Z"), "4:00 PM");
     expect(text).toContain("ATV TACTICAL REPORT — ROCKY MOUNTAIN (RMCC)");
-    expect(text).toContain("OPEN       COS  Colorado Springs");
-    expect(text).toContain("T-101  N612AX   ON DUTY");
-    expect(text).toContain("T-910  N17085   DAYS OFF");
-    expect(text).toContain("NOT MARKED DEN  Denver");
-    expect(text).toContain("(no aircraft on ramp)");
+    expect(text).toContain("Colorado Springs\tCOS\tJan 12 – Oct 15, 2026\tOPEN\tT-101\tN612AX");
+    expect(text).toContain("T-910\tN17085\tC-130\tAt Colorado Springs\tDay off");
+    expect(text).toContain("Denver\tDEN\t\tNO MAP\t");
     expect(text).not.toContain("Billings");
     expect(text).not.toContain("T-01");
     expect(text).not.toContain("T-40");
@@ -361,11 +363,10 @@ describe("tactical report", () => {
     expect(report.offRamp.map((s) => s.id)).toEqual(["T-01", "T-40"]);
     const text = formatTacReport(report, new Date("2026-09-23T16:00:00Z"), null);
     expect(text).toContain("ATV TACTICAL REPORT — NATIONAL");
-    expect(text).toContain("NORTHERN ROCKIES (NRCC)");
-    expect(text).toContain("CLOSED     BIL  Billings");
-    expect(text).toContain("NOT ON A RAMP");
-    expect(text).toContain("T-01   N473NA   ON DUTY");
-    expect(text).toContain("T-40   N470NA   DAYS OFF");
+    expect(text).toContain("Northern Rockies\tBillings\tBIL\tMay 1 – Aug 31, 2026\tCLOSED");
+    expect(text).toContain("Not on a ramp");
+    expect(text).toContain("T-01\tN473NA\tBAe 146-200\tAirborne · nearest BIL 40 NM\tOn MAP");
+    expect(text).toContain("T-40\tN470NA\tBAe 146-200\tNo signal\tDay off");
     expect(text).toContain("no ADS-B snapshot yet");
   });
 
