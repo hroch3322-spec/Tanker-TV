@@ -3,6 +3,7 @@ import basesJson from "./data/bases.json";
 import fleetJson from "./data/fleet.json";
 import type { Base, RankedBase, Tail } from "./types";
 import { rankingBriefing, parseShareQuery, shareQuery } from "./lib/briefing";
+import { buildTacReport, formatTacReport, type TacBaseRow, type TacShip } from "./lib/tac";
 import { ETE_ALLOW_MIN, ETE_MODELS, ETE_SRC } from "./lib/ete";
 import { angDiff, brg, distNM, inAlaskaCoords, nearest } from "./lib/geo";
 import { esc } from "./lib/html";
@@ -263,7 +264,8 @@ function destETA(a: AcRec, fl: Tail, hex: string): Dest | null {
   return best;
 }
 
-let mode: "finder" | "fleet" = "finder";
+let mode: "finder" | "fleet" | "tac" = "finder";
+let tacScope = "national";
 let eteOpen = new Set<string>(),
   eteProfile: "fire" | "repo" = "fire";
 let fire: [number, number] | null = null,
@@ -284,6 +286,34 @@ let acStale = false,
   acSource = "",
   lastRanked: RankedBase[] = [];
 let lastFeedMsg = "";
+
+const BASE_OPEN_KEY = "tb_base_open";
+const DAYS_OFF_KEY = "tb_days_off";
+let baseOpen: Record<string, "open" | "closed"> = {};
+let daysOff: Record<string, boolean> = {};
+try {
+  const rawOpen = localStorage.getItem(BASE_OPEN_KEY);
+  const parsedOpen = rawOpen ? (JSON.parse(rawOpen) as Record<string, unknown>) : {};
+  for (const b of B) {
+    const st = parsedOpen[b.c];
+    if (st === "open" || st === "closed") baseOpen[b.c] = st;
+  }
+  const rawOff = localStorage.getItem(DAYS_OFF_KEY);
+  const parsedOff = rawOff ? (JSON.parse(rawOff) as Record<string, unknown>) : {};
+  for (const fl of F) {
+    if (parsedOff[fl.id] === true) daysOff[fl.id] = true;
+  }
+} catch {
+  /* ignore quota / private mode */
+}
+function saveTacMarks() {
+  try {
+    localStorage.setItem(BASE_OPEN_KEY, JSON.stringify(baseOpen));
+    localStorage.setItem(DAYS_OFF_KEY, JSON.stringify(daysOff));
+  } catch {
+    /* ignore */
+  }
+}
 
 const AT_BASE_NM = 3,
   WORKING_NM = 10,
@@ -786,15 +816,29 @@ function drawMap(finderResults: RankedBase[] | null) {
   }
   for (const b of B) {
     const bst = sunAt(b.la, b.lo);
+    let fill = b.v ? "#20558A" : "#8C99A4";
+    let radius = b.v ? 6 : 5;
+    let tacNote = "";
+    if (mode === "tac") {
+      const inScope = tacScope === "national" || b.g === tacScope;
+      const st = baseOpen[b.c];
+      if (!inScope) {
+        fill = "#C5CDD3";
+        radius = 4;
+      } else if (st === "open") fill = "#2E7D4F";
+      else if (st === "closed") fill = "#9C1B0F";
+      else fill = "#8C99A4";
+      tacNote = `<br>${st === "open" ? "OPEN" : st === "closed" ? "CLOSED" : "open/closed not marked"}`;
+    }
     const m = L.circleMarker([b.la, b.lo], {
-      radius: b.v ? 6 : 5,
+      radius,
       color: "#fff",
       weight: 1.4,
-      fillColor: b.v ? "#20558A" : "#8C99A4",
+      fillColor: fill,
       fillOpacity: 1,
     })
       .bindTooltip(
-        `${esc(b.n)} (${b.c}) — ${b.v ? "VLAT" : "LAT"}${b.hl ? " · hot load" : ""}<br><span style="font-size:10px;color:#B2360F">🎃 ${clockAt(bst.pumpkin, b.la, b.lo)}${untilStr(bst.pumpkin) ? " (" + untilStr(bst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SR ${clockAt(bst.sunrise, b.la, b.lo)} · SS ${clockAt(bst.sunset, b.la, b.lo)}</span>`,
+        `${esc(b.n)} (${b.c}) — ${b.v ? "VLAT" : "LAT"}${b.hl ? " · hot load" : ""}${tacNote}<br><span style="font-size:10px;color:#B2360F">🎃 ${clockAt(bst.pumpkin, b.la, b.lo)}${untilStr(bst.pumpkin) ? " (" + untilStr(bst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SR ${clockAt(bst.sunrise, b.la, b.lo)} · SS ${clockAt(bst.sunset, b.la, b.lo)}</span>`,
       )
       .addTo(gBases);
     if (selBase === b.c) L.circleMarker([b.la, b.lo], { radius: 12, color: "#16232E", weight: 2.2, fill: false }).addTo(gHl);
@@ -806,12 +850,20 @@ function drawMap(finderResults: RankedBase[] | null) {
       $("deckPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
     });
   }
-  if (mode === "fleet") {
+  if (mode === "fleet" || mode === "tac") {
     for (const st of fleetStates()) {
       const a = st.a;
       if (!a || a.lat == null || a.lon == null) continue;
-      const col =
-        st.c.code === "fire" ? "#DD4A26" : st.c.code === "base" ? "#20558A" : st.c.code === "air" ? "#B87708" : "#8C99A4";
+      const off = !!daysOff[st.fl.id];
+      const col = off
+        ? "#6B4C9A"
+        : st.c.code === "fire"
+          ? "#DD4A26"
+          : st.c.code === "base"
+            ? "#20558A"
+            : st.c.code === "air"
+              ? "#B87708"
+              : "#8C99A4";
       const rot = typeof a.track === "number" ? a.track : 0;
       const alt = a.alt === "ground" ? "GND" : a.alt != null ? Math.round(a.alt).toLocaleString() + " ft" : "—";
       const dst = st.c.code === "air" ? destETA(a, st.fl, st.fl.h) : null;
@@ -839,7 +891,7 @@ function drawMap(finderResults: RankedBase[] | null) {
         icon: acIcon(col, rot, selHex === st.fl.h, st.c.persisted ? "dim" : st.c.stale || st.c.code === "nosig"),
       })
         .bindTooltip(
-          `${st.fl.id} · ${st.fl.r} · ${esc(st.fl.t)}<br>${esc(st.c.label)}${st.c.persisted ? " · shut down, last seen " + fmtAge(a.age) + " ago" : " · " + alt + (typeof a.gs === "number" ? " · " + Math.round(a.gs) + " kt" : "")}${dstTxt}`,
+          `${st.fl.id} · ${st.fl.r} · ${esc(st.fl.t)}<br>${esc(st.c.label)}${off ? "<br><b>DAYS OFF</b>" : ""}${st.c.persisted ? " · shut down, last seen " + fmtAge(a.age) + " ago" : " · " + alt + (typeof a.gs === "number" ? " · " + Math.round(a.gs) + " kt" : "")}${dstTxt}`,
         )
         .addTo(gAc);
       m.on("click", (e) => {
@@ -856,7 +908,9 @@ function drawMap(finderResults: RankedBase[] | null) {
   $("mapnote").innerHTML =
     mode === "finder"
       ? '● <span style="color:var(--blue);font-weight:700">VLAT-capable</span> &nbsp;● <span style="color:#8C99A4;font-weight:700">LAT</span> &nbsp;✕ <span style="color:var(--fire);font-weight:700">fire position</span> — tap the map to set it; tap a base for its ramp.'
-      : '▲ tanker (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;● base &nbsp;· all current wildfires (sized by acreage). Tap a base, aircraft, or fire.';
+      : mode === "tac"
+        ? '● <span style="color:var(--ok);font-weight:700">open</span> &nbsp;● <span style="color:#9C1B0F;font-weight:700">closed</span> &nbsp;● gray not marked &nbsp;▲ tanker (<span style="color:#6B4C9A;font-weight:700">days off</span> / <span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span>). Bases outside this report are faded.'
+        : '▲ tanker (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;● base &nbsp;· all current wildfires (sized by acreage). Tap a base, aircraft, or fire.';
   $("mapnote").innerHTML += ` Fire names show when ${FIRE_LABEL_MAX} or fewer fires are in view.`;
   updateFireLabels();
   if (firePopupKey && firePopup && map.hasLayer(firePopup)) {
@@ -1194,8 +1248,107 @@ function renderFleet() {
   drawMap(null);
 }
 
+function tacWhere(st: FleetState): { where: string; atBase: string | null; area: string | null } {
+  const c = st.c;
+  if (c.code === "base" && c.base) {
+    const where = c.persisted && st.a ? `${c.label} · shut down, last seen ${fmtAge(st.a.age)} ago` : c.label;
+    return { where, atBase: c.base.c, area: c.base.g };
+  }
+  if (st.a && st.a.lat != null && st.a.lon != null) {
+    const nb = c.nb ?? nearest(st.a.lat, st.a.lon, B, (b) => b.la, (b) => b.lo);
+    let where = c.label;
+    if ((c.code === "air" || c.code === "gndoff") && nb) where = `${c.label} · nearest ${nb.item.c} ${Math.round(nb.d)} NM`;
+    return { where, atBase: null, area: nb?.item.g ?? null };
+  }
+  return { where: c.label, atBase: null, area: null };
+}
+
+function tacRows(): { bases: TacBaseRow[]; ships: TacShip[] } {
+  const bases: TacBaseRow[] = B.map((b) => ({
+    code: b.c,
+    name: b.n,
+    gacc: b.g,
+    status: baseOpen[b.c] ?? null,
+  }));
+  const ships: TacShip[] = fleetStates().map((st) => {
+    const place = tacWhere(st);
+    return {
+      id: st.fl.id,
+      reg: st.fl.r,
+      type: st.fl.t,
+      daysOff: !!daysOff[st.fl.id],
+      where: place.where,
+      atBase: place.atBase,
+      area: place.area,
+      kind: st.c.code,
+    };
+  });
+  return { bases, ships };
+}
+
+function dutySeg(id: string, off: boolean): string {
+  return `<div class="tacseg" role="group" aria-label="${esc(id)} duty">
+    <button type="button" data-duty="${esc(id)}" data-off="0" class="${off ? "" : "on"}" aria-pressed="${!off}">On duty</button>
+    <button type="button" data-duty="${esc(id)}" data-off="1" class="${off ? "on" : ""}" aria-pressed="${off}">Days off</button>
+  </div>`;
+}
+
+function shipHTML(s: TacShip): string {
+  const badge = s.daysOff
+    ? '<span class="st off">Days off</span>'
+    : '<span class="st duty">On duty</span>';
+  return `<div class="tacship">
+    <div class="who">${badge} <span class="id">${esc(s.id)}</span> ${esc(s.reg)} · ${esc(s.type)}
+      <div class="where">${esc(s.where)}</div>
+    </div>
+    ${dutySeg(s.id, s.daysOff)}
+  </div>`;
+}
+
+function renderTac() {
+  const rows = tacRows();
+  const built = buildTacReport(tacScope, rows.bases, rows.ships);
+  const asOf = lastUpdate ? new Date(lastUpdate).toLocaleTimeString() : null;
+  $("stat").innerHTML = "";
+  $("list").innerHTML = "";
+  $("tacStat").innerHTML = `<b>${built.openCount}</b> open · <b>${built.closedCount}</b> closed · <b>${built.unmarkedCount}</b> not marked · <b>${built.daysOffCount}</b> days off · <b>${built.shipCount}</b> aircraft${asOf ? " · positions " + esc(asOf) : " · no ADS-B snapshot yet"}`;
+  let h = "";
+  for (const g of built.groups) {
+    if (built.scope === "national") h += `<div class="grp">${esc(g.name)} · ${esc(g.gacc)}</div>`;
+    for (const row of g.bases) {
+      const st = row.base.status;
+      const badge =
+        st === "open"
+          ? '<span class="st open">Open</span>'
+          : st === "closed"
+            ? '<span class="st closed">Closed</span>'
+            : '<span class="st nosig">Not marked</span>';
+      h += `<div class="tacbase">
+        <div class="tacbasehead">
+          <button type="button" class="tacname" data-tacbase="${esc(row.base.code)}">${badge} ${esc(row.base.name)}<span class="code">${esc(row.base.code)}</span></button>
+          <div class="tacseg" role="group" aria-label="${esc(row.base.name)} open or closed">
+            <button type="button" data-baseopen="${esc(row.base.code)}" data-open="open" class="${st === "open" ? "on" : ""}" aria-pressed="${st === "open"}">Open</button>
+            <button type="button" data-baseopen="${esc(row.base.code)}" data-open="closed" class="${st === "closed" ? "on" : ""}" aria-pressed="${st === "closed"}">Closed</button>
+          </div>
+        </div>
+        ${row.ships.length ? `<div class="tacships">${row.ships.map(shipHTML).join("")}</div>` : '<div class="tacempty">No aircraft on this ramp.</div>'}
+      </div>`;
+    }
+  }
+  h += `<div class="grp">Not on a ramp</div>`;
+  h += built.offRamp.length
+    ? `<div class="tacships">${built.offRamp.map(shipHTML).join("")}</div>`
+    : built.shipCount
+      ? '<div class="tacempty">Every aircraft in this report is on a ramp.</div>'
+      : '<div class="tacempty">No aircraft positioned in this region yet. Ships with no signal are listed on the national report.</div>';
+  $("tacList").innerHTML = h;
+  const errEl = $("tacErr");
+  errEl.innerHTML = lastFeedMsg;
+  drawMap(null);
+}
+
 function writeURL() {
-  const q = shareQuery({ mode, fire, fireName, cls, reqHL, reqFL, reqM });
+  const q = shareQuery({ mode, fire, fireName, cls, reqHL, reqFL, reqM, gacc: mode === "tac" ? tacScope : null });
   const next = q ? "?" + q : location.pathname;
   if (location.search.replace(/^\?/, "") === q) return;
   history.replaceState(null, "", next);
@@ -1204,7 +1357,8 @@ function writeURL() {
 function render() {
   $("deckPanel").innerHTML = deckHTML();
   if (mode === "finder") renderFinder();
-  else renderFleet();
+  else if (mode === "fleet") renderFleet();
+  else renderTac();
   writeURL();
 }
 
@@ -1430,15 +1584,26 @@ async function showHistory(hex: string) {
   el.querySelector(".histclose")?.addEventListener("click", () => el.replaceChildren());
 }
 
+function setTacChips() {
+  document.querySelectorAll<HTMLButtonElement>("[data-tacscope]").forEach((el) => {
+    const on = el.dataset.tacscope === tacScope;
+    el.classList.toggle("on", on);
+    el.setAttribute("aria-pressed", String(on));
+  });
+}
+
 function setModeUI() {
   $("mFinder").classList.toggle("on", mode === "finder");
   $("mFleet").classList.toggle("on", mode === "fleet");
+  $("mTac").classList.toggle("on", mode === "tac");
   $("finderUI").style.display = mode === "finder" ? "" : "none";
   $("fleetUI").style.display = mode === "fleet" ? "" : "none";
+  $("tacUI").style.display = mode === "tac" ? "" : "none";
+  setTacChips();
 }
 
 function toast(msg: string) {
-  const el = $("shareToast");
+  const el = mode === "tac" ? $("tacToast") : $("shareToast");
   el.textContent = msg;
   window.setTimeout(() => {
     if (el.textContent === msg) el.textContent = "";
@@ -1457,6 +1622,7 @@ async function copyText(text: string, ok: string) {
 function applyShare(search: string) {
   const s = parseShareQuery(search);
   mode = s.mode;
+  if (s.mode === "tac") tacScope = s.gacc || "national";
   fire = s.fire;
   fireName = s.fireName;
   cls = s.cls;
@@ -1481,9 +1647,9 @@ function startFleetPoll() {
   if (!timer) {
     refresh();
     timer = setInterval(() => {
-      if (mode === "fleet" && !document.hidden) refresh();
+      if ((mode === "fleet" || mode === "tac") && !document.hidden) refresh();
     }, 30000);
-  } else if (mode === "fleet") {
+  } else if (mode === "fleet" || mode === "tac") {
     refresh();
   }
 }
@@ -1502,8 +1668,42 @@ function bind() {
     render();
     startFleetPoll();
   };
+  $("mTac").onclick = () => {
+    mode = "tac";
+    setModeUI();
+    if (map) map.closePopup();
+    render();
+    startFleetPoll();
+  };
   $("refreshBtn").onclick = () => refresh();
-  $("list").addEventListener("click", (e) => {
+  const onListClick = (e: Event) => {
+    const openBtn = (e.target as HTMLElement).closest("[data-baseopen]") as HTMLElement | null;
+    if (openBtn && mode === "tac") {
+      const code = openBtn.dataset.baseopen || "";
+      const next = openBtn.dataset.open === "closed" ? "closed" : "open";
+      if (baseOpen[code] === next) delete baseOpen[code];
+      else baseOpen[code] = next;
+      saveTacMarks();
+      render();
+      return;
+    }
+    const dutyBtn = (e.target as HTMLElement).closest("[data-duty]") as HTMLElement | null;
+    if (dutyBtn && mode === "tac") {
+      const id = dutyBtn.dataset.duty || "";
+      if (dutyBtn.dataset.off === "1") daysOff[id] = true;
+      else delete daysOff[id];
+      saveTacMarks();
+      render();
+      return;
+    }
+    const baseBtn = (e.target as HTMLElement).closest("[data-tacbase]") as HTMLElement | null;
+    if (baseBtn && mode === "tac") {
+      selBase = baseBtn.dataset.tacbase || null;
+      selHex = null;
+      render();
+      $("deckPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return;
+    }
     const t = (e.target as HTMLElement).closest("[data-ete]") as HTMLElement | null;
     if (t) {
       const c = t.dataset.ete as string;
@@ -1519,7 +1719,9 @@ function bind() {
       eteProfile = p.dataset.eteprof as "fire" | "repo";
       render();
     }
-  });
+  };
+  $("list").addEventListener("click", onListClick);
+  $("tacList").addEventListener("click", onListClick);
   $("go").onclick = () => {
     const p = parsePos(($("pos") as HTMLInputElement).value);
     if (!p) {
@@ -1582,6 +1784,27 @@ function bind() {
     const url = location.origin + location.pathname + (location.search || "");
     copyText(url, "Link copied — coworker opens the same fire and filters.");
   };
+  $("tacScopes").addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement).closest("[data-tacscope]") as HTMLElement | null;
+    if (!btn?.dataset.tacscope || btn.dataset.tacscope === tacScope) return;
+    tacScope = btn.dataset.tacscope;
+    setTacChips();
+    render();
+  });
+  $("copyTac").onclick = () => {
+    const rows = tacRows();
+    const built = buildTacReport(tacScope, rows.bases, rows.ships);
+    const asOf = lastUpdate ? new Date(lastUpdate).toLocaleString() : null;
+    copyText(
+      formatTacReport(built, new Date(), asOf),
+      "Tac report copied — paste into chat. Not a resource order.",
+    );
+  };
+  $("copyTacLink").onclick = () => {
+    const url = location.origin + location.pathname + (location.search || "");
+    copyText(url, "Link copied — coworker opens this Tac Report. Open/closed and days off stay on each device.");
+  };
+  $("tacRefresh").onclick = () => refresh();
   window.addEventListener("online", () => {
     if (mode === "fleet") refresh();
   });
@@ -1596,5 +1819,5 @@ export function boot() {
   render();
   if (fire && mapReady && map) map.setView(fire, 7);
   pollFires().then(() => render());
-  if (mode === "fleet") startFleetPoll();
+  if (mode === "fleet" || mode === "tac") startFleetPoll();
 }

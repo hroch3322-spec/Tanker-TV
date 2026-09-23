@@ -1,4 +1,7 @@
 import type { RankedBase } from "../types";
+import { isGacc } from "./tac";
+
+export type ShareMode = "finder" | "fleet" | "tac";
 
 export function rankingBriefing(opts: {
   fire: [number, number];
@@ -57,16 +60,18 @@ export function rankingBriefing(opts: {
 }
 
 export function shareQuery(opts: {
-  mode: "finder" | "fleet";
+  mode: ShareMode;
   fire: [number, number] | null;
   fireName: string | null;
   cls: "L" | "V";
   reqHL: boolean;
   reqFL: boolean;
   reqM: boolean;
+  gacc?: string | null;
 }): string {
   const q = new URLSearchParams();
   q.set("mode", opts.mode);
+  if (opts.mode === "tac" && opts.gacc && opts.gacc !== "national") q.set("gacc", opts.gacc);
   if (opts.fire) {
     q.set("lat", opts.fire[0].toFixed(4));
     q.set("lon", opts.fire[1].toFixed(4));
@@ -80,13 +85,14 @@ export function shareQuery(opts: {
 }
 
 export function parseShareQuery(search: string): {
-  mode: "finder" | "fleet";
+  mode: ShareMode;
   fire: [number, number] | null;
   fireName: string | null;
   cls: "L" | "V";
   reqHL: boolean;
   reqFL: boolean;
   reqM: boolean;
+  gacc: string | null;
 } {
   const q = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   const lat = parseFloat(q.get("lat") || "");
@@ -95,13 +101,16 @@ export function parseShareQuery(search: string): {
     isFinite(lat) && isFinite(lon) && lat >= 15 && lat <= 75 && lon <= -60 && lon >= -180
       ? ([lat, lon] as [number, number])
       : null;
+  const mode: ShareMode = q.get("mode") === "fleet" ? "fleet" : q.get("mode") === "tac" ? "tac" : "finder";
+  const rawGacc = (q.get("gacc") || "").toUpperCase();
   return {
-    mode: q.get("mode") === "fleet" ? "fleet" : "finder",
+    mode,
     fire,
     fireName: q.get("fire"),
     cls: q.get("cls") === "V" ? "V" : "L",
     reqHL: q.get("hl") === "1",
     reqFL: q.get("fl") === "1",
     reqM: q.get("maffs") === "1",
+    gacc: mode === "tac" && isGacc(rawGacc) ? rawGacc : null,
   };
 }
