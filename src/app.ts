@@ -1614,7 +1614,16 @@ async function copyText(text: string, ok: string) {
   try {
     await navigator.clipboard.writeText(text);
     toast(ok);
+    const btn = document.activeElement;
+    if (btn instanceof HTMLButtonElement && (btn.id === "copyTac" || btn.id === "copyRank" || btn.id === "copyLink" || btn.id === "copyTacLink")) {
+      const prev = btn.textContent;
+      btn.textContent = "Copied";
+      window.setTimeout(() => {
+        if (btn.textContent === "Copied") btn.textContent = prev;
+      }, 2500);
+    }
   } catch {
+    toast("Clipboard blocked — copy from the dialog.");
     window.prompt("Copy this:", text);
   }
 }
