@@ -873,9 +873,16 @@ function drawMap(finderResults: RankedBase[] | null) {
       if (!inScope) {
         fill = "#C5CDD3";
         radius = 4;
-      } else if (open === true) fill = "#2E7D4F";
-      else if (open === false) fill = "#9C1B0F";
-      else fill = "#8C99A4";
+      } else if (open === true) {
+        fill = "#2E7D4F";
+        radius = 14;
+      } else if (open === false) {
+        fill = "#9C1B0F";
+        radius = 10;
+      } else {
+        fill = "#8C99A4";
+        radius = 6;
+      }
       tacNote = `<br>${open === true ? "OPEN on MAP" : open === false ? "CLOSED on MAP" : "no MAP on the daily report"}`;
     }
     const m = L.circleMarker([b.la, b.lo], {
@@ -903,15 +910,22 @@ function drawMap(finderResults: RankedBase[] | null) {
       const a = st.a;
       if (!a || a.lat == null || a.lon == null) continue;
       const off = isDayOff(st.fl, new Date(), a.lat != null && a.lon != null ? zone(a.lat, a.lon) : undefined);
+      const atOpenBase =
+        mode === "tac" &&
+        st.c.code === "base" &&
+        !!st.c.base &&
+        onMap(st.c.base, new Date(), zone(st.c.base.la, st.c.base.lo)) === true;
       const col = off
         ? "#6B4C9A"
         : st.c.code === "fire"
           ? "#DD4A26"
-          : st.c.code === "base"
-            ? "#20558A"
-            : st.c.code === "air"
-              ? "#B87708"
-              : "#8C99A4";
+          : atOpenBase
+            ? "#2E7D4F"
+            : st.c.code === "base"
+              ? "#20558A"
+              : st.c.code === "air"
+                ? "#B87708"
+                : "#8C99A4";
       const rot = typeof a.track === "number" ? a.track : 0;
       const alt = a.alt === "ground" ? "GND" : a.alt != null ? Math.round(a.alt).toLocaleString() + " ft" : "—";
       const dst = st.c.code === "air" ? destETA(a, st.fl, st.fl.h) : null;
@@ -957,7 +971,7 @@ function drawMap(finderResults: RankedBase[] | null) {
     mode === "finder"
       ? '● <span style="color:var(--blue);font-weight:700">VLAT-capable</span> &nbsp;● <span style="color:#8C99A4;font-weight:700">LAT</span> &nbsp;✕ <span style="color:var(--fire);font-weight:700">fire position</span> — tap the map to set it; tap a base for its ramp.'
       : mode === "tac"
-        ? '● <span style="color:var(--ok);font-weight:700">open</span> &nbsp;● <span style="color:#9C1B0F;font-weight:700">closed</span> &nbsp;● gray not marked &nbsp;▲ tanker (<span style="color:#6B4C9A;font-weight:700">days off</span> / <span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span>). Bases outside this report are faded.'
+        ? '● <span style="color:var(--ok);font-weight:700">open on MAP</span> &nbsp;● <span style="color:#9C1B0F;font-weight:700">closed on MAP</span> &nbsp;● gray no MAP &nbsp;▲ tanker (<span style="color:#2E7D4F;font-weight:700">at an open base</span> / <span style="color:#6B4C9A;font-weight:700">days off</span> / <span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--amber);font-weight:700">airborne</span>). Bases outside this report are faded.'
         : '▲ aircraft (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;● base &nbsp;· all current wildfires (sized by acreage). Tap a base, aircraft, or fire. Use LAT / VLAT / Scooper / Leads / Air Attacks or Custom to hide the rest.';
   $("mapnote").innerHTML += ` Fire names show when ${FIRE_LABEL_MAX} or fewer fires are in view.`;
   updateFireLabels();
