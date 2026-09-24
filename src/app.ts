@@ -20,6 +20,7 @@ import {
   saveFilter,
   saveWatch,
 } from "./lib/fleetFilter";
+import { airportAt } from "./lib/airports";
 import { angDiff, brg, distNM, inAlaskaCoords, nearest } from "./lib/geo";
 import { esc } from "./lib/html";
 import { fmtAge, fmtETE, fmtFireDate, parsePos, shortIrwin } from "./lib/parse";
@@ -1505,7 +1506,8 @@ function tacWhere(st: FleetState): { where: string; atBase: string | null; area:
     const nb = c.nb ?? nearest(st.a.lat, st.a.lon, B, (b) => b.la, (b) => b.lo);
     let where = c.label;
     if ((c.code === "air" || c.code === "gndoff") && nb) where = `${c.label} · nearest ${nb.item.c} ${Math.round(nb.d)} NM`;
-    return { where, atBase: null, area: nb?.item.g ?? null, near: nb?.item.c ?? null };
+    const field = c.code === "gndoff" ? airportAt(st.a.lat, st.a.lon, AT_BASE_NM) : null;
+    return { where, atBase: null, area: nb?.item.g ?? null, near: field ?? nb?.item.c ?? null };
   }
   return { where: c.label, atBase: null, area: null, near: null };
 }

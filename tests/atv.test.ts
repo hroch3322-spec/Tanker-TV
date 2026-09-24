@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { airportAt } from "../src/lib/airports";
 import { rankingBriefing, parseShareQuery, shareQuery } from "../src/lib/briefing";
 import { buildTacReport, formatTacReport, typeCountText, unknownGaccs, type TacBaseRow, type TacShip } from "../src/lib/tac";
 import { eteMinutes, ETE_MODELS } from "../src/lib/ete";
@@ -274,6 +275,15 @@ describe("share + briefing", () => {
     expect(text).toMatch(/1\.\s+COS\s+Colorado Springs/);
     expect(text).toContain("MAP Jan 12 – Oct 15, 2026");
     expect(text).toContain("Not for navigation");
+  });
+});
+
+describe("airport on the ground", () => {
+  it("names Chandler when a ship is on the ground there, not the nearest tanker base", () => {
+    expect(airportAt(33.2691, -111.811, 3)).toBe("CHD");
+    const iwa = B.find((b) => b.c === "IWA");
+    expect(iwa).toBeTruthy();
+    expect(distNM(33.2691, -111.811, iwa!.la, iwa!.lo)).toBeGreaterThan(3);
   });
 });
 
