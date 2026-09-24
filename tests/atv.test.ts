@@ -9,7 +9,7 @@ import { esc } from "../src/lib/html";
 import { fmtETE, parsePos } from "../src/lib/parse";
 import { selfTest } from "../src/lib/selftest";
 import { filterFleet, kindOf, parseFilter, parseIds } from "../src/lib/fleetFilter";
-import { compactDaysOff, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote } from "../src/lib/mapdates";
+import { compactDaysOff, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "../src/lib/mapdates";
 import { fmtClock, solarTimes } from "../src/lib/solar";
 import { BASE_TZ, tzFor } from "../src/lib/tz";
 import bases from "../src/data/bases.json";
@@ -68,6 +68,9 @@ describe("data integrity", () => {
     const jan10 = new Date("2026-01-10T18:00:00Z");
     expect(mapDatesLabel(t102)).toBe("Jan 19 – Oct 18, 2026");
     expect(daysOffLabel(t102)).toBe("Wednesdays, Jan 21 – Oct 14, 2026");
+    expect(weekdaysIn(t102.do ?? [])).toEqual([3]);
+    expect(daysOffFromWeekdays([3], [["2026-01-07", "2026-01-20"]])).toEqual(["2026-01-07", "2026-01-14"]);
+    expect(daysOffFromWeekdays([], [["2026-01-07", "2026-01-20"]])).toEqual([]);
     expect(isDayOff(t102, sep20, "America/Chicago")).toBe(false);
     expect(tankerMapNote(t102, sep20, "America/Chicago")).toBeNull();
     expect(onMap(t102, jan10, "America/Chicago")).toBe(false);

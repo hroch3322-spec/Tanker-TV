@@ -38,7 +38,7 @@ import { fmtAge, fmtETE, fmtFireDate, parsePos, shortIrwin } from "./lib/parse";
 import { selfTest } from "./lib/selftest";
 import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
-import { daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote } from "./lib/mapdates";
+import { DOW_SHORT, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "./lib/mapdates";
 
 const BUNDLED_B = structuredClone(basesJson) as Base[];
 const BUNDLED_F = structuredClone(fleetJson) as Tail[];
@@ -1694,10 +1694,10 @@ function fieldOn(name: string): boolean {
 function readTail(keepEmpty = false): { tail: Tail } | { error: string } {
   const maps = readMapRanges(keepEmpty);
   if ("error" in maps) return maps;
-  const days = fieldVal("do")
-    .split(/[\s,]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const staff7 = document.querySelector("#edForm [data-staff7]")?.classList.contains("on");
+  const picked = staff7
+    ? []
+    : [...document.querySelectorAll<HTMLElement>("#edForm [data-dow].on")].map((el) => Number(el.dataset.dow));
   const g = Number(fieldVal("g"));
   const k = fieldVal("k") as Tail["k"];
   const tail: Tail = {
@@ -1711,7 +1711,7 @@ function readTail(keepEmpty = false): { tail: Tail } | { error: string } {
     k,
   };
   if (maps.ranges.length) tail.mp = maps.ranges;
-  if (days.length) tail.do = days;
+  if (picked.length) tail.do = daysOffFromWeekdays(picked, maps.ranges.filter((r) => r[0] && r[1]));
   return { tail };
 }
 
@@ -1743,6 +1743,16 @@ function readBase(keepEmpty = false): { base: Base } | { error: string } {
   };
   if (maps.ranges.length) base.mp = maps.ranges;
   return { base };
+}
+
+function dowChips(t: Tail): string {
+  const days = weekdaysIn(t.do ?? []);
+  const staff = days.length === 0;
+  const dow = DOW_SHORT.map(
+    (label, i) =>
+      `<button type="button" class="chip${days.includes(i) ? " on" : ""}" data-dow="${i}" aria-pressed="${days.includes(i)}">${label}</button>`,
+  ).join("");
+  return `${dow}<button type="button" class="chip${staff ? " on" : ""}" data-staff7 aria-pressed="${staff}">7 day staffing</button>`;
 }
 
 function input(name: string, label: string, value: string, extra = "", wide = false): string {
@@ -1790,10 +1800,11 @@ function edFormHTML(): string {
         ${input("g", "Gallons", String(t.g), note("Used on ETE and the ramp line."))}
       </div></div>
       <div class="edsec"><h3>MAP and days off</h3>
-        <div class="ednote">MAP windows decide On MAP, Off MAP, and days off. The Tac Report reads these.</div>
+        <div class="ednote">MAP windows decide On MAP and Off MAP. Days off are the weekdays you pick, inside that MAP. 7 day staffing means no days off.</div>
         <div id="edMaps">${mapRows(t.mp)}</div>
         <button type="button" data-mpadd>Add MAP window</button>
-        <label class="wide" style="display:flex;flex-direction:column;gap:3px;margin-top:8px;font-size:12px;font-weight:700">Days off, one YYYY-MM-DD per line<br><textarea data-f="do" rows="4">${esc((t.do ?? []).join("\n"))}</textarea></label>
+        <div class="ednote" style="margin-top:8px">Days off</div>
+        <div class="chips" id="edDow">${dowChips(t)}</div>
       </div>
       <div id="edErr" class="ederr"></div>
       <div class="sharebar"><button type="button" id="edSave">Save</button>${edNew ? "" : `<button type="button" id="edRemove">Remove</button>`}</div>
@@ -2290,6 +2301,29 @@ function bind() {
   };
   $("editorUI").addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
+    const dow = t.closest("[data-dow]") as HTMLElement | null;
+    if (dow) {
+      dow.classList.toggle("on");
+      dow.setAttribute("aria-pressed", String(dow.classList.contains("on")));
+      const seven = document.querySelector<HTMLElement>("#edForm [data-staff7]");
+      const any = document.querySelector("#edForm [data-dow].on");
+      if (seven) {
+        const on = !any;
+        seven.classList.toggle("on", on);
+        seven.setAttribute("aria-pressed", String(on));
+      }
+      return;
+    }
+    const sevenBtn = t.closest("[data-staff7]") as HTMLElement | null;
+    if (sevenBtn) {
+      sevenBtn.classList.add("on");
+      sevenBtn.setAttribute("aria-pressed", "true");
+      document.querySelectorAll<HTMLElement>("#edForm [data-dow]").forEach((el) => {
+        el.classList.remove("on");
+        el.setAttribute("aria-pressed", "false");
+      });
+      return;
+    }
     const row = t.closest("[data-edkey]") as HTMLElement | null;
     if (row) {
       edNew = false;

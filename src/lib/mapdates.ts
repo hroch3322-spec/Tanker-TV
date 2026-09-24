@@ -9,6 +9,37 @@ export type MapCal = {
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
+/** Short labels, Sunday = 0, matching Date.getUTCDay. */
+export const DOW_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+export function weekdaysIn(dates: string[]): number[] {
+  const set = new Set<number>();
+  for (const d of dates) {
+    const p = ymdParts(d);
+    if (!p) continue;
+    set.add(new Date(Date.UTC(p.y, p.m - 1, p.d, 12)).getUTCDay());
+  }
+  return [...set].sort((a, b) => a - b);
+}
+
+/** Every selected weekday inside the MAP windows. No windows means the 2026 calendar year. */
+export function daysOffFromWeekdays(weekdays: number[], ranges: MapRange[]): string[] {
+  const windows = ranges.length ? ranges : [["2026-01-01", "2026-12-31"] as MapRange];
+  const want = new Set(weekdays);
+  const out: string[] = [];
+  for (const [a, b] of windows) {
+    let cur = Date.parse(a + "T12:00:00Z");
+    const end = Date.parse(b + "T12:00:00Z");
+    if (Number.isNaN(cur) || Number.isNaN(end)) continue;
+    for (; cur <= end; cur += 86400000) {
+      const dt = new Date(cur);
+      if (!want.has(dt.getUTCDay())) continue;
+      out.push(dt.toISOString().slice(0, 10));
+    }
+  }
+  return out;
+}
+
 function ymdParts(iso: string): { y: number; m: number; d: number } | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   if (!m) return null;
