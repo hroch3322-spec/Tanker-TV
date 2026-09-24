@@ -3,7 +3,18 @@ import basesJson from "./data/bases.json";
 import fleetJson from "./data/fleet.json";
 import type { Base, FleetFilter, RankedBase, Tail } from "./types";
 import { rankingBriefing, parseShareQuery, shareQuery } from "./lib/briefing";
-import { buildTacReport, formatTacReport, typeCountText, type TacBaseRow, type TacShip } from "./lib/tac";
+import { buildTacReport, formatTacReport, GACCS, typeCountText, type TacBaseRow, type TacShip } from "./lib/tac";
+import {
+  ROSTER_KEY,
+  baseError,
+  blankBase,
+  blankTail,
+  matchBase,
+  matchTail,
+  parseRoster,
+  replaceAll,
+  tailError,
+} from "./lib/roster";
 import { ETE_ALLOW_MIN, ETE_MODELS, ETE_SRC } from "./lib/ete";
 import {
   FLEET_FILTERS,
@@ -29,6 +40,8 @@ import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
 import { daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote } from "./lib/mapdates";
 
+const BUNDLED_B = structuredClone(basesJson) as Base[];
+const BUNDLED_F = structuredClone(fleetJson) as Tail[];
 export const B = basesJson as Base[];
 export const F = fleetJson as Tail[];
 
@@ -336,7 +349,12 @@ function destETA(a: AcRec, fl: Tail, hex: string): Dest | null {
   return best;
 }
 
-let mode: "finder" | "fleet" | "tac" = "finder";
+let mode: "finder" | "fleet" | "tac" | "editor" = "finder";
+let edKind: "fleet" | "base" = "fleet";
+let edQuery = "";
+let edKey: string | null = null;
+let edNew = false;
+let edDraft: Tail | Base | null = null;
 let tacScope = "national";
 const tacExpanded = new Set<string>();
 let eteOpen = new Set<string>(),
@@ -1220,14 +1238,14 @@ function renderFinder() {
     list = $("list");
   if (!fire) {
     lastRanked = [];
-    stat.innerHTML = `<b>${pool.length}</b> of 67 bases match filters — set a position to rank them.`;
+    stat.innerHTML = `<b>${pool.length}</b> of ${B.length} bases match filters — set a position to rank them.`;
     list.innerHTML = '<div class="empty">Tap the map or enter coordinates to rank bases by distance.</div>';
     drawMap(null);
     return;
   }
   const res = rankResults();
   lastRanked = res;
-  stat.innerHTML = `<b>${res.length}</b> of 67 bases match · ${fireName ? "<b>" + esc(fireName) + "</b> fire at " : "fire at "}<b>${fire[0].toFixed(4)}, ${fire[1].toFixed(4)}</b>`;
+  stat.innerHTML = `<b>${res.length}</b> of ${B.length} bases match · ${fireName ? "<b>" + esc(fireName) + "</b> fire at " : "fire at "}<b>${fire[0].toFixed(4)}, ${fire[1].toFixed(4)}</b>`;
   const n = shownCount(res),
     maxd = res.length ? res[Math.min(res.length, n) - 1].d : 1;
   let h = "";
@@ -1615,11 +1633,265 @@ function writeURL() {
   history.replaceState(null, "", next);
 }
 
+function edToast(msg: string) {
+  const el = $("edToast");
+  el.textContent = msg;
+  window.setTimeout(() => {
+    if (el.textContent === msg) el.textContent = "";
+  }, 2500);
+}
+
+function persistRoster() {
+  localStorage.setItem(ROSTER_KEY, JSON.stringify({ bases: B, fleet: F }));
+}
+
+function loadRoster() {
+  const saved = parseRoster(localStorage.getItem(ROSTER_KEY));
+  if (!saved) return;
+  replaceAll(B, saved.bases);
+  replaceAll(F, saved.fleet);
+}
+
+function note(text: string): string {
+  return `<span class="ednote">${text}</span>`;
+}
+
+function mapRows(ranges: [string, string][] | undefined): string {
+  const rows = ranges?.length ? ranges : [];
+  return rows
+    .map(
+      (r) =>
+        `<div class="mprow" data-mp><input type="date" data-mpfrom value="${esc(r[0])}" aria-label="MAP start"><input type="date" data-mpto value="${esc(r[1])}" aria-label="MAP end"><button type="button" data-mpdel>Remove</button></div>`,
+    )
+    .join("");
+}
+
+function readMapRanges(keepEmpty = false): { ranges: [string, string][] } | { error: string } {
+  const ranges: [string, string][] = [];
+  for (const row of document.querySelectorAll<HTMLElement>("#edForm [data-mp]")) {
+    const from = (row.querySelector("[data-mpfrom]") as HTMLInputElement).value;
+    const to = (row.querySelector("[data-mpto]") as HTMLInputElement).value;
+    if (!from && !to) {
+      if (keepEmpty) ranges.push(["", ""]);
+      continue;
+    }
+    if (!from || !to) return { error: "Each MAP window needs a start and an end." };
+    ranges.push([from, to]);
+  }
+  return { ranges };
+}
+
+function fieldVal(name: string): string {
+  const el = document.querySelector(`#edForm [data-f="${name}"]`) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
+  return el ? el.value.trim() : "";
+}
+
+function fieldOn(name: string): boolean {
+  const el = document.querySelector(`#edForm [data-f="${name}"]`) as HTMLInputElement | null;
+  return !!el?.checked;
+}
+
+function readTail(keepEmpty = false): { tail: Tail } | { error: string } {
+  const maps = readMapRanges(keepEmpty);
+  if ("error" in maps) return maps;
+  const days = fieldVal("do")
+    .split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const g = Number(fieldVal("g"));
+  const k = fieldVal("k") as Tail["k"];
+  const tail: Tail = {
+    id: fieldVal("id"),
+    r: fieldVal("r").toUpperCase(),
+    h: fieldVal("h").toLowerCase(),
+    t: fieldVal("t"),
+    o: fieldVal("o"),
+    g,
+    v: k === "vlat" || fieldOn("v"),
+    k,
+  };
+  if (maps.ranges.length) tail.mp = maps.ranges;
+  if (days.length) tail.do = days;
+  return { tail };
+}
+
+function readBase(keepEmpty = false): { base: Base } | { error: string } {
+  const maps = readMapRanges(keepEmpty);
+  if ("error" in maps) return maps;
+  const base: Base = {
+    n: fieldVal("n"),
+    c: fieldVal("c").toUpperCase(),
+    g: fieldVal("g"),
+    la: Number(fieldVal("la")),
+    lo: Number(fieldVal("lo")),
+    el: Number(fieldVal("el")),
+    v: fieldOn("v"),
+    l: fieldOn("l"),
+    m: fieldOn("m"),
+    p: fieldVal("p"),
+    pk: fieldVal("pk"),
+    ls: fieldVal("ls"),
+    oc: fieldVal("oc"),
+    hl: fieldOn("hl"),
+    fl: fieldOn("fl"),
+    hr: fieldOn("hr"),
+    rt: fieldVal("rt"),
+    rf: fieldVal("rf"),
+    d: fieldVal("d"),
+    hz: fieldVal("hz"),
+    bf: fieldOn("bf"),
+  };
+  if (maps.ranges.length) base.mp = maps.ranges;
+  return { base };
+}
+
+function input(name: string, label: string, value: string, extra = "", wide = false): string {
+  return `<label class="${wide ? "wide" : ""}">${label}${extra ? "<br>" + extra : ""}<input data-f="${name}" value="${esc(value)}"></label>`;
+}
+
+function renderEditor() {
+  $("deckPanel").innerHTML = "";
+  $("list").innerHTML = "";
+  $("stat").innerHTML = "";
+  $("edFleet").classList.toggle("on", edKind === "fleet");
+  $("edBases").classList.toggle("on", edKind === "base");
+  ($("edQ") as HTMLInputElement).value = edQuery;
+  const fleetRows = F.filter((t) => matchTail(edQuery, t)).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+  const baseRows = B.filter((b) => matchBase(edQuery, b)).sort((a, b) => a.n.localeCompare(b.n));
+  const items =
+    edKind === "fleet"
+      ? fleetRows.map(
+          (t) =>
+            `<button type="button" class="editem${edKey === t.id && !edNew ? " on" : ""}" data-edkey="${esc(t.id)}"><b>${esc(t.id)}</b><small>${esc(t.r || "no N-number")} · ${esc(t.t || t.k)} · ${esc(t.k)}</small></button>`,
+        )
+      : baseRows.map(
+          (b) =>
+            `<button type="button" class="editem${edKey === b.c && !edNew ? " on" : ""}" data-edkey="${esc(b.c)}"><b>${esc(b.n)}</b><small>${esc(b.c)} · ${esc(b.g)}</small></button>`,
+        );
+  $("edList").innerHTML = items.length ? items.join("") : `<div class="edempty">Nothing matches.</div>`;
+  $("edForm").innerHTML = edFormHTML();
+}
+
+function edFormHTML(): string {
+  if (!edDraft) return `<div class="edform edempty">Pick a row, or add one.</div>`;
+  if (edKind === "fleet") {
+    const t = edDraft as Tail;
+    return `<form class="edform" id="edRecord">
+      <div class="edsec"><h3>On the board</h3><div class="edgrid">
+        ${input("id", "Tanker number", t.id)}
+        ${input("r", "N-number", t.r)}
+        ${input("t", "Type", t.t)}
+        ${input("o", "Owner", t.o)}
+        <label>Kind<br><select data-f="k">${["lat", "vlat", "scooper", "lead", "aa"].map((k) => `<option value="${k}"${t.k === k ? " selected" : ""}>${esc(KIND_LABEL[k as Tail["k"]])}</option>`).join("")}</select></label>
+        <label class="edcheck"><input type="checkbox" data-f="v"${t.v ? " checked" : ""}> VLAT flag</label>
+      </div></div>
+      <div class="edsec"><h3>Used by the tool, not printed on the card</h3><div class="edgrid">
+        ${input("h", "ADS-B hex", t.h, note("Matches the live feed. Blank means no position."))}
+        ${input("g", "Gallons", String(t.g), note("Used on ETE and the ramp line."))}
+      </div></div>
+      <div class="edsec"><h3>MAP and days off</h3>
+        <div class="ednote">MAP windows decide On MAP, Off MAP, and days off. The Tac Report reads these.</div>
+        <div id="edMaps">${mapRows(t.mp)}</div>
+        <button type="button" data-mpadd>Add MAP window</button>
+        <label class="wide" style="display:flex;flex-direction:column;gap:3px;margin-top:8px;font-size:12px;font-weight:700">Days off, one YYYY-MM-DD per line<br><textarea data-f="do" rows="4">${esc((t.do ?? []).join("\n"))}</textarea></label>
+      </div>
+      <div id="edErr" class="ederr"></div>
+      <div class="sharebar"><button type="button" id="edSave">Save</button>${edNew ? "" : `<button type="button" id="edRemove">Remove</button>`}</div>
+    </form>`;
+  }
+  const b = edDraft as Base;
+  const checks: [string, string, boolean, string][] = [
+    ["v", "VLAT capable", b.v, "Shown as a tag and used by the VLAT filter."],
+    ["l", "LAT capable", b.l, "Shown as a tag."],
+    ["m", "MAFFS", b.m, "Shown as a tag and used by the MAFFS filter."],
+    ["hl", "Hot loading", b.hl, "Shown as a tag and used by the hot-load filter."],
+    ["fl", "Fuel and load", b.fl, "Shown as a tag and used by the fuel-and-load filter."],
+    ["hr", "HR flag", b.hr, "Stored on the base. The board does not show it."],
+    ["bf", "FAA coordinates", b.bf, "Shown as a tag when the point was backfilled from FAA data."],
+  ];
+  return `<form class="edform" id="edRecord">
+    <div class="edsec"><h3>Name and place</h3><div class="edgrid">
+      ${input("n", "Name", b.n, "", true)}
+      ${input("c", "Code", b.c)}
+      <label>Region<br><select data-f="g">${GACCS.map((g) => `<option value="${g.code}"${b.g === g.code ? " selected" : ""}>${esc(g.name)}</option>`).join("")}</select></label>
+      ${input("la", "Latitude", String(b.la), note("Used for the map and distance. Not printed on the card."))}
+      ${input("lo", "Longitude", String(b.lo), note("West is negative."))}
+      ${input("el", "Elevation, ft", String(b.el))}
+    </div></div>
+    <div class="edsec"><h3>What the base can do</h3><div class="edchecks">${checks.map(([name, label, on, hint]) => `<label class="edcheck"><input type="checkbox" data-f="${name}"${on ? " checked" : ""}>${label}<br><span class="ednote">${hint}</span></label>`).join("")}</div></div>
+    <div class="edsec"><h3>Ramp, shown on the base card</h3><div class="edgrid">
+      ${input("p", "Pits", b.p)}
+      ${input("pk", "Parking", b.pk)}
+      ${input("ls", "Simultaneous loads", b.ls)}
+      ${input("oc", "Offload", b.oc)}
+      ${input("rt", "Retardant", b.rt, "", true)}
+      ${input("rf", "Ramp frequency", b.rf)}
+      ${input("d", "Dispatch", b.d, "", true)}
+      ${input("hz", "Hazards", b.hz, "", true)}
+    </div></div>
+    <div class="edsec"><h3>MAP</h3>
+      <div class="ednote">Open or closed on the Tac Report comes from these dates.</div>
+      <div id="edMaps">${mapRows(b.mp)}</div>
+      <button type="button" data-mpadd>Add MAP window</button>
+    </div>
+    <div id="edErr" class="ederr"></div>
+    <div class="sharebar"><button type="button" id="edSave">Save</button>${edNew ? "" : `<button type="button" id="edRemove">Remove</button>`}</div>
+  </form>`;
+}
+
+function saveEditor() {
+  const errEl = document.getElementById("edErr");
+  if (edKind === "fleet") {
+    const read = readTail();
+    if ("error" in read) {
+      if (errEl) errEl.textContent = read.error;
+      return;
+    }
+    const others = F.filter((t) => edNew || t.id !== edKey);
+    const err = tailError(read.tail, others);
+    if (err) {
+      if (errEl) errEl.textContent = err;
+      return;
+    }
+    if (edNew) F.push(read.tail);
+    else {
+      const i = F.findIndex((t) => t.id === edKey);
+      if (i >= 0) F[i] = read.tail;
+      else F.push(read.tail);
+    }
+    edKey = read.tail.id;
+  } else {
+    const read = readBase();
+    if ("error" in read) {
+      if (errEl) errEl.textContent = read.error;
+      return;
+    }
+    const others = B.filter((b) => edNew || b.c !== edKey);
+    const err = baseError(read.base, others);
+    if (err) {
+      if (errEl) errEl.textContent = err;
+      return;
+    }
+    if (edNew) B.push(read.base);
+    else {
+      const i = B.findIndex((b) => b.c === edKey);
+      if (i >= 0) B[i] = read.base;
+      else B.push(read.base);
+    }
+    edKey = read.base.c;
+  }
+  edNew = false;
+  persistRoster();
+  edToast("Saved. The rest of the tool is using this roster.");
+  render();
+}
+
 function render() {
   $("deckPanel").innerHTML = deckHTML();
   if (mode === "finder") renderFinder();
   else if (mode === "fleet") renderFleet();
-  else renderTac();
+  else if (mode === "tac") renderTac();
+  else renderEditor();
   writeURL();
 }
 
@@ -1855,12 +2127,20 @@ function setTacChips() {
 }
 
 function setModeUI() {
+  const ops = mode !== "editor";
   $("mFinder").classList.toggle("on", mode === "finder");
   $("mFleet").classList.toggle("on", mode === "fleet");
   $("mTac").classList.toggle("on", mode === "tac");
+  $("mEdit").classList.toggle("on", mode === "editor");
   $("finderUI").style.display = mode === "finder" ? "" : "none";
   $("fleetUI").style.display = mode === "fleet" ? "" : "none";
   $("tacUI").style.display = mode === "tac" ? "" : "none";
+  $("editorUI").style.display = mode === "editor" ? "" : "none";
+  $("mapCard").style.display = ops ? "" : "none";
+  $("deckPanel").style.display = ops ? "" : "none";
+  $("histPanel").style.display = ops ? "" : "none";
+  $("stat").style.display = ops ? "" : "none";
+  $("list").style.display = ops ? "" : "none";
   setTacChips();
 }
 
@@ -1965,6 +2245,110 @@ function bind() {
     render();
     startFleetPoll();
   };
+  $("mEdit").onclick = () => {
+    mode = "editor";
+    setModeUI();
+    if (map) map.closePopup();
+    render();
+  };
+  $("edFleet").onclick = () => {
+    edKind = "fleet";
+    edKey = null;
+    edNew = false;
+    edDraft = null;
+    render();
+  };
+  $("edBases").onclick = () => {
+    edKind = "base";
+    edKey = null;
+    edNew = false;
+    edDraft = null;
+    render();
+  };
+  $("edQ").addEventListener("input", () => {
+    edQuery = ($("edQ") as HTMLInputElement).value;
+    render();
+  });
+  $("edAdd").onclick = () => {
+    edNew = true;
+    edKey = null;
+    edDraft = edKind === "fleet" ? blankTail() : blankBase();
+    render();
+    const first = document.querySelector("#edForm [data-f]") as HTMLElement | null;
+    if (first) first.focus();
+  };
+  $("edReset").onclick = () => {
+    if (!window.confirm("Put the original aircraft and bases back? Your adds and removals in this browser will be discarded.")) return;
+    localStorage.removeItem(ROSTER_KEY);
+    replaceAll(B, structuredClone(BUNDLED_B));
+    replaceAll(F, structuredClone(BUNDLED_F));
+    edKey = null;
+    edNew = false;
+    edDraft = null;
+    edToast("Original roster restored.");
+    render();
+  };
+  $("editorUI").addEventListener("click", (e) => {
+    const t = e.target as HTMLElement;
+    const row = t.closest("[data-edkey]") as HTMLElement | null;
+    if (row) {
+      edNew = false;
+      edKey = row.dataset.edkey || null;
+      if (edKind === "fleet") {
+        const found = F.find((x) => x.id === edKey);
+        edDraft = found ? structuredClone(found) : null;
+      } else {
+        const found = B.find((x) => x.c === edKey);
+        edDraft = found ? structuredClone(found) : null;
+      }
+      render();
+      return;
+    }
+    if (t.closest("[data-mpadd]")) {
+      const read = edKind === "fleet" ? readTail(true) : readBase(true);
+      if ("error" in read) {
+        const errEl = document.getElementById("edErr");
+        if (errEl) errEl.textContent = read.error;
+        return;
+      }
+      const draft = "tail" in read ? read.tail : read.base;
+      draft.mp = [...(draft.mp ?? []), ["", ""]];
+      edDraft = draft;
+      render();
+      return;
+    }
+    if (t.closest("[data-mpdel]")) {
+      const rowEl = t.closest("[data-mp]") as HTMLElement | null;
+      const read = edKind === "fleet" ? readTail(true) : readBase(true);
+      if ("error" in read || !rowEl) return;
+      const rows = [...document.querySelectorAll("#edForm [data-mp]")];
+      const idx = rows.indexOf(rowEl);
+      const draft = "tail" in read ? read.tail : read.base;
+      draft.mp = (draft.mp ?? []).filter((_, i) => i !== idx);
+      if (!draft.mp.length) delete draft.mp;
+      edDraft = draft;
+      render();
+      return;
+    }
+    if (t.closest("#edSave")) saveEditor();
+    if (t.closest("#edRemove")) {
+      const label = edKind === "fleet" ? edKey : edKey;
+      if (!label || !window.confirm(`Remove ${label} from the roster?`)) return;
+      if (edKind === "fleet") {
+        const i = F.findIndex((x) => x.id === edKey);
+        if (i >= 0) F.splice(i, 1);
+      } else {
+        const i = B.findIndex((x) => x.c === edKey);
+        if (i >= 0) B.splice(i, 1);
+      }
+      edKey = null;
+      edNew = false;
+      edDraft = null;
+      persistRoster();
+      edToast("Removed.");
+      render();
+    }
+  });
   $("refreshBtn").onclick = () => refresh();
   $("fleetKind").onclick = (e) => {
     const btn = (e.target as HTMLElement).closest("[data-ff]") as HTMLElement | null;
@@ -2106,6 +2490,7 @@ function bind() {
 
 export function boot() {
   runSelfTest();
+  loadRoster();
   applyShare(location.search);
   bind();
   setModeUI();

@@ -3,7 +3,7 @@ import { parseFilter, parseIds } from "./fleetFilter";
 import { mapClosedNote, mapDatesLabel } from "./mapdates";
 import { isGacc } from "./tac";
 
-export type ShareMode = "finder" | "fleet" | "tac";
+export type ShareMode = "finder" | "fleet" | "tac" | "editor";
 
 export function rankingBriefing(opts: {
   fire: [number, number];
@@ -117,7 +117,8 @@ export function parseShareQuery(search: string): {
       : null;
   const hasFleetFilter = q.has("ff") || q.has("ids");
   const ids = parseIds(q.get("ids"));
-  const mode: ShareMode = q.get("mode") === "fleet" ? "fleet" : q.get("mode") === "tac" ? "tac" : "finder";
+  const rawMode = q.get("mode");
+  const mode: ShareMode = rawMode === "fleet" || rawMode === "tac" || rawMode === "editor" ? rawMode : "finder";
   const rawGacc = (q.get("gacc") || "").toUpperCase();
   return {
     mode,

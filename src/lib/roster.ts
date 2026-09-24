@@ -1,0 +1,101 @@
+import type { Base, FleetKind, Tail } from "../types";
+import { isGacc } from "./tac";
+
+export const ROSTER_KEY = "atv_roster";
+
+const KINDS: FleetKind[] = ["lat", "vlat", "scooper", "lead", "aa"];
+
+export function parseRoster(raw: string | null): { bases: Base[]; fleet: Tail[] } | null {
+  if (!raw) return null;
+  try {
+    const j = JSON.parse(raw) as { bases?: unknown; fleet?: unknown };
+    if (!Array.isArray(j.bases) || !Array.isArray(j.fleet)) return null;
+    return { bases: j.bases as Base[], fleet: j.fleet as Tail[] };
+  } catch {
+    return null;
+  }
+}
+
+export function replaceAll<T>(target: T[], next: T[]) {
+  target.splice(0, target.length, ...next);
+}
+
+export function blankTail(): Tail {
+  return { id: "", r: "", h: "", t: "", o: "", g: 0, v: false, k: "lat" };
+}
+
+export function blankBase(): Base {
+  return {
+    n: "",
+    c: "",
+    g: "NWCC",
+    la: 0,
+    lo: 0,
+    el: 0,
+    v: false,
+    l: true,
+    m: false,
+    p: "",
+    pk: "",
+    ls: "",
+    oc: "",
+    hl: false,
+    fl: false,
+    hr: false,
+    rt: "",
+    rf: "",
+    d: "",
+    hz: "",
+    bf: false,
+  };
+}
+
+function iso(s: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  return !Number.isNaN(Date.parse(s + "T00:00:00Z"));
+}
+
+export function tailError(t: Tail, others: Tail[]): string | null {
+  const id = t.id.trim();
+  if (!id) return "Tanker number is required.";
+  if (others.some((o) => o.id.trim().toUpperCase() === id.toUpperCase())) return `${id} is already on the roster.`;
+  if (t.h && !/^[0-9a-f]{6}$/i.test(t.h)) return "ADS-B hex must be 6 hex characters, or blank.";
+  if (!KINDS.includes(t.k)) return "Pick a kind.";
+  if (!Number.isFinite(t.g) || t.g < 0) return "Gallons must be a number, zero or more.";
+  for (const range of t.mp ?? []) {
+    if (!iso(range[0]) || !iso(range[1])) return "Each MAP window needs a start and end date.";
+    if (range[0] > range[1]) return "A MAP window ends before it starts.";
+  }
+  for (const day of t.do ?? []) {
+    if (!iso(day)) return `Day off ${day} needs YYYY-MM-DD.`;
+  }
+  return null;
+}
+
+export function baseError(b: Base, others: Base[]): string | null {
+  if (!b.n.trim()) return "Base name is required.";
+  const code = b.c.trim().toUpperCase();
+  if (!/^[A-Z0-9]{3,4}$/.test(code)) return "Code is the 3 or 4 letter airport identifier.";
+  if (others.some((o) => o.c.trim().toUpperCase() === code)) return `${code} is already on the roster.`;
+  if (!isGacc(b.g)) return "Pick a region.";
+  if (!Number.isFinite(b.la) || b.la < 18 || b.la > 72) return "Latitude looks outside the US roster.";
+  if (!Number.isFinite(b.lo) || b.lo < -170 || b.lo > -66) return "Longitude looks outside the US roster.";
+  if (!Number.isFinite(b.el)) return "Elevation must be a number.";
+  for (const range of b.mp ?? []) {
+    if (!iso(range[0]) || !iso(range[1])) return "Each MAP window needs a start and end date.";
+    if (range[0] > range[1]) return "A MAP window ends before it starts.";
+  }
+  return null;
+}
+
+export function matchTail(q: string, t: Tail): boolean {
+  const s = q.trim().toLowerCase();
+  if (!s) return true;
+  return [t.id, t.r, t.h, t.t, t.o, t.k].join(" ").toLowerCase().includes(s);
+}
+
+export function matchBase(q: string, b: Base): boolean {
+  const s = q.trim().toLowerCase();
+  if (!s) return true;
+  return [b.n, b.c, b.g, b.d, b.rt, b.rf, b.hz].join(" ").toLowerCase().includes(s);
+}

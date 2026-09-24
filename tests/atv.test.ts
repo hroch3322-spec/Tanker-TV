@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { airportAt } from "../src/lib/airports";
+import { baseError, blankBase, blankTail, matchBase, matchTail, parseRoster, tailError } from "../src/lib/roster";
 import { rankingBriefing, parseShareQuery, shareQuery } from "../src/lib/briefing";
 import { buildTacReport, formatTacReport, typeCountText, unknownGaccs, type TacBaseRow, type TacShip } from "../src/lib/tac";
 import { eteMinutes, ETE_MODELS } from "../src/lib/ete";
@@ -275,6 +276,33 @@ describe("share + briefing", () => {
     expect(text).toMatch(/1\.\s+COS\s+Colorado Springs/);
     expect(text).toContain("MAP Jan 12 – Oct 15, 2026");
     expect(text).toContain("Not for navigation");
+  });
+});
+
+describe("roster editor", () => {
+  it("rejects a duplicate tanker and accepts a new one", () => {
+    const ship = blankTail();
+    ship.id = "T-900";
+    ship.h = "abc123";
+    ship.g = 3000;
+    ship.k = "lat";
+    expect(tailError(ship, [{ ...ship }])).toMatch(/already/);
+    expect(tailError(ship, [])).toBeNull();
+    expect(tailError({ ...ship, h: "zz" }, [])).toMatch(/hex/);
+  });
+
+  it("rejects a base outside the roster and finds Chandler by code", () => {
+    const base = blankBase();
+    base.n = "Chandler";
+    base.c = "chd";
+    base.la = 33.27;
+    base.lo = -111.81;
+    expect(baseError(base, [])).toBeNull();
+    expect(baseError({ ...base, c: "CHD" }, [{ ...base, c: "CHD" }])).toMatch(/already/);
+    expect(matchBase("chd", { ...base, c: "CHD" })).toBe(true);
+    expect(matchTail("900", { ...blankTail(), id: "T-900" })).toBe(true);
+    expect(parseRoster('{"bases":[],"fleet":[]}')?.fleet).toEqual([]);
+    expect(parseRoster("nope")).toBeNull();
   });
 });
 

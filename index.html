@@ -28,6 +28,7 @@
       <li><b>ETE by tanker</b> uses published cruise TAS plus 10 min for takeoff/climb/descent, with pumpkin / daylight flags at the fire. No wind. No routing.</li>
       <li><b>Fleet Board</b> is live ADS-B of the fixed-wing roster (LAT, VLAT, scooper, lead/ASM, air attack). Filter by type, or build a custom watchlist of only the aircraft you care about. “Working fire” is inferred from proximity and dwell — IROC remains the system of record for tasking.</li>
       <li><b>Tac Report</b> lists regions from the most aircraft to the least, then bases the same way. Each base shows how many VLATs, LATs, scoopers, air attacks, and lead/ASMs are on the ramp. + opens the tanker number and whether that ship is on a day off. Ships in the region but not at a base sit at the bottom with the airport they are nearest.</li>
+      <li><b>Editor</b> is the full roster. Look up every aircraft and base, including the fields the board uses and does not print. Add or remove a ship or a base. Changes stay in this browser.</li>
     </ul>
     <p>Bookmark this page. On a phone or tablet, use Add to Home Screen. Base ranking still works if the live feeds drop; the board will say so instead of going blank.</p>
   </div>
@@ -37,6 +38,7 @@
   <button id="mFinder" class="on" role="tab">Base Finder</button>
   <button id="mFleet" role="tab">Fleet Board</button>
   <button id="mTac" role="tab">Tac Report</button>
+  <button id="mEdit" role="tab">Editor</button>
 </div>
 
 <div id="finderUI">
@@ -107,7 +109,28 @@
   <div id="tacList"></div>
 </div>
 
-<div class="card">
+<div id="editorUI" style="display:none">
+  <div class="card">
+    <div class="seg" id="edKind" role="group" aria-label="What to edit">
+      <button type="button" id="edFleet" class="on">Aircraft</button>
+      <button type="button" id="edBases">Bases</button>
+    </div>
+    <label class="f" for="edQ" style="margin-top:10px">Look up</label>
+    <input type="search" id="edQ" placeholder="Tanker number, N-number, hex, base, code…" autocomplete="off">
+    <div class="sharebar">
+      <button type="button" id="edAdd">Add</button>
+      <button type="button" id="edReset">Reset to original roster</button>
+    </div>
+    <div class="hint">Every field on the record is here, including ones the board never prints. Save writes this browser only. The finder, fleet board, and Tac Report use the saved roster.</div>
+    <div class="toast" id="edToast" aria-live="polite"></div>
+  </div>
+  <div class="edlayout">
+    <div id="edList"></div>
+    <div id="edForm"></div>
+  </div>
+</div>
+
+<div class="card" id="mapCard">
   <div id="mapEl"></div>
   <div class="mapbtns">
     <button id="btnL48">Lower 48</button>
