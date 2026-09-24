@@ -3,7 +3,7 @@ import basesJson from "./data/bases.json";
 import fleetJson from "./data/fleet.json";
 import type { Base, FleetFilter, RankedBase, Tail } from "./types";
 import { rankingBriefing, parseShareQuery, shareQuery } from "./lib/briefing";
-import { buildTacReport, formatTacReport, gaccName, type TacBaseRow, type TacShip } from "./lib/tac";
+import { buildTacReport, formatTacReport, typeCountText, type TacBaseRow, type TacShip } from "./lib/tac";
 import { ETE_ALLOW_MIN, ETE_MODELS, ETE_SRC } from "./lib/ete";
 import {
   FLEET_FILTERS,
@@ -337,6 +337,7 @@ function destETA(a: AcRec, fl: Tail, hex: string): Dest | null {
 
 let mode: "finder" | "fleet" | "tac" = "finder";
 let tacScope = "national";
+const tacExpanded = new Set<string>();
 let eteOpen = new Set<string>(),
   eteProfile: "fire" | "repo" = "fire";
 let fire: [number, number] | null = null,
@@ -1494,19 +1495,19 @@ function renderFleet() {
   drawMap(null);
 }
 
-function tacWhere(st: FleetState): { where: string; atBase: string | null; area: string | null } {
+function tacWhere(st: FleetState): { where: string; atBase: string | null; area: string | null; near: string | null } {
   const c = st.c;
   if (c.code === "base" && c.base) {
     const where = c.persisted && st.a ? `${c.label} · shut down, last seen ${fmtAge(st.a.age)} ago` : c.label;
-    return { where, atBase: c.base.c, area: c.base.g };
+    return { where, atBase: c.base.c, area: c.base.g, near: c.base.c };
   }
   if (st.a && st.a.lat != null && st.a.lon != null) {
     const nb = c.nb ?? nearest(st.a.lat, st.a.lon, B, (b) => b.la, (b) => b.lo);
     let where = c.label;
     if ((c.code === "air" || c.code === "gndoff") && nb) where = `${c.label} · nearest ${nb.item.c} ${Math.round(nb.d)} NM`;
-    return { where, atBase: null, area: nb?.item.g ?? null };
+    return { where, atBase: null, area: nb?.item.g ?? null, near: nb?.item.c ?? null };
   }
-  return { where: c.label, atBase: null, area: null };
+  return { where: c.label, atBase: null, area: null, near: null };
 }
 
 function shipDuty(fl: Tail, a: AcRec | null): { daysOff: boolean; duty: string } {
@@ -1541,27 +1542,25 @@ function tacRows(): { bases: TacBaseRow[]; ships: TacShip[] } {
       duty: duty.duty,
       where: place.where,
       atBase: place.atBase,
+      near: place.near,
       area: place.area,
       kind: st.c.code,
+      fleet: kindOf(st.fl),
     };
   });
   return { bases, ships };
 }
 
-function openCell(status: TacBaseRow["status"]): string {
-  if (status === "open") return '<td class="open">Open</td>';
-  if (status === "closed") return '<td class="shut">Closed</td>';
-  return '<td class="muted">No MAP</td>';
+function statusBits(status: TacBaseRow["status"]): { text: string; cls: string } {
+  if (status === "open") return { text: "Open", cls: "open" };
+  if (status === "closed") return { text: "Closed", cls: "shut" };
+  return { text: "No MAP", cls: "muted" };
 }
 
-function shipCells(s: TacShip | null): string {
-  if (!s) return "<td></td><td></td><td></td><td></td><td></td>";
+function tacShipLine(s: TacShip, airport: boolean): string {
   const dutyCls = s.daysOff ? "off" : s.duty === "Off MAP" ? "shut" : "";
-  return `<td class="mono">${esc(s.id)}</td><td class="mono">${esc(s.reg)}</td><td>${esc(s.type)}</td><td>${esc(s.where)}</td><td class="${dutyCls}">${esc(s.duty)}</td>`;
-}
-
-function baseCells(area: string, base: TacBaseRow): string {
-  return `<td>${esc(area)}</td><td><button type="button" class="sheetbase" data-tacbase="${esc(base.code)}">${esc(base.name)}</button></td><td class="mono">${esc(base.code)}</td><td>${base.map ? esc(base.map) : ""}</td>${openCell(base.status)}`;
+  const extra = airport ? `<span class="mono">${s.near ? esc(s.near) : "—"}</span>` : `<span class="${dutyCls}">${esc(s.duty)}</span>`;
+  return `<li><span class="mono">${esc(s.id)}</span>${extra}</li>`;
 }
 
 function renderTac() {
@@ -1571,24 +1570,26 @@ function renderTac() {
   $("stat").innerHTML = "";
   $("list").innerHTML = "";
   $("tacStat").innerHTML = `<b>${built.openCount}</b> open · <b>${built.closedCount}</b> closed · <b>${built.unmarkedCount}</b> no MAP · <b>${built.daysOffCount}</b> day off · <b>${built.shipCount}</b> aircraft${asOf ? " · positions " + esc(asOf) : " · no ADS-B snapshot yet"}`;
-  const body: string[] = [];
+  const regions: string[] = [];
   for (const g of built.groups) {
-    for (const row of g.bases) {
-      const cls = row.base.status === "closed" ? "closed" : "";
-      if (!row.ships.length) body.push(`<tr class="${cls}">${baseCells(g.name, row.base)}${shipCells(null)}</tr>`);
-      for (const s of row.ships) body.push(`<tr class="${cls}${s.daysOff ? " off" : ""}">${baseCells(g.name, row.base)}${shipCells(s)}</tr>`);
-    }
+    const bases = g.bases.map((row) => {
+      const st = statusBits(row.base.status);
+      const open = tacExpanded.has(row.base.code);
+      const plus = row.ships.length
+        ? `<button type="button" class="tacplus" data-tacplus="${esc(row.base.code)}" aria-expanded="${open ? "true" : "false"}" aria-label="${open ? "Hide" : "Show"} tankers at ${esc(row.base.code)}">${open ? "−" : "+"}</button>`
+        : `<span class="tacplus blank" aria-hidden="true"></span>`;
+      const ships = open ? `<ul class="tacships">${row.ships.map((s) => tacShipLine(s, false)).join("")}</ul>` : "";
+      return `<div class="tacbase"><div class="tacbaserow">${plus}<button type="button" class="sheetbase" data-tacbase="${esc(row.base.code)}">${esc(row.base.name)}</button><span class="mono">${esc(row.base.code)}</span><span class="${st.cls}">${st.text}</span><span class="taccounts">${esc(typeCountText(row.ships))}</span></div>${ships}</div>`;
+    });
+    const loose = g.loose.length
+      ? `<div class="tacloose"><div class="tacloosehd">In the region, not at a base</div><ul>${g.loose.map((s) => tacShipLine(s, true)).join("")}</ul></div>`
+      : "";
+    regions.push(`<section class="tacreg"><h3 class="tacreghd">${esc(g.name)}<span class="cnt">${g.aircraft} aircraft</span></h3>${bases.join("")}${loose}</section>`);
   }
-  if (!built.offRamp.length) {
-    body.push(`<tr class="section"><td></td><td colspan="9">Not on a ramp</td></tr>`);
-  }
-  for (const s of built.offRamp) {
-    const area = s.area ? gaccName(s.area) : "";
-    body.push(
-      `<tr class="${s.daysOff ? "off" : ""}"><td>${esc(area)}</td><td>Not on a ramp</td><td></td><td></td><td></td>${shipCells(s)}</tr>`,
-    );
-  }
-  $("tacList").innerHTML = `<div class="sheetwrap"><table class="sheet"><thead><tr><th>Area</th><th>Base</th><th>Code</th><th>MAP</th><th>Open</th><th>Tail</th><th>N-number</th><th>Type</th><th>Where</th><th>Duty</th></tr></thead><tbody>${body.join("")}</tbody></table></div>`;
+  const unassigned = built.unassigned.length
+    ? `<section class="tacreg"><h3 class="tacreghd">Not in a region<span class="cnt">${built.unassigned.length} aircraft</span></h3><div class="tacloose"><ul>${built.unassigned.map((s) => tacShipLine(s, true)).join("")}</ul></div></section>`
+    : "";
+  $("tacList").innerHTML = `<div class="tacrep">${regions.join("")}${unassigned}</div>`;
   const errEl = $("tacErr");
   errEl.innerHTML = lastFeedMsg;
   drawMap(null);
@@ -1969,6 +1970,16 @@ function bind() {
     setFleetFilter(btn.dataset.ff as FleetFilter);
   };
   const onListClick = (e: Event) => {
+    const plus = (e.target as HTMLElement).closest("[data-tacplus]") as HTMLElement | null;
+    if (plus && mode === "tac") {
+      const code = plus.dataset.tacplus || "";
+      if (tacExpanded.has(code)) tacExpanded.delete(code);
+      else tacExpanded.add(code);
+      render();
+      const btn = document.querySelector(`[data-tacplus="${CSS.escape(code)}"]`) as HTMLElement | null;
+      if (btn) btn.focus({ preventScroll: true });
+      return;
+    }
     const baseBtn = (e.target as HTMLElement).closest("[data-tacbase]") as HTMLElement | null;
     if (baseBtn && mode === "tac") {
       selBase = baseBtn.dataset.tacbase || null;

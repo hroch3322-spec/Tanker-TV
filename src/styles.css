@@ -210,6 +210,26 @@ footer{margin-top:16px;font-size:11.5px;color:var(--muted);line-height:1.5}
 .stalewarn{background:#FFF6D9;border:1px solid #E8D48A;color:#8A6D00;border-radius:8px;padding:9px 12px;font-size:13px;margin-bottom:10px}
 .feedok{font-family:var(--mono);font-size:11.5px;color:var(--ok)}
 .offline{background:#FDECE5;border:1px solid #F3C4B4;color:#9C3315;border-radius:8px;padding:9px 12px;font-size:13px;margin-bottom:10px}
+.tacrep{max-height:62vh;overflow:auto;border:1px solid #C9C2B4;background:#fff}
+.tacreg{border-bottom:1px solid #E4DDD0}
+.tacreghd{display:flex;justify-content:space-between;align-items:baseline;gap:8px;background:#1B2733;color:#fff;padding:6px 8px;font-size:12px;font-weight:800;position:sticky;top:0;z-index:1}
+.tacreghd .cnt{font-family:var(--mono);font-weight:700;font-size:11px}
+.tacbaserow{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;padding:5px 8px;border-top:1px solid #E4DDD0;font-size:12px}
+.tacplus{width:22px;height:22px;flex:0 0 22px;border:1px solid var(--line);background:#fff;border-radius:4px;font-weight:800;font-size:14px;line-height:1;padding:0}
+.tacplus.blank{border:none;background:transparent}
+.tacplus[aria-expanded="true"]{background:#1B2733;color:#fff}
+.tacplus:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+.taccounts{flex-basis:100%;padding-left:30px;font-family:var(--mono);font-size:11px}
+.tacships,.tacloose ul{list-style:none;margin:0;padding:0}
+.tacships{padding:0 8px 6px 38px}
+.tacships li,.tacloose li{display:flex;gap:12px;font-size:12px;padding:2px 0}
+.tacloose{padding:6px 8px 8px 38px;background:#F7F4EE;border-top:1px solid #E4DDD0}
+.tacloosehd{font-size:10px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin-bottom:2px}
+.tacrep .mono{font-family:var(--mono)}
+.tacrep .open{color:#2E7D4F;font-weight:800}
+.tacrep .shut{color:#9C1B0F;font-weight:800}
+.tacrep .off{color:#6B4C9A;font-weight:800}
+.tacrep .muted{color:var(--muted)}
 .sheetwrap{overflow:auto;max-height:62vh;border:1px solid #C9C2B4;background:#fff}
 .sheet{border-collapse:collapse;width:max-content;min-width:100%;font-size:11px;line-height:1.2}
 .sheet th{position:sticky;top:0;z-index:1;background:#1B2733;color:#fff;font-size:10px;letter-spacing:.04em;text-transform:uppercase;text-align:left;padding:3px 6px;font-weight:800;white-space:nowrap}

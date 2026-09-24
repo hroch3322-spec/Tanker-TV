@@ -1,4 +1,4 @@
-import type { Base } from "../types";
+import type { Base, FleetKind } from "../types";
 
 /** Geographic area codes stored on each base (`g` in the ATBD roster). */
 export const GACCS: { code: string; name: string; short: string }[] = [
@@ -36,8 +36,11 @@ export type TacShip = {
   duty: string;
   where: string;
   atBase: string | null;
+  /** Airport code: the ramp when parked, otherwise the nearest base. */
+  near: string | null;
   area: string | null;
   kind: TacKind;
+  fleet: FleetKind;
 };
 
 export type TacBaseRow = {
@@ -52,7 +55,11 @@ export type TacBaseRow = {
 export type TacGroup = {
   gacc: string;
   name: string;
+  /** Ships on a ramp in this region plus ships in the region that are not at a base. */
+  aircraft: number;
   bases: { base: TacBaseRow; ships: TacShip[] }[];
+  /** In this region, not parked at a base. */
+  loose: TacShip[];
 };
 
 export type TacBuilt = {
@@ -65,6 +72,8 @@ export type TacBuilt = {
   shipCount: number;
   groups: TacGroup[];
   offRamp: TacShip[];
+  /** Off-ramp ships with no region. */
+  unassigned: TacShip[];
 };
 
 const KIND_RANK: Record<TacKind, number> = { fire: 0, air: 1, gndoff: 2, base: 3, nosig: 4 };
@@ -76,10 +85,18 @@ function shipSort(a: TacShip, b: TacShip): number {
   return a.id.localeCompare(b.id, undefined, { numeric: true });
 }
 
-function statusRank(s: BaseStatus | null): number {
-  if (s === "open") return 0;
-  if (s === "closed") return 1;
-  return 2;
+const EMPTY_COUNTS: Record<FleetKind, number> = { vlat: 0, lat: 0, scooper: 0, aa: 0, lead: 0 };
+
+export function countTypes(ships: TacShip[]): Record<FleetKind, number> {
+  const n = { ...EMPTY_COUNTS };
+  for (const s of ships) n[s.fleet]++;
+  return n;
+}
+
+/** VLAT, LAT, scooper, air attack, lead/ASM — zeros included. */
+export function typeCountText(ships: TacShip[]): string {
+  const n = countTypes(ships);
+  return `${n.vlat} VLAT · ${n.lat} LAT · ${n.scooper} Scooper · ${n.aa} Air Attack · ${n.lead} Lead/ASM`;
 }
 
 export function buildTacReport(scope: string, bases: TacBaseRow[], ships: TacShip[]): TacBuilt {
@@ -103,7 +120,6 @@ export function buildTacReport(scope: string, bases: TacBaseRow[], ships: TacShi
   for (const list of at.values()) list.sort(shipSort);
   off.sort(shipSort);
 
-  const order = new Map(GACCS.map((g, i) => [g.code, i]));
   const grouped = new Map<string, TacBaseRow[]>();
   for (const b of inBases) {
     const list = grouped.get(b.gacc) ?? [];
@@ -111,14 +127,16 @@ export function buildTacReport(scope: string, bases: TacBaseRow[], ships: TacShi
     grouped.set(b.gacc, list);
   }
   const groups: TacGroup[] = [...grouped.entries()]
-    .sort((a, b) => (order.get(a[0]) ?? 99) - (order.get(b[0]) ?? 99))
-    .map(([gacc, rows]) => ({
-      gacc,
-      name: gaccName(gacc),
-      bases: [...rows]
-        .sort((a, b) => statusRank(a.status) - statusRank(b.status) || a.name.localeCompare(b.name))
-        .map((base) => ({ base, ships: at.get(base.code) ?? [] })),
-    }));
+    .map(([gacc, rows]) => {
+      const loose = off.filter((s) => s.area === gacc);
+      const baseRows = [...rows]
+        .map((base) => ({ base, ships: at.get(base.code) ?? [] }))
+        .sort((a, b) => b.ships.length - a.ships.length || a.base.name.localeCompare(b.base.name));
+      const onBase = baseRows.reduce((n, row) => n + row.ships.length, 0);
+      return { gacc, name: gaccName(gacc), aircraft: onBase + loose.length, bases: baseRows, loose };
+    })
+    .sort((a, b) => b.aircraft - a.aircraft || a.name.localeCompare(b.name));
+  const unassigned = off.filter((s) => !s.area || !grouped.has(s.area));
 
   return {
     scope: scopeCode,
@@ -130,6 +148,7 @@ export function buildTacReport(scope: string, bases: TacBaseRow[], ships: TacShi
     shipCount: inShips.length,
     groups,
     offRamp: off,
+    unassigned,
   };
 }
 
@@ -139,19 +158,8 @@ function statusWord(status: BaseStatus | null): string {
   return "NO MAP";
 }
 
-const SHEET_HEAD = ["Area", "Base", "Code", "MAP", "Open", "Tail", "N-number", "Type", "Where", "Duty"];
-
 function sheetLine(cells: string[]): string {
   return cells.join("\t");
-}
-
-function baseCells(area: string, base: TacBaseRow): string[] {
-  return [area, base.name, base.code, base.map ?? "", statusWord(base.status)];
-}
-
-function shipCells(ship: TacShip | null): string[] {
-  if (!ship) return ["", "", "", "", ""];
-  return [ship.id, ship.reg, ship.type, ship.where, ship.duty];
 }
 
 export function formatTacReport(report: TacBuilt, generatedAt = new Date(), adsbAsOf: string | null = null): string {
@@ -161,20 +169,24 @@ export function formatTacReport(report: TacBuilt, generatedAt = new Date(), adsb
     adsbAsOf ? `Aircraft positions as of ${adsbAsOf}` : "Aircraft positions: no ADS-B snapshot yet",
     `Bases open ${report.openCount} · closed ${report.closedCount} · no MAP ${report.unmarkedCount}`,
     `Aircraft in report ${report.shipCount} · days off ${report.daysOffCount}`,
-    sheetLine(SHEET_HEAD),
+    "",
   ];
   for (const g of report.groups) {
+    lines.push(`${g.name} — ${g.aircraft} aircraft`);
     for (const row of g.bases) {
-      if (!row.ships.length) lines.push(sheetLine([...baseCells(g.name, row.base), ...shipCells(null)]));
-      for (const s of row.ships) lines.push(sheetLine([...baseCells(g.name, row.base), ...shipCells(s)]));
+      lines.push(sheetLine([row.base.name, row.base.code, row.base.map ?? "", statusWord(row.base.status), typeCountText(row.ships)]));
+      for (const s of row.ships) lines.push(sheetLine(["", s.id, s.duty]));
     }
+    if (g.loose.length) {
+      lines.push("Not at a base");
+      for (const s of g.loose) lines.push(sheetLine(["", s.id, s.near ?? ""]));
+    }
+    lines.push("");
   }
-  if (!report.offRamp.length) {
-    lines.push(sheetLine(["", "Not on a ramp", "", "", "", "", "", "", "", ""]));
-  }
-  for (const s of report.offRamp) {
-    const area = s.area ? gaccName(s.area) : "";
-    lines.push(sheetLine([area, "Not on a ramp", "", "", "", ...shipCells(s)]));
+  if (report.unassigned.length) {
+    lines.push("Not in a region");
+    for (const s of report.unassigned) lines.push(sheetLine(["", s.id, s.near ?? "", s.duty]));
+    lines.push("");
   }
   lines.push("");
   lines.push(

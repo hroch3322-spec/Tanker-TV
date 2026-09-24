@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { rankingBriefing, parseShareQuery, shareQuery } from "../src/lib/briefing";
-import { buildTacReport, formatTacReport, unknownGaccs, type TacBaseRow, type TacShip } from "../src/lib/tac";
+import { buildTacReport, formatTacReport, typeCountText, unknownGaccs, type TacBaseRow, type TacShip } from "../src/lib/tac";
 import { eteMinutes, ETE_MODELS } from "../src/lib/ete";
 import { angDiff, brg, distNM, inAlaskaCoords, nearest } from "../src/lib/geo";
 import { esc } from "../src/lib/html";
@@ -292,8 +292,10 @@ describe("tactical report", () => {
       duty: "On MAP",
       where: "At Colorado Springs",
       atBase: "COS",
+      near: "COS",
       area: "RMCC",
       kind: "base",
+      fleet: "vlat",
     },
     {
       id: "T-910",
@@ -303,8 +305,10 @@ describe("tactical report", () => {
       duty: "Day off",
       where: "At Colorado Springs",
       atBase: "COS",
+      near: "COS",
       area: "RMCC",
       kind: "base",
+      fleet: "lat",
     },
     {
       id: "T-01",
@@ -314,8 +318,10 @@ describe("tactical report", () => {
       duty: "On MAP",
       where: "Airborne · nearest BIL 40 NM",
       atBase: null,
+      near: "BIL",
       area: "NRCC",
       kind: "air",
+      fleet: "lat",
     },
     {
       id: "T-40",
@@ -325,8 +331,10 @@ describe("tactical report", () => {
       duty: "Day off",
       where: "No signal",
       atBase: null,
+      near: null,
       area: null,
       kind: "nosig",
+      fleet: "lat",
     },
   ];
 
@@ -341,15 +349,21 @@ describe("tactical report", () => {
     expect(report.closedCount).toBe(0);
     expect(report.unmarkedCount).toBe(1);
     expect(report.groups.map((g) => g.gacc)).toEqual(["RMCC"]);
+    expect(report.groups[0].bases.map((row) => row.base.code)).toEqual(["COS", "DEN"]);
+    expect(report.groups[0].aircraft).toBe(2);
+    expect(report.groups[0].loose).toEqual([]);
     const cos = report.groups[0].bases.find((row) => row.base.code === "COS");
     expect(cos?.ships.map((s) => s.id)).toEqual(["T-101", "T-910"]);
+    expect(typeCountText(cos?.ships ?? [])).toBe("1 VLAT · 1 LAT · 0 Scooper · 0 Air Attack · 0 Lead/ASM");
     expect(report.offRamp.map((s) => s.id)).toEqual([]);
+    expect(report.unassigned).toEqual([]);
     expect(report.daysOffCount).toBe(1);
     const text = formatTacReport(report, new Date("2026-09-23T16:00:00Z"), "4:00 PM");
     expect(text).toContain("ATV TACTICAL REPORT — ROCKY MOUNTAIN (RMCC)");
-    expect(text).toContain("Colorado Springs\tCOS\tJan 12 – Oct 15, 2026\tOPEN\tT-101\tN612AX");
-    expect(text).toContain("T-910\tN17085\tC-130\tAt Colorado Springs\tDay off");
-    expect(text).toContain("Denver\tDEN\t\tNO MAP\t");
+    expect(text).toContain("Colorado Springs\tCOS\tJan 12 – Oct 15, 2026\tOPEN\t1 VLAT · 1 LAT · 0 Scooper · 0 Air Attack · 0 Lead/ASM");
+    expect(text).toContain("\tT-101\tOn MAP");
+    expect(text).toContain("\tT-910\tDay off");
+    expect(text).toContain("Denver\tDEN\t\tNO MAP\t0 VLAT · 0 LAT · 0 Scooper · 0 Air Attack · 0 Lead/ASM");
     expect(text).not.toContain("Billings");
     expect(text).not.toContain("T-01");
     expect(text).not.toContain("T-40");
@@ -357,16 +371,22 @@ describe("tactical report", () => {
 
   it("rolls every region into the national report and keeps off-ramp ships", () => {
     const report = buildTacReport("national", bases, ships);
-    expect(report.groups.map((g) => g.gacc)).toEqual(["NRCC", "RMCC"]);
+    expect(report.groups.map((g) => g.gacc)).toEqual(["RMCC", "NRCC"]);
+    expect(report.groups[0].aircraft).toBe(2);
+    expect(report.groups[1].aircraft).toBe(1);
+    expect(report.groups[1].loose.map((s) => s.id)).toEqual(["T-01"]);
     expect(report.shipCount).toBe(4);
     expect(report.daysOffCount).toBe(2);
     expect(report.offRamp.map((s) => s.id)).toEqual(["T-01", "T-40"]);
+    expect(report.unassigned.map((s) => s.id)).toEqual(["T-40"]);
     const text = formatTacReport(report, new Date("2026-09-23T16:00:00Z"), null);
     expect(text).toContain("ATV TACTICAL REPORT — NATIONAL");
-    expect(text).toContain("Northern Rockies\tBillings\tBIL\tMay 1 – Aug 31, 2026\tCLOSED");
-    expect(text).toContain("Not on a ramp");
-    expect(text).toContain("T-01\tN473NA\tBAe 146-200\tAirborne · nearest BIL 40 NM\tOn MAP");
-    expect(text).toContain("T-40\tN470NA\tBAe 146-200\tNo signal\tDay off");
+    expect(text.indexOf("Rocky Mountain — 2 aircraft")).toBeLessThan(text.indexOf("Northern Rockies — 1 aircraft"));
+    expect(text).toContain("Billings\tBIL\tMay 1 – Aug 31, 2026\tCLOSED\t0 VLAT · 0 LAT · 0 Scooper · 0 Air Attack · 0 Lead/ASM");
+    expect(text).toContain("Not at a base");
+    expect(text).toContain("\tT-01\tBIL");
+    expect(text).toContain("Not in a region");
+    expect(text).toContain("\tT-40\t\tDay off");
     expect(text).toContain("no ADS-B snapshot yet");
   });
 
