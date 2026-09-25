@@ -14,6 +14,7 @@ import {
   parseRoster,
   replaceAll,
   tailError,
+  westLon,
 } from "./lib/roster";
 import { ETE_ALLOW_MIN, ETE_MODELS, ETE_SRC } from "./lib/ete";
 import {
@@ -890,6 +891,7 @@ function drawMap(finderResults: RankedBase[] | null) {
     L.circleMarker([r.b.la, r.b.lo], { radius: 11, color: "#DD4A26", weight: 2.5, fill: false }).addTo(gHl);
   }
   for (const b of B) {
+    if (!Number.isFinite(b.la) || !Number.isFinite(b.lo)) continue;
     const bst = sunAt(b.la, b.lo);
     const mb = mapBits(b);
     let fill = b.v ? "#20558A" : "#8C99A4";
@@ -1723,7 +1725,7 @@ function readBase(keepEmpty = false): { base: Base } | { error: string } {
     c: fieldVal("c").toUpperCase(),
     g: fieldVal("g"),
     la: Number(fieldVal("la")),
-    lo: Number(fieldVal("lo")),
+    lo: westLon(Number(fieldVal("lo"))),
     el: Number(fieldVal("el")),
     v: fieldOn("v"),
     l: fieldOn("l"),
@@ -1787,6 +1789,7 @@ function edFormHTML(): string {
   if (edKind === "fleet") {
     const t = edDraft as Tail;
     return `<form class="edform" id="edRecord">
+      <div id="edErr" class="ederr"></div>
       <div class="edsec"><h3>On the board</h3><div class="edgrid">
         ${input("id", "Tanker number", t.id)}
         ${input("r", "N-number", t.r)}
@@ -1806,7 +1809,6 @@ function edFormHTML(): string {
         <div class="ednote" style="margin-top:8px">Days off</div>
         <div class="chips" id="edDow">${dowChips(t)}</div>
       </div>
-      <div id="edErr" class="ederr"></div>
       <div class="sharebar"><button type="button" id="edSave">Save</button>${edNew ? "" : `<button type="button" id="edRemove">Remove</button>`}</div>
     </form>`;
   }
@@ -1821,12 +1823,13 @@ function edFormHTML(): string {
     ["bf", "FAA coordinates", b.bf, "Shown as a tag when the point was backfilled from FAA data."],
   ];
   return `<form class="edform" id="edRecord">
+    <div id="edErr" class="ederr"></div>
     <div class="edsec"><h3>Name and place</h3><div class="edgrid">
       ${input("n", "Name", b.n, "", true)}
       ${input("c", "Code", b.c)}
       <label>Region<br><select data-f="g">${GACCS.map((g) => `<option value="${g.code}"${b.g === g.code ? " selected" : ""}>${esc(g.name)}</option>`).join("")}</select></label>
-      ${input("la", "Latitude", String(b.la), note("Used for the map and distance. Not printed on the card."))}
-      ${input("lo", "Longitude", String(b.lo), note("West is negative."))}
+      ${input("la", "Latitude", Number.isFinite(b.la) ? String(b.la) : "", note("Used for the map and distance. Not printed on the card."))}
+      ${input("lo", "Longitude", Number.isFinite(b.lo) ? String(b.lo) : "", note("West can be typed without a minus sign."))}
       ${input("el", "Elevation, ft", String(b.el))}
     </div></div>
     <div class="edsec"><h3>What the base can do</h3><div class="edchecks">${checks.map(([name, label, on, hint]) => `<label class="edcheck"><input type="checkbox" data-f="${name}"${on ? " checked" : ""}>${label}<br><span class="ednote">${hint}</span></label>`).join("")}</div></div>
@@ -1845,23 +1848,27 @@ function edFormHTML(): string {
       <div id="edMaps">${mapRows(b.mp)}</div>
       <button type="button" data-mpadd>Add MAP window</button>
     </div>
-    <div id="edErr" class="ederr"></div>
     <div class="sharebar"><button type="button" id="edSave">Save</button>${edNew ? "" : `<button type="button" id="edRemove">Remove</button>`}</div>
   </form>`;
 }
 
-function saveEditor() {
+function showEdErr(msg: string) {
   const errEl = document.getElementById("edErr");
+  if (errEl) errEl.textContent = msg;
+  edToast(msg);
+}
+
+function saveEditor() {
   if (edKind === "fleet") {
     const read = readTail();
     if ("error" in read) {
-      if (errEl) errEl.textContent = read.error;
+      showEdErr(read.error);
       return;
     }
     const others = F.filter((t) => edNew || t.id !== edKey);
     const err = tailError(read.tail, others);
     if (err) {
-      if (errEl) errEl.textContent = err;
+      showEdErr(err);
       return;
     }
     if (edNew) F.push(read.tail);
@@ -1871,16 +1878,17 @@ function saveEditor() {
       else F.push(read.tail);
     }
     edKey = read.tail.id;
+    edDraft = structuredClone(read.tail);
   } else {
     const read = readBase();
     if ("error" in read) {
-      if (errEl) errEl.textContent = read.error;
+      showEdErr(read.error);
       return;
     }
     const others = B.filter((b) => edNew || b.c !== edKey);
     const err = baseError(read.base, others);
     if (err) {
-      if (errEl) errEl.textContent = err;
+      showEdErr(err);
       return;
     }
     if (edNew) B.push(read.base);
@@ -1890,8 +1898,10 @@ function saveEditor() {
       else B.push(read.base);
     }
     edKey = read.base.c;
+    edDraft = structuredClone(read.base);
   }
   edNew = false;
+  edQuery = "";
   persistRoster();
   edToast("Saved. The rest of the tool is using this roster.");
   render();
@@ -2153,6 +2163,7 @@ function setModeUI() {
   $("stat").style.display = ops ? "" : "none";
   $("list").style.display = ops ? "" : "none";
   setTacChips();
+  if (map && ops) window.setTimeout(() => map?.invalidateSize(), 0);
 }
 
 function toast(msg: string) {

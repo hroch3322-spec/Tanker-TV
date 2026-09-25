@@ -29,8 +29,8 @@ export function blankBase(): Base {
     n: "",
     c: "",
     g: "NWCC",
-    la: 0,
-    lo: 0,
+    la: Number.NaN,
+    lo: Number.NaN,
     el: 0,
     v: false,
     l: true,
@@ -78,14 +78,20 @@ export function baseError(b: Base, others: Base[]): string | null {
   if (!/^[A-Z0-9]{3,4}$/.test(code)) return "Code is the 3 or 4 letter airport identifier.";
   if (others.some((o) => o.c.trim().toUpperCase() === code)) return `${code} is already on the roster.`;
   if (!isGacc(b.g)) return "Pick a region.";
-  if (!Number.isFinite(b.la) || b.la < 18 || b.la > 72) return "Latitude looks outside the US roster.";
-  if (!Number.isFinite(b.lo) || b.lo < -170 || b.lo > -66) return "Longitude looks outside the US roster.";
+  if (!Number.isFinite(b.la) || b.la < 18 || b.la > 72) return "Enter a latitude between 18 and 72.";
+  if (!Number.isFinite(b.lo) || b.lo < -170 || b.lo > -66) return "Enter a longitude. A west longitude can be typed without a minus sign.";
   if (!Number.isFinite(b.el)) return "Elevation must be a number.";
   for (const range of b.mp ?? []) {
     if (!iso(range[0]) || !iso(range[1])) return "Each MAP window needs a start and end date.";
     if (range[0] > range[1]) return "A MAP window ends before it starts.";
   }
   return null;
+}
+
+/** US bases are west of Greenwich. A positive longitude is treated as west. */
+export function westLon(lo: number): number {
+  if (Number.isFinite(lo) && lo > 0 && lo <= 180) return -lo;
+  return lo;
 }
 
 export function matchTail(q: string, t: Tail): boolean {

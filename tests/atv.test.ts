@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { airportAt } from "../src/lib/airports";
-import { baseError, blankBase, blankTail, matchBase, matchTail, parseRoster, tailError } from "../src/lib/roster";
+import { baseError, blankBase, blankTail, matchBase, matchTail, parseRoster, tailError, westLon } from "../src/lib/roster";
 import { rankingBriefing, parseShareQuery, shareQuery } from "../src/lib/briefing";
 import { buildTacReport, formatTacReport, typeCountText, unknownGaccs, type TacBaseRow, type TacShip } from "../src/lib/tac";
 import { eteMinutes, ETE_MODELS } from "../src/lib/ete";
@@ -301,6 +301,12 @@ describe("roster editor", () => {
     base.la = 33.27;
     base.lo = -111.81;
     expect(baseError(base, [])).toBeNull();
+    expect(westLon(111.81)).toBe(-111.81);
+    expect(westLon(-111.81)).toBe(-111.81);
+    const unnamed = blankBase();
+    unnamed.n = "Test";
+    unnamed.c = "TST";
+    expect(baseError(unnamed, [])).toMatch(/latitude/);
     expect(baseError({ ...base, c: "CHD" }, [{ ...base, c: "CHD" }])).toMatch(/already/);
     expect(matchBase("chd", { ...base, c: "CHD" })).toBe(true);
     expect(matchTail("900", { ...blankTail(), id: "T-900" })).toBe(true);
