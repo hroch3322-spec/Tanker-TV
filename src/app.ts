@@ -2321,6 +2321,7 @@ function setTacChips() {
 }
 
 function setModeUI() {
+  document.body.dataset.mode = mode;
   const ops = mode !== "editor";
   $("mFinder").classList.toggle("on", mode === "finder");
   $("mFleet").classList.toggle("on", mode === "fleet");
@@ -2724,6 +2725,13 @@ function bind() {
   $("tacRefresh").onclick = () => refresh();
   window.addEventListener("online", () => {
     if (mode === "fleet") refresh();
+  });
+  let mapResizeTimer = 0;
+  window.addEventListener("resize", () => {
+    window.clearTimeout(mapResizeTimer);
+    mapResizeTimer = window.setTimeout(() => {
+      if (map && document.body.dataset.mode !== "editor") map.invalidateSize();
+    }, 150);
   });
 }
 
