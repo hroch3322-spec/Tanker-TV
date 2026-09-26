@@ -265,6 +265,7 @@ footer{margin-top:16px;font-size:11.5px;color:var(--muted);line-height:1.5}
 .edgrid input,.edgrid select,.edgrid textarea{font:14px var(--mono);padding:7px 8px;border:1.5px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);width:100%}
 .ednote{font-weight:600;color:var(--muted);font-size:11px}
 .edchecks{display:flex;flex-wrap:wrap;gap:8px 14px}
+[hidden]{display:none !important}
 .edcheck{display:flex;gap:6px;align-items:center}
 .mprow{display:flex;gap:6px;align-items:center;margin-bottom:6px}
 .mprow input{flex:1}
