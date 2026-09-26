@@ -63,13 +63,6 @@ function weekdayName(iso: string): string {
   return WEEKDAYS[new Date(Date.UTC(p.y, p.m - 1, p.d, 12)).getUTCDay()];
 }
 
-function dayDiff(a: string, b: string): number {
-  const pa = ymdParts(a);
-  const pb = ymdParts(b);
-  if (!pa || !pb) return NaN;
-  return Math.round((Date.UTC(pb.y, pb.m - 1, pb.d) - Date.UTC(pa.y, pa.m - 1, pa.d)) / 86400000);
-}
-
 export function mapWindow(h: MapCal): { open: string; close: string } | null {
   if (!h.mp || !h.mp.length) return null;
   return { open: h.mp[0][0], close: h.mp[h.mp.length - 1][1] };
@@ -98,33 +91,16 @@ export function mapDatesLabel(h: MapCal): string | null {
   return `${open} – ${close}`;
 }
 
-/** Collapse weekly rest days (e.g. every Wednesday) into a short label. */
-export function compactDaysOff(dates: string[]): string {
-  const runs: { start: string; end: string; n: number; wd: string }[] = [];
-  for (const d of dates) {
-    const wd = weekdayName(d);
-    const last = runs[runs.length - 1];
-    if (last && last.wd === wd && dayDiff(last.end, d) === 7) {
-      last.end = d;
-      last.n++;
-    } else {
-      runs.push({ start: d, end: d, n: 1, wd });
-    }
-  }
-  return runs
-    .map((r) => {
-      const sameYear = r.start.slice(0, 4) === r.end.slice(0, 4);
-      if (r.n === 1) return fmtMapDay(r.start, true);
-      if (r.n === 2) return `${fmtMapDay(r.start)}, ${fmtMapDay(r.end, true)}`;
-      return `${r.wd}s, ${fmtMapDay(r.start, !sameYear)} – ${fmtMapDay(r.end, true)}`;
-    })
-    .join("; ");
-}
-
+/** Weekday names only, in the order those days first occur. Stored dates stay in `do`. */
 export function daysOffLabel(h: MapCal): string | null {
   if (h.do == null) return null;
   if (!h.do.length) return "no days off listed";
-  return compactDaysOff(h.do);
+  const seen: string[] = [];
+  for (const d of [...h.do].sort()) {
+    const wd = weekdayName(d);
+    if (wd && !seen.includes(wd)) seen.push(wd);
+  }
+  return seen.length ? seen.join(", ") : "no days off listed";
 }
 
 export function mapClosedNote(h: MapCal, when: Date = new Date(), tz?: string): string | null {
