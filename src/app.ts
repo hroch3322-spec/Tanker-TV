@@ -702,7 +702,7 @@ function acIcon(col: string, rot: number, sel: boolean, stale: boolean | "dim", 
     className: "acsil",
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
-    html: `<div class="acil" style="opacity:${op};width:${size}px;height:${size}px">${sel ? '<span class="acsel"></span>' : ""}${body}</div>`,
+    html: `<div class="acil" style="opacity:${op};width:${size}px;height:${size}px">${body}${sel ? '<span class="acsel"></span>' : ""}</div>`,
   });
 }
 
