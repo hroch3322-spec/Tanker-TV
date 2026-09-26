@@ -2,7 +2,7 @@
 
 Branch: `cursor/combined-atv-view-443c` (tracks origin). Base: `main`. Draft PR #4: https://cursor.com/codebase/justin-hroch-dev/atv-tool/pull/4. Do not merge unless Justin asks.
 
-`npm test` is 44 passing. `npx tsc --noEmit` is clean.
+`npm test` is 46 passing. `npx tsc --noEmit` is clean.
 
 ## Goal
 
@@ -19,7 +19,7 @@ Do not send Justin to `http://127.0.0.1:43147`. Cursor's port forward never atta
 - Combined fleet types/MAP, Tac Report, and time/azimuth fixes onto this branch. Open/closed and day-off come from each base or ship's 2026 MAP (`onMap`, `isDayOff` in `src/lib/mapdates.ts`). No user open/closed switch.
 - Tac Report (`src/lib/tac.ts`, `renderTac` in `src/app.ts`): regions then bases, most aircraft to least. Each base shows VLAT, LAT, Scooper, Air Attack, Lead/ASM counts. `+` expands tanker number and duty. Ships in the region but not on a ramp sit at the bottom with the tanker number and the airport they are on. Ships with no region sit under "Not in a region".
 - Off-base airport code is the FAA local code within 3 NM (`airportAt` in `src/lib/airports.ts`, catalog `src/data/airports.json`), not the nearest airtanker base. Region (GACC) still comes from the nearest tanker base.
-- Tac map: in-scope open bases green `#2E7D4F` radius 7, closed red `#9C1B0F` radius 5, no MAP gray radius 3, out of scope faded radius 2. Ramp aircraft are tanker-number labels (`.tnlbl`). Airborne aircraft stay triangles.
+- Tac map: in-scope open bases green `#2E7D4F` radius 7, closed red `#9C1B0F` radius 5, no MAP gray radius 3, out of scope faded radius 2. Ramp aircraft are tanker-number labels (`.tnlbl`). Airborne aircraft use the model silhouette.
 - Editor (`src/lib/roster.ts`, Editor tab): lookup, add, remove for every aircraft and base field, including ones the board does not print (ADS-B hex, gallons, lat/lon, HR flag). Saves the full roster in `localStorage` key `atv_roster`. Reset restores the bundled JSON clones taken at startup (`BUNDLED_B`, `BUNDLED_F`). Self-test runs on the bundled data before that overlay loads.
 - Days off in the editor are Sun–Sat chips, or **7 day staffing** (no days off). Chosen weekdays are expanded to every matching date inside the MAP (`daysOffFromWeekdays`). 7 day staffing omits `do`.
 - New-base save keeps the saved record on screen (`edDraft` is set to what was saved, search is cleared). A west longitude typed without a minus is stored negative (`westLon`). Blank lat/lon are NaN, not 0. Validation errors show at the top of the form and in the toast.
@@ -52,7 +52,9 @@ Desktop reload of the running v16 server. Nothing was saved.
 
 This VM booted a snapshot of `main`. `GET /api/health` was `"version":"15.0.0"` and `"fleet":39`. That listen PID was killed and `npm run dev` was started in tmux `atv-dev`. Health is now `"version":"16.0.0"` and `"fleet":89`. `npm test` is 44 passing. `npx tsc --noEmit` is clean. Desktop reload: Fleet Board chips All 106, LAT 35, VLAT 4, Scooper 7, Leads/ASMs 33, Air Attacks 27, Custom 0. Base Finder shows the fire box, Rank, and Hayden Pass (17 of 67). The wide window keeps the list on the left and the map on the right. Nothing was saved. No product code changed.
 
-Desktop after the finder-map change: the Base Finder legend includes the aircraft triangle key. A triangle tooltip read T-12, N476NA, BAe 146-200, airborne, with an ETA. Fleet Board tooltip read T-181, N989AC, DHC-8-400, at Abilene. An empty map click changed the fire coordinate, then Rank put Little Coop back. Nothing was saved.
+Desktop after the finder-map change: the Base Finder legend includes the aircraft color key. A marker tooltip read T-12, N476NA, BAe 146-200, airborne, with an ETA. Fleet Board tooltip read T-181, N989AC, DHC-8-400, at Abilene. An empty map click changed the fire coordinate, then Rank put Little Coop back. Nothing was saved.
+
+Desktop after the silhouette change: Base Finder zoomed over central Texas. T-12 (BAe 146-200) and T-169 (Avro RJ85) draw the four-engine jet. T-102 (MD-87) draws the jet with engines on the tail. T-181 (DHC-8-400) draws the long turboprop. L-45 (Leadplane) stays the plain chevron. Clicking T-12 put a dark ring around that icon. Fleet Board used the same shapes. Tac Report still printed tanker numbers on the ramp (Abilene showed T-102, T-107, T-12, and T-181 as text). An empty map click changed the fire coordinate, then Rank put Little Coop (36.2831, -94.6847) back. Nothing was saved.
 
 ## In progress
 
@@ -74,7 +76,8 @@ His browser roster overlay may already contain edits. Chandler was restored afte
 - MAFFS is `mf` on a LAT, not a fleet kind. The MAFFS ETE row (`ETE_MODELS` key `maffs`) always shows the Lead/ASM panel even though no roster tail matches that model.
 - Positive longitude is west (`westLon`). The rest of the app already accepts a west longitude without a minus.
 - The page is an 880px stack under 1100px: controls, then the map, then the list. At 1100px and wider the window is the width. Base Finder, Fleet Board, and Tac Report keep a 520–760px column on the left and a sticky map on the right. The map card fits the viewport so the Lower 48 / Alaska / COS buttons stay on screen. The Editor hides the map and uses the full width; its field grid is three columns. A window resize calls `map.invalidateSize()`.
-- Base Finder map draws every roster ship that has a position with the same triangle as the Fleet Board (`acIcon` in `drawMap`): red working a fire, blue at a base, amber airborne, gray no signal, purple on a day off. The tooltip and the selection ring match. Ships on a ramp stay triangles here. The Tac Report is still the view that prints the tanker number on the ramp. The Fleet Board type filter does not hide ships on the finder map, so the "ON RAMP" count and the triangles stay in step. ADS-B polls while Base Finder, Fleet Board, or Tac Report is open. A missed feed shows in `#finderErr`.
+- Base Finder map draws every roster ship that has a position. The Fleet Board type filter does not hide those ships, so the "ON RAMP" count and the markers stay in step. ADS-B polls while Base Finder, Fleet Board, or Tac Report is open. A missed feed shows in `#finderErr`.
+- Map markers are the model, from `src/lib/silhouettes.ts` (`keyFor` + `svg` inside `acIcon`). Color is still status: red working a fire, blue at a base, amber airborne, gray no signal, purple on a day off. The nose follows the track. A selected ship has a dark ring. Dim and stale ships are faded. Roster type strings map like this: DC-10-30 → DC-10, MD-87 → MD-87, BAe 146-200 and Avro RJ85 → the shared 146 planform, B737-300 → 737-300 (not the NG wing), C-130H and C-130Q → C-130, DHC-8-400 → Dash 8, CL-415 and CL-415EAF → CL-415, Twin Commander 690 → Commander 690. Leadplane and Air Attack stay the generic chevron. Those strings are roles, not airframes. Do not invent a King Air or Bronco for them. The Tac Report still prints the tanker number on the ramp.
 
 ## What did not work
 
