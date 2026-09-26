@@ -54,6 +54,7 @@ import { selfTest } from "./lib/selftest";
 import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
 import { DOW_SHORT, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "./lib/mapdates";
+import { keyFor, svg } from "./lib/silhouettes";
 
 const BUNDLED_B = structuredClone(basesJson) as Base[];
 const BUNDLED_F = structuredClone(fleetJson) as Tail[];
@@ -693,15 +694,15 @@ function tankerNumIcon(id: string, stack: number) {
     html: `<span>${esc(id)}</span>`,
   });
 }
-function acIcon(col: string, rot: number, sel: boolean, stale: boolean | "dim") {
+function acIcon(col: string, rot: number, sel: boolean, stale: boolean | "dim", type: string) {
+  const size = 36;
   const op = stale === "dim" ? 0.7 : stale ? 0.45 : 1;
+  const body = svg(keyFor(type), { color: col, heading: rot, size });
   return L.divIcon({
-    className: "",
-    iconSize: [26, 26],
-    iconAnchor: [13, 13],
-    html: `<svg class="acic" viewBox="-13 -13 26 26" width="26" height="26" style="opacity:${op}">
-     ${sel ? '<circle r="12" fill="none" stroke="#16232E" stroke-width="2"/>' : ""}
-     <g transform="rotate(${rot})"><path d="M0,-9 L6,8 L0,4.6 L-6,8 Z" fill="${col}" stroke="#fff" stroke-width="1.1"/></g></svg>`,
+    className: "acsil",
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+    html: `<div class="acil" style="opacity:${op};width:${size}px;height:${size}px">${sel ? '<span class="acsel"></span>' : ""}${body}</div>`,
   });
 }
 
@@ -988,7 +989,7 @@ function drawMap(finderResults: RankedBase[] | null) {
             (dst.lowConf ? " · low conf" : "")
         : "";
       const onRamp = mode === "tac" && st.c.code === "base" && !!st.c.base;
-      let icon = acIcon(col, rot, selHex === st.fl.h, st.c.persisted ? "dim" : st.c.stale || st.c.code === "nosig");
+      let icon = acIcon(col, rot, selHex === st.fl.h, st.c.persisted ? "dim" : st.c.stale || st.c.code === "nosig", st.fl.t);
       if (onRamp && st.c.base) {
         const n = rampStack.get(st.c.base.c) ?? 0;
         rampStack.set(st.c.base.c, n + 1);
@@ -1012,10 +1013,10 @@ function drawMap(finderResults: RankedBase[] | null) {
   }
   $("mapnote").innerHTML =
     mode === "finder"
-      ? '▲ aircraft (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;● <span style="color:var(--blue);font-weight:700">VLAT-capable</span> &nbsp;● <span style="color:#8C99A4;font-weight:700">LAT</span> &nbsp;✕ <span style="color:var(--fire);font-weight:700">fire position</span> — tap the map to set it; tap a base for its ramp.'
+      ? 'aircraft shape is the model (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;● <span style="color:var(--blue);font-weight:700">VLAT-capable</span> &nbsp;● <span style="color:#8C99A4;font-weight:700">LAT</span> &nbsp;✕ <span style="color:var(--fire);font-weight:700">fire position</span> — tap the map to set it; tap a base for its ramp.'
       : mode === "tac"
-        ? '● <span style="color:var(--ok);font-weight:700">open on MAP</span> &nbsp;● <span style="color:#9C1B0F;font-weight:700">closed on MAP</span> &nbsp;● gray no MAP. A tanker on a ramp is its number. ▲ is airborne, working a fire, or days off. Bases outside this report are faded.'
-        : '▲ aircraft (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;● base &nbsp;· all current wildfires (sized by acreage). Tap a base, aircraft, or fire. Use LAT / VLAT / Scooper / Leads / Air Attacks or Custom to hide the rest.';
+        ? '● <span style="color:var(--ok);font-weight:700">open on MAP</span> &nbsp;● <span style="color:#9C1B0F;font-weight:700">closed on MAP</span> &nbsp;● gray no MAP. A tanker on a ramp is its number. The aircraft shape is airborne, working a fire, or days off. Bases outside this report are faded.'
+        : 'aircraft shape is the model (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;● base &nbsp;· all current wildfires (sized by acreage). Tap a base, aircraft, or fire. Use LAT / VLAT / Scooper / Leads / Air Attacks or Custom to hide the rest.';
   $("mapnote").innerHTML += ` Fire names show when ${FIRE_LABEL_MAX} or fewer fires are in view.`;
   updateFireLabels();
   if (firePopupKey && firePopup && map.hasLayer(firePopup)) {

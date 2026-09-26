@@ -12,6 +12,7 @@ import { fmtETE, parsePos } from "../src/lib/parse";
 import { selfTest } from "../src/lib/selftest";
 import { filterFleet, kindOf, parseFilter, parseIds } from "../src/lib/fleetFilter";
 import { daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "../src/lib/mapdates";
+import { keyFor, svg } from "../src/lib/silhouettes";
 import { fmtClock, solarTimes } from "../src/lib/solar";
 import { BASE_TZ, tzFor } from "../src/lib/tz";
 import bases from "../src/data/bases.json";
@@ -568,6 +569,44 @@ describe("clock zone labels", () => {
 describe("esc", () => {
   it("neutralizes HTML in incident names", () => {
     expect(esc('<img src=x onerror=alert(1)>')).toBe("&lt;img src=x onerror=alert(1)>");
+  });
+});
+
+describe("aircraft silhouettes", () => {
+  it("maps every roster type to its planform", () => {
+    const expectKey: Record<string, string> = {
+      "DC-10-30": "DC10",
+      "MD-87": "MD87",
+      "BAe 146-200": "B46X",
+      "Avro RJ85": "B46X",
+      "B737-300": "B73C",
+      "C-130H": "C130",
+      "C-130Q": "C130",
+      "DHC-8-400": "DH8D",
+      "CL-415": "CL2T",
+      "CL-415EAF": "CL2T",
+      "Twin Commander 690": "AC90",
+      Leadplane: "GENERIC",
+      "Air Attack": "GENERIC",
+    };
+    const seen = new Set<string>();
+    for (const f of F) {
+      seen.add(f.t);
+      expect(keyFor(f.t), f.id + " " + f.t).toBe(expectKey[f.t]);
+    }
+    expect([...seen].sort()).toEqual(Object.keys(expectKey).sort());
+    expect(keyFor("AT-802 Fire Boss")).toBe("AT8F");
+    expect(keyFor("AT8T", { floats: true })).toBe("AT8F");
+    expect(keyFor("")).toBe("GENERIC");
+  });
+
+  it("draws a colored planform with the nose along the heading", () => {
+    const mark = svg("DC10", { color: "#DD4A26", heading: 90, size: 36 });
+    expect(mark).toContain('fill="#DD4A26"');
+    expect(mark).toContain("rotate(90.0)");
+    expect(mark).toContain('width="36"');
+    expect(mark).toContain('aria-label="McDonnell Douglas DC-10-30"');
+    expect(svg("nope")).toContain("Unknown type");
   });
 });
 
