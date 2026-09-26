@@ -52,6 +52,8 @@ Desktop reload of the running v16 server. Nothing was saved.
 
 This VM booted a snapshot of `main`. `GET /api/health` was `"version":"15.0.0"` and `"fleet":39`. That listen PID was killed and `npm run dev` was started in tmux `atv-dev`. Health is now `"version":"16.0.0"` and `"fleet":89`. `npm test` is 44 passing. `npx tsc --noEmit` is clean. Desktop reload: Fleet Board chips All 106, LAT 35, VLAT 4, Scooper 7, Leads/ASMs 33, Air Attacks 27, Custom 0. Base Finder shows the fire box, Rank, and Hayden Pass (17 of 67). The wide window keeps the list on the left and the map on the right. Nothing was saved. No product code changed.
 
+Desktop after the finder-map change: the Base Finder legend includes the aircraft triangle key. A triangle tooltip read T-12, N476NA, BAe 146-200, airborne, with an ETA. Fleet Board tooltip read T-181, N989AC, DHC-8-400, at Abilene. An empty map click changed the fire coordinate, then Rank put Little Coop back. Nothing was saved.
+
 ## In progress
 
 Nothing half-written. Justin has not entered cruise speeds or marked which leads are ASMs. Until `spd` is set, those ships show "no speed set" and are not ranked, so a real fire will often say no Lead/ASM is available. That is expected.
@@ -72,6 +74,7 @@ His browser roster overlay may already contain edits. Chandler was restored afte
 - MAFFS is `mf` on a LAT, not a fleet kind. The MAFFS ETE row (`ETE_MODELS` key `maffs`) always shows the Lead/ASM panel even though no roster tail matches that model.
 - Positive longitude is west (`westLon`). The rest of the app already accepts a west longitude without a minus.
 - The page is an 880px stack under 1100px: controls, then the map, then the list. At 1100px and wider the window is the width. Base Finder, Fleet Board, and Tac Report keep a 520–760px column on the left and a sticky map on the right. The map card fits the viewport so the Lower 48 / Alaska / COS buttons stay on screen. The Editor hides the map and uses the full width; its field grid is three columns. A window resize calls `map.invalidateSize()`.
+- Base Finder map draws every roster ship that has a position with the same triangle as the Fleet Board (`acIcon` in `drawMap`): red working a fire, blue at a base, amber airborne, gray no signal, purple on a day off. The tooltip and the selection ring match. Ships on a ramp stay triangles here. The Tac Report is still the view that prints the tanker number on the ramp. The Fleet Board type filter does not hide ships on the finder map, so the "ON RAMP" count and the triangles stay in step. ADS-B polls while Base Finder, Fleet Board, or Tac Report is open. A missed feed shows in `#finderErr`.
 
 ## What did not work
 
