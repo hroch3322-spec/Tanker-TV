@@ -45,6 +45,7 @@ Desktop reload of the running v16 server. Nothing was saved.
 - Editor, T-101 (LAT, MD-87): "Non-IA Rated Airtanker (Lead/ASM Required)" is visible. "AKTP on board (right seat)" appears only while that box is checked, then hides when it is cleared. Save was not clicked.
 - Bases lookup is present. No new base was saved.
 - Fleet Board days off, after `ce30a6a`: T-102 reads "Days off: Wednesday". T-01 reads "Days off: Tuesday, Monday". Neither line shows a month or year.
+- ETE, Austin to a point at Kinston: MD-87 and DC-10 show "Aerial supervision needs to be on scene when drop is made." B-737 arrives earlier and does not. The closest-supervision box said no platform had a position, because the live feed had no Air Attack, Lead, ASM, or HLCO fix.
 
 ## In progress
 
