@@ -46,6 +46,7 @@ Desktop reload of the running v16 server. Nothing was saved.
 - Bases lookup is present. No new base was saved.
 - Fleet Board days off, after `ce30a6a`: T-102 reads "Days off: Wednesday". T-01 reads "Days off: Tuesday, Monday". Neither line shows a month or year.
 - ETE, Austin to a point at Kinston: MD-87 and DC-10 show "Aerial supervision needs to be on scene when drop is made." B-737 arrives earlier and does not. The closest-supervision box said no platform had a position, because the live feed had no Air Attack, Lead, ASM, or HLCO fix.
+- Wide window (1440): Base Finder, Fleet Board, and Tac Report put the working column on the left and the map on the right. The Editor has no map and spans the window. Narrow window (390): fire box, then map, then the list.
 
 ## In progress
 
@@ -66,6 +67,7 @@ His browser roster overlay may already contain edits. Chandler was restored afte
 - Sunset aerial supervision (`src/lib/aerial.ts`) is separate from the VLAT/MAFFS/Non-IA Lead/ASM panel. It shows on a loaded ETE row when that model's arrival is from 30 minutes before sunset through pumpkin (civil end in Alaska). The line is "Aerial supervision needs to be on scene when drop is made." Under it, the two closest Air Attack, Lead, ASM, or HLCO ships that have a position, with location and ETE to the fire. Closest means great-circle distance. HLCO is a type or tanker number containing HLCO, or `role: "hlco"`. None are on the roster today. ETE uses live groundspeed above 60 kt when airborne, otherwise cruise `spd` plus startup on the ground. No speed means "ETE — no speed set". Do not invent cruise speeds for these ships. The 10-minute allowance is not added.
 - MAFFS is `mf` on a LAT, not a fleet kind. The MAFFS ETE row (`ETE_MODELS` key `maffs`) always shows the Lead/ASM panel even though no roster tail matches that model.
 - Positive longitude is west (`westLon`). The rest of the app already accepts a west longitude without a minus.
+- The page is an 880px stack under 1100px: controls, then the map, then the list. At 1100px and wider the window is the width. Base Finder, Fleet Board, and Tac Report keep a 520–760px column on the left and a sticky map on the right. The map card fits the viewport so the Lower 48 / Alaska / COS buttons stay on screen. The Editor hides the map and uses the full width; its field grid is three columns. A window resize calls `map.invalidateSize()`.
 
 ## What did not work
 
