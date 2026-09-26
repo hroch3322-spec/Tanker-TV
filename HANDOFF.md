@@ -2,7 +2,7 @@
 
 Branch: `cursor/combined-atv-view-443c` (tracks origin). Base: `main`. Draft PR #4: https://cursor.com/codebase/justin-hroch-dev/atv-tool/pull/4. Do not merge unless Justin asks.
 
-Code commit: `3e9915a`. This note was updated 2026-09-26 after a Desktop check of that code. `npm test` is 41 passing. `npx tsc --noEmit` is clean. No product code changed in that check.
+Code commit: `ce30a6a`. `npm test` is 41 passing. `npx tsc --noEmit` is clean.
 
 ## Goal
 
@@ -44,6 +44,7 @@ Desktop reload of the running v16 server. Nothing was saved.
 - Editor, T-910 (VLAT, DC-10): the note "Lead/ASM is required for every VLAT drop. The Non-IA toggles stay off." The Non-IA checkbox is not on that form.
 - Editor, T-101 (LAT, MD-87): "Non-IA Rated Airtanker (Lead/ASM Required)" is visible. "AKTP on board (right seat)" appears only while that box is checked, then hides when it is cleared. Save was not clicked.
 - Bases lookup is present. No new base was saved.
+- Fleet Board days off, after `ce30a6a`: T-102 reads "Days off: Wednesday". T-01 reads "Days off: Tuesday, Monday". Neither line shows a month or year.
 
 ## In progress
 
