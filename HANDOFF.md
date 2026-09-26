@@ -48,6 +48,10 @@ Desktop reload of the running v16 server. Nothing was saved.
 - ETE, Austin to a point at Kinston: MD-87 and DC-10 show "Aerial supervision needs to be on scene when drop is made." B-737 arrives earlier and does not. The closest-supervision box said no platform had a position, because the live feed had no Air Attack, Lead, ASM, or HLCO fix.
 - Wide window (1440): Base Finder, Fleet Board, and Tac Report put the working column on the left and the map on the right. The Editor has no map and spans the window. Narrow window (390): fire box, then map, then the list.
 
+### Fresh agent, same day
+
+This VM booted a snapshot of `main`. `GET /api/health` was `"version":"15.0.0"` and `"fleet":39`. That listen PID was killed and `npm run dev` was started in tmux `atv-dev`. Health is now `"version":"16.0.0"` and `"fleet":89`. `npm test` is 44 passing. `npx tsc --noEmit` is clean. Desktop reload: Fleet Board chips All 106, LAT 35, VLAT 4, Scooper 7, Leads/ASMs 33, Air Attacks 27, Custom 0. Base Finder shows the fire box, Rank, and Hayden Pass (17 of 67). The wide window keeps the list on the left and the map on the right. Nothing was saved. No product code changed.
+
 ## In progress
 
 Nothing half-written. Justin has not entered cruise speeds or marked which leads are ASMs. Until `spd` is set, those ships show "no speed set" and are not ranked, so a real fire will often say no Lead/ASM is available. That is expected.
