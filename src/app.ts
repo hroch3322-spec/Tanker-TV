@@ -949,9 +949,9 @@ function drawMap(finderResults: RankedBase[] | null) {
       if (selBase) $("deckPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
     });
   }
-  if (mode === "fleet" || mode === "tac") {
+  if (mode === "fleet" || mode === "tac" || mode === "finder") {
     const rampStack = new Map<string, number>();
-    for (const st of mode === "tac" ? fleetStates() : shownStates()) {
+    for (const st of mode === "fleet" ? shownStates() : fleetStates()) {
       const a = st.a;
       if (!a || a.lat == null || a.lon == null) continue;
       const off = isDayOff(st.fl, new Date(), a.lat != null && a.lon != null ? zone(a.lat, a.lon) : undefined);
@@ -1012,7 +1012,7 @@ function drawMap(finderResults: RankedBase[] | null) {
   }
   $("mapnote").innerHTML =
     mode === "finder"
-      ? '● <span style="color:var(--blue);font-weight:700">VLAT-capable</span> &nbsp;● <span style="color:#8C99A4;font-weight:700">LAT</span> &nbsp;✕ <span style="color:var(--fire);font-weight:700">fire position</span> — tap the map to set it; tap a base for its ramp.'
+      ? '▲ aircraft (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;● <span style="color:var(--blue);font-weight:700">VLAT-capable</span> &nbsp;● <span style="color:#8C99A4;font-weight:700">LAT</span> &nbsp;✕ <span style="color:var(--fire);font-weight:700">fire position</span> — tap the map to set it; tap a base for its ramp.'
       : mode === "tac"
         ? '● <span style="color:var(--ok);font-weight:700">open on MAP</span> &nbsp;● <span style="color:#9C1B0F;font-weight:700">closed on MAP</span> &nbsp;● gray no MAP. A tanker on a ramp is its number. ▲ is airborne, working a fire, or days off. Bases outside this report are faded.'
         : '▲ aircraft (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;● base &nbsp;· all current wildfires (sized by acreage). Tap a base, aircraft, or fire. Use LAT / VLAT / Scooper / Leads / Air Attacks or Custom to hide the rest.';
@@ -1254,6 +1254,7 @@ function renderFinder() {
   const pool = filteredBases();
   const stat = $("stat"),
     list = $("list");
+  $("finderErr").innerHTML = lastFeedMsg;
   if (!fire) {
     lastRanked = [];
     stat.innerHTML = `<b>${pool.length}</b> of ${B.length} bases match filters — set a position to rank them.`;
@@ -2407,9 +2408,9 @@ function startFleetPoll() {
   if (!timer) {
     refresh();
     timer = setInterval(() => {
-      if ((mode === "fleet" || mode === "tac") && !document.hidden) refresh();
+      if (mode !== "editor" && !document.hidden) refresh();
     }, 30000);
-  } else if (mode === "fleet" || mode === "tac") {
+  } else if (mode !== "editor") {
     refresh();
   }
 }
@@ -2426,6 +2427,7 @@ function bind() {
     setModeUI();
     if (map) map.closePopup();
     render();
+    startFleetPoll();
   };
   $("mFleet").onclick = () => {
     mode = "fleet";
@@ -2724,7 +2726,7 @@ function bind() {
   };
   $("tacRefresh").onclick = () => refresh();
   window.addEventListener("online", () => {
-    if (mode === "fleet") refresh();
+    if (mode !== "editor") refresh();
   });
   let mapResizeTimer = 0;
   window.addEventListener("resize", () => {
@@ -2745,5 +2747,5 @@ export function boot() {
   render();
   if (fire && mapReady && map) map.setView(fire, 7);
   pollFires().then(() => render());
-  if (mode === "fleet" || mode === "tac") startFleetPoll();
+  if (mode !== "editor") startFleetPoll();
 }
