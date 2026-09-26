@@ -36,6 +36,18 @@ export type Tail = {
   g: number;
   v: boolean;
   k: FleetKind;
+  /** Non-IA rated airtanker: a Leadplane or ASM must be on scene before this ship. */
+  nia?: boolean;
+  /** Carded airtanker training pilot in the right seat. Clears the Non-IA requirement only. */
+  aktp?: boolean;
+  /** MAFFS tanker. Lead/ASM is required for every drop except a jettison area. */
+  mf?: boolean;
+  /** Leadplane or ASM. Only set when k is lead. Air Attack never counts as either. */
+  role?: "leadplane" | "asm";
+  /** Cruise speed, knots TAS. Required for a Leadplane or ASM ETE. */
+  spd?: number;
+  /** Minutes from start request to airborne. Added when the Lead/ASM is still on the ground. */
+  su?: number;
   /** 2026 MAP window from the Fixed Wing Daily Report Airtanker/Scooper Status (YYYY-MM-DD). */
   mp?: [string, string][];
   /** Scheduled days off (DO) on that MAP, YYYY-MM-DD. */

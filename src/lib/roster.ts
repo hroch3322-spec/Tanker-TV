@@ -62,6 +62,11 @@ export function tailError(t: Tail, others: Tail[]): string | null {
   if (t.h && !/^[0-9a-f]{6}$/i.test(t.h)) return "ADS-B hex must be 6 hex characters, or blank.";
   if (!KINDS.includes(t.k)) return "Pick a kind.";
   if (!Number.isFinite(t.g) || t.g < 0) return "Gallons must be a number, zero or more.";
+  if (t.k === "lead") {
+    if (t.role !== "leadplane" && t.role !== "asm") return "Pick Leadplane or ASM.";
+    if (t.spd == null || !(t.spd > 0)) return "Enter a cruise speed in knots.";
+    if (t.su != null && (!Number.isFinite(t.su) || t.su < 0)) return "Startup time must be zero or more minutes.";
+  }
   for (const range of t.mp ?? []) {
     if (!iso(range[0]) || !iso(range[1])) return "Each MAP window needs a start and end date.";
     if (range[0] > range[1]) return "A MAP window ends before it starts.";
@@ -97,7 +102,8 @@ export function westLon(lo: number): number {
 export function matchTail(q: string, t: Tail): boolean {
   const s = q.trim().toLowerCase();
   if (!s) return true;
-  return [t.id, t.r, t.h, t.t, t.o, t.k].join(" ").toLowerCase().includes(s);
+  const role = t.role === "asm" ? "asm" : t.k === "lead" ? "leadplane" : "";
+  return [t.id, t.r, t.h, t.t, t.o, t.k, role].join(" ").toLowerCase().includes(s);
 }
 
 export function matchBase(q: string, b: Base): boolean {

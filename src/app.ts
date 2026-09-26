@@ -18,6 +18,19 @@ import {
 } from "./lib/roster";
 import { ETE_ALLOW_MIN, ETE_MODELS, ETE_SRC } from "./lib/ete";
 import {
+  CANNOT_DROP,
+  HOLD_TEXT,
+  LEAD_LABEL,
+  LEAD_TIP,
+  aktpClears,
+  fmtHM,
+  leadNeed,
+  leadRole,
+  rankLeadAsm,
+  type LeadFix,
+  type LeadNeed,
+} from "./lib/leadAsm";
+import {
   FLEET_FILTERS,
   KIND_GROUP,
   KIND_LABEL,
@@ -982,7 +995,7 @@ function drawMap(finderResults: RankedBase[] | null) {
       }
       const m = L.marker([a.lat, a.lon], { icon })
         .bindTooltip(
-          `${st.fl.id} · ${st.fl.r} · ${esc(st.fl.t)}<br>${esc(st.c.label)}${off ? "<br><b>DAYS OFF</b>" : ""}${st.c.persisted ? " · shut down, last seen " + fmtAge(a.age) + " ago" : " · " + alt + (typeof a.gs === "number" ? " · " + Math.round(a.gs) + " kt" : "")}${dstTxt}`,
+          `${st.fl.id} · ${st.fl.r} · ${esc(st.fl.t)}<br>${esc(st.c.label)}${off ? "<br><b>DAYS OFF</b>" : ""}${leadNeed(st.fl) ? "<br><b>" + esc(LEAD_LABEL[leadNeed(st.fl)!]) + "</b>" : ""}${st.c.persisted ? " · shut down, last seen " + fmtAge(a.age) + " ago" : " · " + alt + (typeof a.gs === "number" ? " · " + Math.round(a.gs) + " kt" : "")}${dstTxt}`,
         )
         .addTo(gAc);
       m.on("click", (e) => {
@@ -1129,7 +1142,7 @@ function deckHTML() {
     ${b.rt ? `<div class="rt">Retardant: <b>${esc(b.rt)}</b></div>` : ""}
     <div class="meta">${b.rf ? "Ramp " + b.rf + " · " : ""}Dispatch: ${esc(b.d || "—")}</div>
     <div class="deck"><h4>${lastUpdate ? onDeck.length + " ON RAMP · " : ""}ADS-B ${lastUpdate ? "as of " + new Date(lastUpdate).toLocaleTimeString() : "(no data yet — open Fleet Board or press Refresh)"}</h4>
-    <div class="dl">${onDeck.length ? onDeck.map((s) => `<div>${s.fl.id} · ${s.fl.r} · ${esc(s.fl.t)} · ${s.fl.g.toLocaleString()} gal ${s.c.persisted ? "· shut down, last seen " + fmtAge(s.a!.age) + " ago" : s.c.stale ? "(stale " + fmtAge(s.a!.age) + ")" : ""}</div>`).join("") : "<div>None seen on this ramp. Aircraft that shut down while this board was tracking them are held here automatically — but tankers parked before the board ever saw them will not appear.</div>"}
+    <div class="dl">${onDeck.length ? onDeck.map((s) => `<div>${s.fl.id} · ${s.fl.r} · ${esc(s.fl.t)} · ${s.fl.g.toLocaleString()} gal ${s.c.persisted ? "· shut down, last seen " + fmtAge(s.a!.age) + " ago" : s.c.stale ? "(stale " + fmtAge(s.a!.age) + ")" : ""}${leadFlagHTML(s.fl)}</div>`).join("") : "<div>None seen on this ramp. Aircraft that shut down while this board was tracking them are held here automatically — but tankers parked before the board ever saw them will not appear.</div>"}
     ${inbound.length ? '<div style="margin-top:6px">Possibly inbound: ' + inbound.sort((a, b) => a.d - b.d).map((i) => `${i.st.fl.id} (${Math.round(i.d)} NM${i.eta != null ? ", ETA " + i.eta + " min" : ""})`).join(", ") + "</div>" : ""}</div></div>`;
 }
 
@@ -1215,6 +1228,7 @@ function eteHTML(b: Base, d: number) {
       <div class="tm">${fmtETE(r.min)}<small>${tmSmall}</small></div>
       ${legLine}
       <div class="sub2">${r.gal ? r.gal.toLocaleString() + " gal · " : ""}${who}${r.na ? ` · <span class="eteflag">${r.na}</span>` : r.light ? " · " + r.light : ""}</div>
+      ${r.na ? "" : leadRowPanel(r.m.k, r.ships, r.min)}
     </div>`;
   }
   const restricted = /not approved|prohibited|no federal lat/i.test(b.hz || "");
@@ -1289,7 +1303,86 @@ const PRI: Record<Classif["code"], number> = { fire: 0, air: 1, gndoff: 2, base:
 
 function kindChip(fl: Tail): string {
   const k = kindOf(fl);
-  return `<span class="t ${k}">${esc(KIND_LABEL[k])}</span>`;
+  const label = k === "lead" ? (leadRole(fl) === "asm" ? "ASM" : "Leadplane") : KIND_LABEL[k];
+  return `<span class="t ${k}">${esc(label)}</span>`;
+}
+
+function leadFlagHTML(fl: Tail): string {
+  if (aktpClears(fl)) return `<div class="leadnote">Non-IA PIC with AKTP on board — Lead/ASM not required</div>`;
+  const need = leadNeed(fl);
+  if (!need) return "";
+  return `<div class="leadflag" title="${esc(LEAD_TIP[need])}">${esc(LEAD_LABEL[need])}</div>`;
+}
+
+function leadFixes(): LeadFix[] {
+  const out: LeadFix[] = [];
+  for (const st of fleetStates()) {
+    if (kindOf(st.fl) !== "lead") continue;
+    const atBase = st.c.code === "base" && st.c.base ? st.c.base : null;
+    const live = st.a && st.a.lat != null && st.a.lon != null;
+    const airborne = !!(live && st.a!.alt !== "ground" && !atBase);
+    let lat: number | null = null;
+    let lon: number | null = null;
+    let base = "";
+    if (atBase) {
+      lat = atBase.la;
+      lon = atBase.lo;
+      base = atBase.c;
+    } else if (live) {
+      lat = st.a!.lat;
+      lon = st.a!.lon;
+      base = st.c.nb?.item.c || "";
+    }
+    if (lat == null || lon == null) continue;
+    out.push({
+      id: st.fl.id,
+      base: base || "—",
+      lat,
+      lon,
+      spd: st.fl.spd != null && st.fl.spd > 0 ? st.fl.spd : null,
+      launchMin: st.fl.su ?? 0,
+      airborne,
+    });
+  }
+  return out;
+}
+
+function leadRowPanel(modelKey: string, ships: Tail[], tankerMin: number): string {
+  if (modelKey === "dc10") return leadAsmPanel("vlat", tankerMin);
+  if (modelKey === "maffs") return leadAsmPanel("maffs", tankerMin);
+  const needs = ships.map(leadNeed).filter((n): n is LeadNeed => n != null);
+  if (!needs.length) {
+    if (ships.some(aktpClears)) return `<div class="leadnote">Non-IA PIC with AKTP on board — Lead/ASM not required</div>`;
+    return "";
+  }
+  const need = needs.includes("vlat") ? "vlat" : needs.includes("maffs") ? "maffs" : "nia";
+  return leadAsmPanel(need, tankerMin);
+}
+
+function leadAsmPanel(need: LeadNeed, tankerMin: number): string {
+  if (!fire) return "";
+  const { ranked, noSpeed } = rankLeadAsm(leadFixes(), fire[0], fire[1]);
+  const rows = ranked
+    .map(
+      (r) =>
+        `<div class="leadrow"><span class="mono">${esc(r.fix.id)}</span> (${esc(r.fix.base)}) — ETA ${fmtHM(r.eta)}</div>`,
+    )
+    .join("");
+  const amber = noSpeed
+    .slice(0, 2)
+    .map((r) => `<div class="leadamber">${esc(r.fix.id)} (${esc(r.fix.base)}) — ETA — no speed set</div>`)
+    .join("");
+  let cmp = "";
+  if (ranked.length) {
+    const gap = ranked[0].eta - tankerMin;
+    cmp =
+      gap > 0
+        ? `<div class="leadhold">${esc(HOLD_TEXT[need])}<div>Lead/ASM arrives ${fmtHM(gap)} after airtanker</div></div>`
+        : `<div class="leadok">Lead/ASM on scene before airtanker</div>`;
+  } else {
+    cmp = `<div class="leadhold">NO LEAD/ASM AVAILABLE — ${esc(CANNOT_DROP[need])} CANNOT DROP</div>`;
+  }
+  return `<div class="leadbox"><h4>Closest Lead/ASM</h4>${rows || ""}${amber}${cmp}</div>`;
 }
 
 function renderFleetKindBar() {
@@ -1482,6 +1575,7 @@ function renderFleet() {
         ${kindChip(s.fl)}${tankerMapTag(s.fl, s.a)}<span class="where">${esc(s.c.label)}</span></div>
         <div class="adet">${det}</div>
         <div class="aop">${s.fl.r ? s.fl.r + " · " : ""}${esc(s.fl.t)} · ${esc(s.fl.o)}</div>
+        ${leadFlagHTML(s.fl)}
         ${tankerMapHTML(s.fl, s.a)}
       </div></div>`;
   }
@@ -1582,7 +1676,8 @@ function statusBits(status: TacBaseRow["status"]): { text: string; cls: string }
 function tacShipLine(s: TacShip, airport: boolean): string {
   const dutyCls = s.daysOff ? "off" : s.duty === "Off MAP" ? "shut" : "";
   const extra = airport ? `<span class="mono">${s.near ? esc(s.near) : "—"}</span>` : `<span class="${dutyCls}">${esc(s.duty)}</span>`;
-  return `<li><span class="mono">${esc(s.id)}</span>${extra}</li>`;
+  const fl = F.find((f) => f.id === s.id);
+  return `<li><span class="mono">${esc(s.id)}</span>${extra}${fl ? leadFlagHTML(fl) : ""}</li>`;
 }
 
 function renderTac() {
@@ -1712,6 +1807,18 @@ function readTail(keepEmpty = false): { tail: Tail } | { error: string } {
     v: k === "vlat" || fieldOn("v"),
     k,
   };
+  if (k === "lat" || k === "vlat") {
+    tail.mf = k === "lat" && fieldOn("mf");
+    const locked = k === "vlat" || !!tail.mf;
+    tail.nia = !locked && fieldOn("nia");
+    tail.aktp = !locked && tail.nia && fieldOn("aktp");
+  }
+  if (k === "lead") {
+    const role = fieldVal("role");
+    tail.role = role === "asm" ? "asm" : "leadplane";
+    tail.spd = Number(fieldVal("spd"));
+    tail.su = Number(fieldVal("su") || "0");
+  }
   if (maps.ranges.length) tail.mp = maps.ranges;
   if (picked.length) tail.do = daysOffFromWeekdays(picked, maps.ranges.filter((r) => r[0] && r[1]));
   return { tail };
@@ -1797,7 +1904,21 @@ function edFormHTML(): string {
         ${input("o", "Owner", t.o)}
         <label>Kind<br><select data-f="k">${["lat", "vlat", "scooper", "lead", "aa"].map((k) => `<option value="${k}"${t.k === k ? " selected" : ""}>${esc(KIND_LABEL[k as Tail["k"]])}</option>`).join("")}</select></label>
         <label class="edcheck"><input type="checkbox" data-f="v"${t.v ? " checked" : ""}> VLAT flag</label>
-      </div></div>
+      </div>
+      <div id="edMaffs" class="edchecks" style="margin-top:8px"${t.k === "lat" ? "" : " hidden"}>
+        <label class="edcheck"><input type="checkbox" data-f="mf"${t.mf ? " checked" : ""}> MAFFS</label>
+      </div>
+      <div id="edLock" class="ednote" style="margin-top:8px"${t.k === "vlat" || t.mf ? "" : " hidden"}>Lead/ASM is required for every ${t.k === "vlat" ? "VLAT" : "MAFFS"} drop. The Non-IA toggles stay off.</div>
+      <div id="edNia" class="edchecks" style="margin-top:8px"${t.k === "lat" && !t.mf ? "" : " hidden"}>
+        <label class="edcheck"><input type="checkbox" data-f="nia"${t.nia ? " checked" : ""}> Non-IA Rated Airtanker (Lead/ASM Required)</label>
+        <label class="edcheck" id="edAktp"${t.nia ? "" : " hidden"}><input type="checkbox" data-f="aktp"${t.aktp ? " checked" : ""}> AKTP on board (right seat)</label>
+      </div>
+      <div id="edLead" class="edgrid" style="margin-top:8px"${t.k === "lead" ? "" : " hidden"}>
+        <label>Type<br><select data-f="role"><option value="leadplane"${leadRole(t) !== "asm" ? " selected" : ""}>Leadplane</option><option value="asm"${t.role === "asm" ? " selected" : ""}>ASM</option></select></label>
+        ${input("spd", "Cruise speed (kts TAS)", t.spd != null ? String(t.spd) : "", note("Required. Used for Lead/ASM ETE."))}
+        ${input("su", "Startup/launch time (min)", String(t.su ?? 0), note("Optional. Added when this ship is still on the ground."))}
+      </div>
+      </div>
       <div class="edsec"><h3>Used by the tool, not printed on the card</h3><div class="edgrid">
         ${input("h", "ADS-B hex", t.h, note("Matches the live feed. Blank means no position."))}
         ${input("g", "Gallons", String(t.g), note("Used on ETE and the ramp line."))}
@@ -2310,6 +2431,27 @@ function bind() {
     edToast("Original roster restored.");
     render();
   };
+  $("editorUI").addEventListener("change", (e) => {
+    const t = e.target as HTMLElement;
+    if (!(t instanceof HTMLInputElement || t instanceof HTMLSelectElement)) return;
+    if (t.dataset.f !== "k" && t.dataset.f !== "mf" && t.dataset.f !== "nia") return;
+    const k = fieldVal("k");
+    const mf = fieldOn("mf");
+    const niaOn = fieldOn("nia");
+    const maffs = document.getElementById("edMaffs");
+    const lock = document.getElementById("edLock");
+    const niaBox = document.getElementById("edNia");
+    const aktp = document.getElementById("edAktp");
+    const lead = document.getElementById("edLead");
+    if (maffs) maffs.hidden = k !== "lat";
+    if (lock) {
+      lock.hidden = !(k === "vlat" || (k === "lat" && mf));
+      lock.textContent = `Lead/ASM is required for every ${k === "vlat" ? "VLAT" : "MAFFS"} drop. The Non-IA toggles stay off.`;
+    }
+    if (niaBox) niaBox.hidden = !(k === "lat" && !mf);
+    if (aktp) aktp.hidden = !niaOn;
+    if (lead) lead.hidden = k !== "lead";
+  });
   $("editorUI").addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
     const dow = t.closest("[data-dow]") as HTMLElement | null;

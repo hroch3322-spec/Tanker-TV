@@ -269,5 +269,13 @@ footer{margin-top:16px;font-size:11.5px;color:var(--muted);line-height:1.5}
 .mprow{display:flex;gap:6px;align-items:center;margin-bottom:6px}
 .mprow input{flex:1}
 .ederr{color:#9C1B0F;font-size:13px;font-weight:700;margin:0 0 8px}
+.leadflag{display:inline-block;margin-top:4px;background:#9C1B0F;color:#fff;font-size:11px;font-weight:800;letter-spacing:.01em;padding:4px 6px;border-radius:4px;line-height:1.35}
+.leadnote{font-size:12px;color:var(--muted);margin-top:4px}
+.leadbox{margin-top:8px;padding:8px;border:1px solid #E4C8C2;border-radius:8px;background:#FDF6F4}
+.leadbox h4{font-size:11px;letter-spacing:.08em;text-transform:uppercase;margin:0 0 6px}
+.leadrow{font-size:13px;font-weight:700;padding:2px 0}
+.leadhold{color:#9C1B0F;font-weight:800;font-size:12.5px;margin-top:4px}
+.leadok{color:var(--ok);font-weight:800;font-size:12.5px;margin-top:4px}
+.leadamber{color:var(--amber);font-weight:800;font-size:12.5px;margin-top:2px}
 .edempty{padding:14px;color:var(--muted);font-size:13px}
 @media(max-width:520px){.posrow{flex-direction:column}.go{padding:11px 18px}.edgrid{grid-template-columns:1fr}}

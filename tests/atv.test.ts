@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { airportAt } from "../src/lib/airports";
+import { aktpClears, fmtHM, leadEtaMin, leadNeed, rankLeadAsm, type LeadFix } from "../src/lib/leadAsm";
 import { baseError, blankBase, blankTail, matchBase, matchTail, parseRoster, tailError, westLon } from "../src/lib/roster";
 import { rankingBriefing, parseShareQuery, shareQuery } from "../src/lib/briefing";
 import { buildTacReport, formatTacReport, typeCountText, unknownGaccs, type TacBaseRow, type TacShip } from "../src/lib/tac";
@@ -312,6 +313,45 @@ describe("roster editor", () => {
     expect(matchTail("900", { ...blankTail(), id: "T-900" })).toBe(true);
     expect(parseRoster('{"bases":[],"fleet":[]}')?.fleet).toEqual([]);
     expect(parseRoster("nope")).toBeNull();
+  });
+});
+
+describe("lead / ASM requirement", () => {
+  const lat = { ...blankTail(), id: "T-01", k: "lat" as const };
+  const vlat = { ...blankTail(), id: "T-910", k: "vlat" as const, v: true };
+  const maffs = { ...blankTail(), id: "T-40", k: "lat" as const, mf: true, nia: true };
+
+  it("requires a lead for VLAT and MAFFS with no toggle, and for Non-IA only when AKTP is off", () => {
+    expect(leadNeed(lat)).toBeNull();
+    expect(leadNeed({ ...lat, nia: true })).toBe("nia");
+    expect(leadNeed({ ...lat, nia: true, aktp: true })).toBeNull();
+    expect(aktpClears({ ...lat, nia: true, aktp: true })).toBe(true);
+    expect(leadNeed(vlat)).toBe("vlat");
+    expect(leadNeed({ ...vlat, aktp: true, nia: true })).toBe("vlat");
+    expect(aktpClears({ ...vlat, nia: true, aktp: true })).toBe(false);
+    expect(leadNeed(maffs)).toBe("maffs");
+    expect(aktpClears(maffs)).toBe(false);
+  });
+
+  it("ranks the two closest leads by ETA and leaves a ship with no speed unranked", () => {
+    const fire: [number, number] = [40, -105];
+    const leads: LeadFix[] = [
+      { id: "L-1", base: "BIL", lat: 40.2, lon: -105.2, spd: 200, launchMin: 0, airborne: true },
+      { id: "L-2", base: "COS", lat: 39, lon: -104, spd: 180, launchMin: 10, airborne: false },
+      { id: "L-3", base: "DEN", lat: 39.8, lon: -104.9, spd: null, launchMin: 0, airborne: true },
+      { id: "AA1", base: "BIL", lat: 40.01, lon: -105.01, spd: 300, launchMin: 0, airborne: true },
+    ];
+    const onlyLeads = leads.filter((f) => f.id !== "AA1");
+    const { ranked, noSpeed } = rankLeadAsm(onlyLeads, fire[0], fire[1]);
+    expect(ranked.map((r) => r.fix.id)).toEqual(["L-1", "L-2"]);
+    expect(noSpeed.map((r) => r.fix.id)).toEqual(["L-3"]);
+    expect(leadEtaMin(100, leads[0])).toBeCloseTo(30, 5);
+    expect(leadEtaMin(100, { ...leads[1], airborne: false, launchMin: 12 })).toBeCloseTo(100 / 180 * 60 + 12, 5);
+    expect(leadEtaMin(100, { ...leads[1], airborne: true, launchMin: 12 })).toBeCloseTo(100 / 180 * 60, 5);
+    expect(fmtHM(12)).toBe("0:12");
+    expect(fmtHM(72)).toBe("1:12");
+    expect(ranked[0].eta < ranked[1].eta).toBe(true);
+    expect(ranked[0].eta < 10).toBe(true);
   });
 });
 

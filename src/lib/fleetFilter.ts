@@ -110,7 +110,8 @@ export function saveFilter(ff: FleetFilter) {
 export function classLine(fl: Tail): string {
   const k = kindOf(fl);
   if (k === "lat" || k === "vlat" || k === "scooper") {
-    return KIND_LABEL[k] + (fl.g ? " · " + fl.g.toLocaleString() : "");
+    return KIND_LABEL[k] + (fl.mf ? " · MAFFS" : "") + (fl.g ? " · " + fl.g.toLocaleString() : "");
   }
+  if (k === "lead") return fl.role === "asm" ? "ASM" : "Leadplane";
   return KIND_LABEL[k];
 }
