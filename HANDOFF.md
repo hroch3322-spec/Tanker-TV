@@ -1,0 +1,73 @@
+# Handoff
+
+Branch: `cursor/combined-atv-view-443c` (tracks origin). Base: `main`. Draft PR #4: https://cursor.com/codebase/justin-hroch-dev/atv-tool/pull/4. Do not merge unless Justin asks.
+
+Latest commit: `3e9915a`. `npm test` is 41 passing. `npx tsc --noEmit` is clean.
+
+## Goal
+
+One running copy of ATV (Airtanker Vector) that Justin can look at and edit: Base Finder, Fleet Board, Tac Report, and an Editor. The Tac Report and the Lead/ASM rule follow the 2026 MAP and Forest Service airtanker doctrine, not switches the user flips for open/closed.
+
+## How to see the app
+
+`npm run dev` is already up in tmux session `atv-dev` (`node server/index.mjs`). It listens on `0.0.0.0:43147` and returns HTTP 200 from inside this machine. Frontend edits are Vite-live; reload the page. Restart the server only if `server/index.mjs` changes. Do not `pkill -f`. Kill by PID.
+
+Do not send Justin to `http://127.0.0.1:43147`. Cursor's port forward never attaches: the tab stays on "Starting remote server" and then `ERR_CONNECTION_REFUSED` (-102). The working view is this agent's **Desktop → Take control**. Chrome there is already on the app. Reload after code changes.
+
+## Done
+
+- Combined fleet types/MAP, Tac Report, and time/azimuth fixes onto this branch. Open/closed and day-off come from each base or ship's 2026 MAP (`onMap`, `isDayOff` in `src/lib/mapdates.ts`). No user open/closed switch.
+- Tac Report (`src/lib/tac.ts`, `renderTac` in `src/app.ts`): regions then bases, most aircraft to least. Each base shows VLAT, LAT, Scooper, Air Attack, Lead/ASM counts. `+` expands tanker number and duty. Ships in the region but not on a ramp sit at the bottom with the tanker number and the airport they are on. Ships with no region sit under "Not in a region".
+- Off-base airport code is the FAA local code within 3 NM (`airportAt` in `src/lib/airports.ts`, catalog `src/data/airports.json`), not the nearest airtanker base. Region (GACC) still comes from the nearest tanker base.
+- Tac map: in-scope open bases green `#2E7D4F` radius 7, closed red `#9C1B0F` radius 5, no MAP gray radius 3, out of scope faded radius 2. Ramp aircraft are tanker-number labels (`.tnlbl`). Airborne aircraft stay triangles.
+- Editor (`src/lib/roster.ts`, Editor tab): lookup, add, remove for every aircraft and base field, including ones the board does not print (ADS-B hex, gallons, lat/lon, HR flag). Saves the full roster in `localStorage` key `atv_roster`. Reset restores the bundled JSON clones taken at startup (`BUNDLED_B`, `BUNDLED_F`). Self-test runs on the bundled data before that overlay loads.
+- Days off in the editor are Sun–Sat chips, or **7 day staffing** (no days off). Chosen weekdays are expanded to every matching date inside the MAP (`daysOffFromWeekdays`). 7 day staffing omits `do`.
+- New-base save keeps the saved record on screen (`edDraft` is set to what was saved, search is cleared). A west longitude typed without a minus is stored negative (`westLon`). Blank lat/lon are NaN, not 0. Validation errors show at the top of the form and in the toast.
+- Leaving the Editor calls `map.invalidateSize()` because the map card is `display:none` on that tab and Leaflet otherwise paints a broken frame.
+- Lead/ASM (`src/lib/leadAsm.ts`):
+  - LAT: `nia` toggle "Non-IA Rated Airtanker (Lead/ASM Required)", default off. `aktp` "AKTP on board (right seat)" shows only when `nia` is on.
+  - LAT: `mf` marks a MAFFS ship.
+  - VLAT (`k === "vlat"`) and MAFFS (`mf`) hide both toggles. Requirement is automatic. AKTP never clears VLAT or MAFFS.
+  - One red label, priority VLAT, then MAFFS, then Non-IA. CSS class `leadflag`, red `#9C1B0F`. Shown on fleet cards, ramp lines, map tooltips, and Tac Report ship rows.
+  - Existing `k: "lead"` ships (33) have `role: "leadplane"` in `src/data/fleet.json`. Editor can switch a ship to ASM. They are not a new `FleetKind`, so Tac counts and the Leads/ASMs filter stay as they are. Air Attack (`k: "aa"`) is never included.
+  - Lead/ASM fields: `spd` cruise TAS knots (required to rank), `su` startup minutes (default 0, added only when not airborne).
+  - ETE panel under a model row that needs a lead (`leadRowPanel`): heading "Closest Lead/ASM", up to two ranked rows `"<id> (<base>) — ETA h:mm"`. ETA is great-circle NM / `spd` × 60, plus `su` if still on the ground. Position is the current base if on a ramp, otherwise the live fix. No fix means that ship is left out. No speed: amber "ETA — no speed set", not ranked. None ranked: red "NO LEAD/ASM AVAILABLE — <VLAT|MAFFS|NON-IA RATED AIRTANKER> CANNOT DROP".
+  - HOLD only when the closest Lead/ASM ETA is strictly later than that tanker model's ETA (the existing base-to-fire ETE, which still includes the 10 minute allowance). Otherwise green "Lead/ASM on scene before airtanker".
+
+## In progress
+
+Nothing half-written. Justin has not entered cruise speeds or marked which leads are ASMs. Until `spd` is set, those ships show "no speed set" and are not ranked, so a real fire will often say no Lead/ASM is available. That is expected.
+
+His browser roster overlay may already contain edits. Chandler was restored after a bad test delete: name Chandler, code CHD, lat 33.2691, lon -111.811, region NWCC, elevation 0. Pits, dispatch, and any other fields from his first attempt were not recovered. T-01's Non-IA toggle was turned on to prove the red label, then turned off and saved.
+
+## Decisions and why
+
+- Tac order is by aircraft count, then name. Not the old fixed GACC order. Justin asked for most aircraft first.
+- Off-base label is the airport the ship is sitting on. Nearest tanker base was wrong: L-33 on the ground at CHD was labeled IWA because Gateway is the closest tanker base (~8 NM) and CHD is not a tanker base.
+- Days off stay a list of dates in `do` so `isDayOff` and the Tac Report duty line do not change. The editor only changes how those dates are picked.
+- Editor edits stay in this browser. There is no auth and no server write of `bases.json` / `fleet.json`. Reset is the way back to the bundled roster.
+- Leadplane vs ASM is `role` on `k: "lead"`, not two new fleet kinds. Splitting `FleetKind` would change Tac counts, filters, and `EXPECT_LEAD` (33).
+- All 33 current leads were tagged `leadplane` because the roster type string is "Leadplane". Justin changes the ones that are ASMs. Do not guess ASM from the K- call signs.
+- Do not invent cruise speeds. Justin enters them. The contract/standards speeds in `ETE_MODELS` are for airtanker models, not for these leadplanes.
+- Lead ETE does not add `ETE_ALLOW_MIN` (10). Justin specified distance/speed plus startup only. The tanker side of the comparison still uses the existing model ETE, including that 10 minutes.
+- MAFFS is `mf` on a LAT, not a fleet kind. The MAFFS ETE row (`ETE_MODELS` key `maffs`) always shows the Lead/ASM panel even though no roster tail matches that model.
+- Positive longitude is west (`westLon`). The rest of the app already accepts a west longitude without a minus.
+
+## What did not work
+
+- Port forward to the user's browser. The app is healthy inside the VM. The tunnel is not. Desktop → Take control is the view path.
+- Labeling off-base aircraft with the nearest tanker base.
+- Saving a new base looked like a no-op: `render()` rebuilt the form from the blank `edDraft` after the write. The record was in `localStorage`. Fixed by copying the saved object into `edDraft` and clearing the search.
+- `hidden` on editor blocks did nothing while `.edcheck` / `.edchecks` set `display:flex`. `[hidden]{display:none !important}` is required. Without it, VLAT ships still showed the Non-IA toggles.
+- Hiding `#mapCard` while Leaflet was live left a bad tile frame until `invalidateSize()`.
+- A verification pass deleted Chandler (CHD) because it was already on the roster from the "failed" save. It was put back with only the fields listed above.
+- Headless Chrome against the desktop profile hangs or hits `SingletonLock`. Do not kill the user's Chrome. Do not use `pkill -f`.
+
+## Next steps
+
+1. Stay on `cursor/combined-atv-view-443c`. Do not merge PR #4.
+2. To look at the tool, use Desktop → Take control and reload. Ignore `127.0.0.1:43147` on Justin's machine.
+3. Do not add Lead cruise speeds or flip Non-IA / MAFFS / ASM unless Justin names the ship and the value.
+4. If a save "does nothing", check the toast and `#edErr` first, then `localStorage["atv_roster"]`. A duplicate code returns "already on the roster" and still leaves the form filled.
+5. If he reports another airport labeled as the wrong base, confirm the ship is on the ground and more than 3 NM from the real field before changing `AT_BASE_NM`. Airborne ships still use the nearest tanker base.
+6. After any UI change, reload Desktop and check the Editor plus the surface that reads the same data (Fleet Board, Tac Report, or ETE). `npm test` and `npx tsc --noEmit` before pushing.
