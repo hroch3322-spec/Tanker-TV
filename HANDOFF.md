@@ -2,7 +2,7 @@
 
 Branch: `cursor/combined-atv-view-443c` (tracks origin). Base: `main`. Draft PR #4: https://cursor.com/codebase/justin-hroch-dev/atv-tool/pull/4. Do not merge unless Justin asks.
 
-Code commit: `ce30a6a`. `npm test` is 41 passing. `npx tsc --noEmit` is clean.
+`npm test` is 44 passing. `npx tsc --noEmit` is clean.
 
 ## Goal
 
@@ -62,6 +62,7 @@ His browser roster overlay may already contain edits. Chandler was restored afte
 - All 33 current leads were tagged `leadplane` because the roster type string is "Leadplane". Justin changes the ones that are ASMs. Do not guess ASM from the K- call signs.
 - Do not invent cruise speeds. Justin enters them. The contract/standards speeds in `ETE_MODELS` are for airtanker models, not for these leadplanes.
 - Lead ETE does not add `ETE_ALLOW_MIN` (10). Justin specified distance/speed plus startup only. The tanker side of the comparison still uses the existing model ETE, including that 10 minutes.
+- Sunset aerial supervision (`src/lib/aerial.ts`) is separate from the VLAT/MAFFS/Non-IA Lead/ASM panel. It shows on a loaded ETE row when that model's arrival is from 30 minutes before sunset through pumpkin (civil end in Alaska). The line is "Aerial supervision needs to be on scene when drop is made." Under it, the two closest Air Attack, Lead, ASM, or HLCO ships that have a position, with location and ETE to the fire. Closest means great-circle distance. HLCO is a type or tanker number containing HLCO, or `role: "hlco"`. None are on the roster today. ETE uses live groundspeed above 60 kt when airborne, otherwise cruise `spd` plus startup on the ground. No speed means "ETE — no speed set". Do not invent cruise speeds for these ships. The 10-minute allowance is not added.
 - MAFFS is `mf` on a LAT, not a fleet kind. The MAFFS ETE row (`ETE_MODELS` key `maffs`) always shows the Lead/ASM panel even though no roster tail matches that model.
 - Positive longitude is west (`westLon`). The rest of the app already accepts a west longitude without a minus.
 

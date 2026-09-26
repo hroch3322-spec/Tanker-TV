@@ -42,8 +42,8 @@ export type Tail = {
   aktp?: boolean;
   /** MAFFS tanker. Lead/ASM is required for every drop except a jettison area. */
   mf?: boolean;
-  /** Leadplane or ASM. Only set when k is lead. Air Attack never counts as either. */
-  role?: "leadplane" | "asm";
+  /** Leadplane or ASM when k is lead. HLCO is an aerial-supervision platform, not a lead. */
+  role?: "leadplane" | "asm" | "hlco";
   /** Cruise speed, knots TAS. Required for a Leadplane or ASM ETE. */
   spd?: number;
   /** Minutes from start request to airborne. Added when the Lead/ASM is still on the ground. */

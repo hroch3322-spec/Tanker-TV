@@ -16,6 +16,7 @@ import {
   tailError,
   westLon,
 } from "./lib/roster";
+import { arrivesInSunsetSupervision, closestSupervision, SUNSET_SUPERVISION_MSG, supervisionKind, type SupFix } from "./lib/aerial";
 import { ETE_ALLOW_MIN, ETE_MODELS, ETE_SRC } from "./lib/ete";
 import {
   CANNOT_DROP,
@@ -1170,8 +1171,7 @@ function eteHTML(b: Base, d: number) {
   const off = (t: Date | null, m: number) => (t ? new Date(t.getTime() + m * 60000) : null);
   const dayStart = ak ? sun.civilStart : off(sun.sunrise, -30);
   const dayEnd = ak ? sun.civilEnd : off(sun.sunset, 30);
-  const lowAmEnd = off(sun.sunrise, 30),
-    lowPmStart = off(sun.sunset, -30);
+  const lowAmEnd = off(sun.sunrise, 30);
   const repo = eteProfile === "repo";
   const ramp = lastUpdate ? fleetStates().filter((s) => s.c.code === "base" && s.c.base && s.c.base.c === b.c) : [];
   const rows = ETE_MODELS.map((m) => {
@@ -1192,12 +1192,12 @@ function eteHTML(b: Base, d: number) {
         light = `<span class="eteflag">Arrives after pumpkin (${fmtClock(dayEnd, tz, true)}), no drops</span>`;
       } else if (lowAmEnd && arr < lowAmEnd) {
         light = `<span class="etewarn">Within 30 min of sunrise, aerial supervision required until ${fmtClock(lowAmEnd, tz, true)}</span>`;
-      } else if (lowPmStart && arr > lowPmStart) {
-        const left = Math.round((dayEnd.getTime() - arr.getTime()) / 60000);
-        light = `<span class="etewarn">Within 30 min of sunset, aerial supervision required · ${left} min before pumpkin</span>`;
+      } else if (dayEnd && arrivesInSunsetSupervision(arr, sun.sunset, dayEnd)) {
+        light = `<span class="etewarn">${SUNSET_SUPERVISION_MSG}</span>`;
       }
     }
-    return { m, spd, min, ships, gal, here, na, arr, light, estSpd: repo && m.repo == null };
+    const sunset = !repo && !na && !!light && light.includes(SUNSET_SUPERVISION_MSG);
+    return { m, spd, min, ships, gal, here, na, arr, light, sunset, estSpd: repo && m.repo == null };
   }).sort((a, c) => +!!a.na - +!!c.na || a.min - c.min);
   let h = `<div class="ete" id="ete-${b.c}">
     <div class="etehead">
@@ -1210,6 +1210,7 @@ function eteHTML(b: Base, d: number) {
     ${repo ? "" : `<div class="etesun">At the ${fireName ? "fire" : "point"}: <b>Sunset ${fmtClock(sun.sunset, tz, true)}</b> · <b>Pumpkin ${fmtClock(dayEnd, tz, true)}</b>${untilStr(dayEnd) && untilStr(dayEnd) !== "passed" ? ` <span>(${untilStr(dayEnd)})</span>` : ""}</div>`}
     ${crossTz ? `<div class="etetz">${b.c} is on a different clock than the ${fireName ? "fire" : "point"} — legs below show <b>departure in ${b.c} time</b> and <b>arrival in ${fireName ? "fire" : "point"} time</b>.</div>` : ""}`;
   const dest = fireName ? esc(fireName) : "point";
+  const supHTML = sunsetSupervisionHTML();
   for (const r of rows) {
     const who = r.m.mil
       ? "Military (MAFFS wings)"
@@ -1229,6 +1230,7 @@ function eteHTML(b: Base, d: number) {
       ${legLine}
       <div class="sub2">${r.gal ? r.gal.toLocaleString() + " gal · " : ""}${who}${r.na ? ` · <span class="eteflag">${r.na}</span>` : r.light ? " · " + r.light : ""}</div>
       ${r.na ? "" : leadRowPanel(r.m.k, r.ships, r.min)}
+      ${r.sunset ? supHTML : ""}
     </div>`;
   }
   const restricted = /not approved|prohibited|no federal lat/i.test(b.hz || "");
@@ -1312,6 +1314,56 @@ function leadFlagHTML(fl: Tail): string {
   const need = leadNeed(fl);
   if (!need) return "";
   return `<div class="leadflag" title="${esc(LEAD_TIP[need])}">${esc(LEAD_LABEL[need])}</div>`;
+}
+
+function supervisionWhere(st: FleetState): { lat: number; lon: number; where: string; airborne: boolean } | null {
+  const atBase = st.c.code === "base" && st.c.base ? st.c.base : null;
+  const live = st.a && st.a.lat != null && st.a.lon != null;
+  if (atBase) return { lat: atBase.la, lon: atBase.lo, where: `At ${atBase.n} (${atBase.c})`, airborne: false };
+  if (!live) return null;
+  const lat = st.a!.lat as number;
+  const lon = st.a!.lon as number;
+  if (st.a!.alt === "ground" || st.c.code === "gndoff") {
+    const field = airportAt(lat, lon, AT_BASE_NM);
+    return { lat, lon, where: field ? `On the ground at ${field}` : "On the ground", airborne: false };
+  }
+  return { lat, lon, where: "Airborne", airborne: true };
+}
+
+function supervisionFixes(): SupFix[] {
+  const out: SupFix[] = [];
+  for (const st of fleetStates()) {
+    const kind = supervisionKind(st.fl);
+    if (!kind) continue;
+    const place = supervisionWhere(st);
+    if (!place) continue;
+    const gs = st.a && typeof st.a.gs === "number" ? st.a.gs : null;
+    out.push({
+      id: st.fl.id,
+      kind,
+      where: place.where,
+      lat: place.lat,
+      lon: place.lon,
+      spd: st.fl.spd != null && st.fl.spd > 0 ? st.fl.spd : null,
+      gs,
+      airborne: place.airborne,
+      launchMin: st.fl.su ?? 0,
+    });
+  }
+  return out;
+}
+
+function sunsetSupervisionHTML(): string {
+  if (!fire) return "";
+  const closest = closestSupervision(supervisionFixes(), fire[0], fire[1]);
+  const rows = closest
+    .map((r) => {
+      const ete = r.eta == null ? "ETE — no speed set" : `ETE ${fmtETE(r.eta)}`;
+      return `<div class="leadrow"><span class="mono">${esc(r.fix.id)}</span> · ${esc(r.fix.kind)} · ${esc(r.fix.where)} · ${ete}</div>`;
+    })
+    .join("");
+  const empty = rows ? "" : `<div class="leadhold">No aerial supervision platform with a position</div>`;
+  return `<div class="leadbox"><h4>Closest aerial supervision</h4>${rows}${empty}</div>`;
 }
 
 function leadFixes(): LeadFix[] {

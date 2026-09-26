@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { airportAt } from "../src/lib/airports";
+import { arrivesInSunsetSupervision, closestSupervision, SUNSET_SUPERVISION_MSG, supervisionEtaMin, supervisionKind, type SupFix } from "../src/lib/aerial";
 import { aktpClears, fmtHM, leadEtaMin, leadNeed, rankLeadAsm, type LeadFix } from "../src/lib/leadAsm";
 import { baseError, blankBase, blankTail, matchBase, matchTail, parseRoster, tailError, westLon } from "../src/lib/roster";
 import { rankingBriefing, parseShareQuery, shareQuery } from "../src/lib/briefing";
@@ -352,6 +353,51 @@ describe("lead / ASM requirement", () => {
     expect(fmtHM(72)).toBe("1:12");
     expect(ranked[0].eta < ranked[1].eta).toBe(true);
     expect(ranked[0].eta < 10).toBe(true);
+  });
+});
+
+describe("sunset aerial supervision", () => {
+  const aa = { ...blankTail(), id: "AA101", k: "aa" as const, t: "Air Attack" };
+  const lead = { ...blankTail(), id: "L-1", k: "lead" as const, role: "leadplane" as const, t: "Leadplane" };
+  const asm = { ...blankTail(), id: "A-2", k: "lead" as const, role: "asm" as const, t: "Leadplane" };
+  const hlco = { ...blankTail(), id: "H-3", k: "aa" as const, t: "HLCO" };
+  const lat = { ...blankTail(), id: "T-101", k: "lat" as const, t: "MD-87" };
+
+  it("counts Air Attack, Lead, ASM, and HLCO, and not a tanker", () => {
+    expect(supervisionKind(aa)).toBe("Air Attack");
+    expect(supervisionKind(lead)).toBe("Lead");
+    expect(supervisionKind(asm)).toBe("ASM");
+    expect(supervisionKind(hlco)).toBe("HLCO");
+    expect(supervisionKind({ ...aa, role: "hlco" })).toBe("HLCO");
+    expect(supervisionKind(lat)).toBeNull();
+  });
+
+  it("lists the two closest platforms and an ETE only when a speed is known", () => {
+    const fire: [number, number] = [40, -105];
+    const fixes: SupFix[] = [
+      { id: "FAR", kind: "Lead", where: "At Billings (BIL)", lat: 45, lon: -108, spd: 200, gs: null, airborne: false, launchMin: 0 },
+      { id: "AA101", kind: "Air Attack", where: "Airborne", lat: 40.2, lon: -105.2, spd: null, gs: 120, airborne: true, launchMin: 0 },
+      { id: "L-1", kind: "Lead", where: "At Colorado Springs (COS)", lat: 39.5, lon: -104.5, spd: null, gs: null, airborne: false, launchMin: 0 },
+      { id: "H-3", kind: "HLCO", where: "On the ground at CHD", lat: 40.05, lon: -105.05, spd: 90, gs: 20, airborne: false, launchMin: 5 },
+    ];
+    const closest = closestSupervision(fixes, fire[0], fire[1]);
+    expect(closest.map((r) => r.fix.id)).toEqual(["H-3", "AA101"]);
+    expect(closest[0].eta).toBeCloseTo((closest[0].dist / 90) * 60 + 5, 5);
+    expect(closest[1].eta).toBeCloseTo((closest[1].dist / 120) * 60, 5);
+    expect(supervisionEtaMin(60, { spd: null, gs: 40, airborne: true, launchMin: 0 })).toBeNull();
+    expect(supervisionEtaMin(60, { spd: 180, gs: 40, airborne: false, launchMin: 10 })).toBeCloseTo(30, 5);
+    expect(SUNSET_SUPERVISION_MSG).toBe("Aerial supervision needs to be on scene when drop is made.");
+  });
+
+  it("flags an arrival from 30 minutes before sunset through pumpkin", () => {
+    const sunset = new Date("2026-09-26T00:45:00Z");
+    const pumpkin = new Date(sunset.getTime() + 30 * 60000);
+    expect(arrivesInSunsetSupervision(new Date(sunset.getTime() - 30 * 60000), sunset, pumpkin)).toBe(true);
+    expect(arrivesInSunsetSupervision(sunset, sunset, pumpkin)).toBe(true);
+    expect(arrivesInSunsetSupervision(pumpkin, sunset, pumpkin)).toBe(true);
+    expect(arrivesInSunsetSupervision(new Date(sunset.getTime() - 31 * 60000), sunset, pumpkin)).toBe(false);
+    expect(arrivesInSunsetSupervision(new Date(pumpkin.getTime() + 60000), sunset, pumpkin)).toBe(false);
+    expect(arrivesInSunsetSupervision(sunset, null, pumpkin)).toBe(false);
   });
 });
 
