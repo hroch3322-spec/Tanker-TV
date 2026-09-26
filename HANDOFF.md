@@ -2,7 +2,7 @@
 
 Branch: `cursor/combined-atv-view-443c` (tracks origin). Base: `main`. Draft PR #4: https://cursor.com/codebase/justin-hroch-dev/atv-tool/pull/4. Do not merge unless Justin asks.
 
-Latest commit: `3e9915a`. `npm test` is 41 passing. `npx tsc --noEmit` is clean.
+Code commit: `3e9915a`. This note was updated 2026-09-26 after a Desktop check of that code. `npm test` is 41 passing. `npx tsc --noEmit` is clean. No product code changed in that check.
 
 ## Goal
 
@@ -10,9 +10,9 @@ One running copy of ATV (Airtanker Vector) that Justin can look at and edit: Bas
 
 ## How to see the app
 
-`npm run dev` is already up in tmux session `atv-dev` (`node server/index.mjs`). It listens on `0.0.0.0:43147` and returns HTTP 200 from inside this machine. Frontend edits are Vite-live; reload the page. Restart the server only if `server/index.mjs` changes. Do not `pkill -f`. Kill by PID.
+`npm run dev` is up in tmux session `atv-dev` (`node server/index.mjs`). It listens on `0.0.0.0:43147`. Confirm `GET /api/health` says `"version":"16.0.0"` and `"fleet":89` before trusting the board. A process started at boot, before this branch was checked out, still reports version 15 and the smaller main roster. If health is not 16 / 89, kill that listen PID (not `pkill -f`) and start `npm run dev` again in `atv-dev`. Frontend edits are Vite-live; reload the page. Restart the server when `server/index.mjs` or the ADS-B hex list in memory is stale.
 
-Do not send Justin to `http://127.0.0.1:43147`. Cursor's port forward never attaches: the tab stays on "Starting remote server" and then `ERR_CONNECTION_REFUSED` (-102). The working view is this agent's **Desktop → Take control**. Chrome there is already on the app. Reload after code changes.
+Do not send Justin to `http://127.0.0.1:43147`. Cursor's port forward never attaches: the tab stays on "Starting remote server" and then `ERR_CONNECTION_REFUSED` (-102). The working view is this agent's **Desktop → Take control**. Reload after code changes.
 
 ## Done
 
@@ -33,6 +33,17 @@ Do not send Justin to `http://127.0.0.1:43147`. Cursor's port forward never atta
   - Lead/ASM fields: `spd` cruise TAS knots (required to rank), `su` startup minutes (default 0, added only when not airborne).
   - ETE panel under a model row that needs a lead (`leadRowPanel`): heading "Closest Lead/ASM", up to two ranked rows `"<id> (<base>) — ETA h:mm"`. ETA is great-circle NM / `spd` × 60, plus `su` if still on the ground. Position is the current base if on a ramp, otherwise the live fix. No fix means that ship is left out. No speed: amber "ETA — no speed set", not ranked. None ranked: red "NO LEAD/ASM AVAILABLE — <VLAT|MAFFS|NON-IA RATED AIRTANKER> CANNOT DROP".
   - HOLD only when the closest Lead/ASM ETA is strictly later than that tanker model's ETA (the existing base-to-fire ETE, which still includes the 10 minute allowance). Otherwise green "Lead/ASM on scene before airtanker".
+
+## Checked 2026-09-26
+
+Desktop reload of the running v16 server. Nothing was saved.
+
+- Base Finder shows the fire box and Rank.
+- Fleet Board chips: All 106, LAT 35, VLAT 4, Scooper 7, Leads/ASMs 33, Air Attacks 27, Custom 0.
+- Tac Report shows the National and GACC chips and a region list (Great Basin was on screen).
+- Editor, T-910 (VLAT, DC-10): the note "Lead/ASM is required for every VLAT drop. The Non-IA toggles stay off." The Non-IA checkbox is not on that form.
+- Editor, T-101 (LAT, MD-87): "Non-IA Rated Airtanker (Lead/ASM Required)" is visible. "AKTP on board (right seat)" appears only while that box is checked, then hides when it is cleared. Save was not clicked.
+- Bases lookup is present. No new base was saved.
 
 ## In progress
 
@@ -66,7 +77,7 @@ His browser roster overlay may already contain edits. Chandler was restored afte
 ## Next steps
 
 1. Stay on `cursor/combined-atv-view-443c`. Do not merge PR #4.
-2. To look at the tool, use Desktop → Take control and reload. Ignore `127.0.0.1:43147` on Justin's machine.
+2. To look at the tool, use Desktop → Take control and reload. Ignore `127.0.0.1:43147` on Justin's machine. First confirm `/api/health` is version 16.0.0 and fleet 89. A v15 health payload is the boot copy of `main`, not this branch.
 3. Do not add Lead cruise speeds or flip Non-IA / MAFFS / ASM unless Justin names the ship and the value.
 4. If a save "does nothing", check the toast and `#edErr` first, then `localStorage["atv_roster"]`. A duplicate code returns "already on the roster" and still leaves the form filled.
 5. If he reports another airport labeled as the wrong base, confirm the ship is on the ground and more than 3 NM from the real field before changing `AT_BASE_NM`. Airborne ships still use the nearest tanker base.
