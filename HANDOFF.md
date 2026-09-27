@@ -2,7 +2,7 @@
 
 Branch: `cursor/combined-atv-view-443c` (tracks origin). Base: `main`. Draft PR #4: https://cursor.com/codebase/justin-hroch-dev/atv-tool/pull/4. Do not merge unless Justin asks.
 
-`npm test` is 46 passing. `npx tsc --noEmit` is clean.
+`npm test` is 47 passing. `npx tsc --noEmit` is clean.
 
 ## Goal
 
