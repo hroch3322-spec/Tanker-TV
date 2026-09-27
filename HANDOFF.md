@@ -56,6 +56,8 @@ Desktop after the finder-map change: the Base Finder legend includes the aircraf
 
 Desktop after the silhouette change: Base Finder zoomed over central Texas. T-12 (BAe 146-200) and T-169 (Avro RJ85) draw the four-engine jet. T-102 (MD-87) draws the jet with engines on the tail. T-181 (DHC-8-400) draws the long turboprop. L-45 (Leadplane) stays the plain chevron. Clicking T-12 put a dark ring around that icon. Fleet Board used the same shapes. Tac Report still printed tanker numbers on the ramp (Abilene showed T-102, T-107, T-12, and T-181 as text). An empty map click changed the fire coordinate, then Rank put Little Coop (36.2831, -94.6847) back. Nothing was saved.
 
+Desktop after the editor stick: Editor, wide window. A-4 was selected. The left list was scrolled to the bottom and the form still showed On the board for A-4. Clicking the bottom ship switched the form to that DC-10. Bases: Abilene stayed on the form while the base list scrolled. Nothing was saved.
+
 ## In progress
 
 Nothing half-written. Justin has not entered cruise speeds or marked which leads are ASMs. Until `spd` is set, those ships show "no speed set" and are not ranked, so a real fire will often say no Lead/ASM is available. That is expected.
@@ -78,6 +80,7 @@ His browser roster overlay may already contain edits. Chandler was restored afte
 - The page is an 880px stack under 1100px: controls, then the map, then the list. At 1100px and wider the window is the width. Base Finder, Fleet Board, and Tac Report keep a 520–760px column on the left and a sticky map on the right. The map card fits the viewport so the Lower 48 / Alaska / COS buttons stay on screen. The Editor hides the map and uses the full width; its field grid is three columns. A window resize calls `map.invalidateSize()`.
 - Base Finder map draws every roster ship that has a position. The Fleet Board type filter does not hide those ships, so the "ON RAMP" count and the markers stay in step. ADS-B polls while Base Finder, Fleet Board, or Tac Report is open. A missed feed shows in `#finderErr`.
 - Map markers are the model, from `src/lib/silhouettes.ts` (`keyFor` + `svg` inside `acIcon`). Color is still status: red working a fire, blue at a base, amber airborne, gray no signal, purple on a day off. The nose follows the track. A selected ship has a dark ring. Dim and stale ships are faded. Roster type strings map like this: DC-10-30 → DC-10, MD-87 → MD-87, BAe 146-200 and Avro RJ85 → the shared 146 planform, B737-300 → 737-300 (not the NG wing), C-130H and C-130Q → C-130, DHC-8-400 → Dash 8, CL-415 and CL-415EAF → CL-415, Twin Commander 690 → Commander 690. Leadplane and Air Attack stay the generic chevron. Those strings are roles, not airframes. Do not invent a King Air or Bronco for them. The Tac Report still prints the tanker number on the ramp.
+- Editor, wide window: the aircraft list (`#edList`) and the form (`#edForm`) stay on screen. Scrolling the list does not move the form. Inside the form, "On the board" (`.edstick`) stays at the top while hex, MAP, and days off scroll. The base list uses the same stick. Under 800px the list is a 70vh scroller and the form is not pinned.
 
 ## What did not work
 
