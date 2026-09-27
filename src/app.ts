@@ -1950,6 +1950,7 @@ function edFormHTML(): string {
   if (edKind === "fleet") {
     const t = edDraft as Tail;
     return `<form class="edform" id="edRecord">
+      <div class="edstick">
       <div id="edErr" class="ederr"></div>
       <div class="edsec"><h3>On the board</h3><div class="edgrid">
         ${input("id", "Tanker number", t.id)}
@@ -1971,6 +1972,7 @@ function edFormHTML(): string {
         <label>Type<br><select data-f="role"><option value="leadplane"${leadRole(t) !== "asm" ? " selected" : ""}>Leadplane</option><option value="asm"${t.role === "asm" ? " selected" : ""}>ASM</option></select></label>
         ${input("spd", "Cruise speed (kts TAS)", t.spd != null ? String(t.spd) : "", note("Required. Used for Lead/ASM ETE."))}
         ${input("su", "Startup/launch time (min)", String(t.su ?? 0), note("Optional. Added when this ship is still on the ground."))}
+      </div>
       </div>
       </div>
       <div class="edsec"><h3>Used by the tool, not printed on the card</h3><div class="edgrid">
