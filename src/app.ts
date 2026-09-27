@@ -2684,15 +2684,6 @@ function bind() {
   chip("cHL", (v) => (reqHL = v));
   chip("cFL", (v) => (reqFL = v));
   chip("cM", (v) => (reqM = v));
-  $("btnL48").onclick = () => {
-    if (mapReady && map) map.setView([39.5, -98.5], 4);
-  };
-  $("btnAK").onclick = () => {
-    if (mapReady && map) map.setView([63.5, -152], 4);
-  };
-  $("btnCOS").onclick = () => {
-    if (mapReady && map) map.setView([38.8133, -104.7117], 10);
-  };
   $("copyRank").onclick = () => {
     if (!fire || !lastRanked.length) {
       toast("Set a fire position first.");

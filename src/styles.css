@@ -32,8 +32,6 @@ button{font:inherit;cursor:pointer}
 .chip.on{border-color:var(--fire);color:var(--fire);background:#FDF0EB}
 #mapEl{height:430px;border-radius:8px;background:var(--panel)}
 @media(max-width:520px){#mapEl{height:360px}}
-.mapbtns{display:flex;gap:7px;margin-top:8px;flex-wrap:wrap}
-.mapbtns button{border:1.5px solid var(--line);background:#fff;border-radius:7px;padding:6px 12px;font-weight:700;font-size:12px;letter-spacing:.05em;color:var(--ink)}
 .mapnote{font-size:11.5px;color:var(--muted);margin-top:6px}
 .stat{font-family:var(--mono);font-size:12.5px;color:var(--muted);margin:10px 2px 8px}
 .stat b{color:var(--ink)}
