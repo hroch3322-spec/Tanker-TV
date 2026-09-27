@@ -71,6 +71,8 @@ Desktop reload of that server, wide window:
 - Tac Report: National and the GACC chips, then regions from most aircraft to least. The status line read 30 open, 14 closed, 23 no MAP, 3 day off, 106 aircraft. On the first reload the yellow ADS-B line was up: providers failing, last good snapshot from api.adsb.lol, 0 s old. A health check after that was fresh (`aircraft.ok` true, age about 2 s, count 1). The banner is the stale-snapshot path in `refresh()`, not a v15 server.
 - Editor: Aircraft lookup, the list, and the form. Add and Reset are there. No row was saved and Reset was not clicked. Leaving the Editor returned to Base Finder with the map painted.
 
+Desktop after the map-button removal: Base Finder, Fleet Board, and Tac Report each show the legend directly under the map. Lower 48, Alaska, and COS are not under any of those maps. The Editor has no map. Nothing was saved.
+
 ## In progress
 
 Nothing half-written. Justin has not entered cruise speeds or marked which leads are ASMs. Until `spd` is set, those ships show "no speed set" and are not ranked, so a real fire will often say no Lead/ASM is available. That is expected.
