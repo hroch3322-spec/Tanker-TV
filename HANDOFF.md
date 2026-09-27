@@ -73,6 +73,8 @@ Desktop reload of that server, wide window:
 
 Desktop after the map-button removal: Base Finder, Fleet Board, and Tac Report each show the legend directly under the map. Lower 48, Alaska, and COS are not under any of those maps. The Editor has no map. Nothing was saved.
 
+Desktop after the transponder-type silhouettes: Fleet Board, Leads/ASMs. K-5 (N618, roster type Leadplane) was shut down at Boise, last seen 13 minutes earlier. The list row and the marker tooltip both said K-5, N618, Leadplane, At Boise, shut down. The marker's SVG label was "Beechcraft King Air 200 / 260" (the transponder had sent BE20). Other leads with no known type still labeled "Unknown type". On LAT, a C-130 marker stayed "Lockheed C-130H / MAFFS", and the BAe 146 and MD-87 labels were still there. Nothing was saved.
+
 ## In progress
 
 Nothing half-written. Justin has not entered cruise speeds or marked which leads are ASMs. Until `spd` is set, those ships show "no speed set" and are not ranked, so a real fire will often say no Lead/ASM is available. That is expected.
