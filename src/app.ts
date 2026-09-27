@@ -54,7 +54,7 @@ import { selfTest } from "./lib/selftest";
 import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
 import { DOW_SHORT, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "./lib/mapdates";
-import { keyFor, svg } from "./lib/silhouettes";
+import { shapeKey, svg } from "./lib/silhouettes";
 
 const BUNDLED_B = structuredClone(basesJson) as Base[];
 const BUNDLED_F = structuredClone(fleetJson) as Tail[];
@@ -71,6 +71,8 @@ type AcRec = {
   age: number;
   ts: number;
   call: string;
+  /** ICAO type from the transponder, such as BE20. Empty when the feed has not sent one. */
+  icao: string;
 };
 
 type Fire = {
@@ -508,6 +510,28 @@ function classify(a: AcRec | null, hex: string): Classif {
   return { code: "air", label: "Airborne", nb };
 }
 
+const ICAO_KEY = "atv_icao";
+let icaoSeen: Record<string, string> = {};
+try {
+  const saved = localStorage.getItem(ICAO_KEY);
+  if (saved) icaoSeen = JSON.parse(saved) || {};
+} catch {
+  /* ignore */
+}
+function rememberIcao(hex: string, code: string): string {
+  const next = code.trim().toUpperCase();
+  if (!hex) return "";
+  if (!next) return icaoSeen[hex] || "";
+  if (icaoSeen[hex] === next) return next;
+  icaoSeen[hex] = next;
+  try {
+    localStorage.setItem(ICAO_KEY, JSON.stringify(icaoSeen));
+  } catch {
+    /* ignore */
+  }
+  return next;
+}
+
 async function pollAircraft() {
   try {
     const c = new AbortController();
@@ -533,6 +557,7 @@ async function pollAircraft() {
         age: rec.seen_pos != null ? rec.seen_pos : rec.seen ?? 0,
         ts: now,
         call: (rec.flight || "").trim(),
+        icao: rememberIcao(h, typeof rec.t === "string" ? rec.t : ""),
       };
       recSample(h, ac[h]);
     }
@@ -694,10 +719,10 @@ function tankerNumIcon(id: string, stack: number) {
     html: `<span>${esc(id)}</span>`,
   });
 }
-function acIcon(col: string, rot: number, sel: boolean, stale: boolean | "dim", type: string) {
+function acIcon(col: string, rot: number, sel: boolean, stale: boolean | "dim", type: string, icao = "") {
   const size = 36;
   const op = stale === "dim" ? 0.7 : stale ? 0.45 : 1;
-  const body = svg(keyFor(type), { color: col, heading: rot, size });
+  const body = svg(shapeKey(type, icao), { color: col, heading: rot, size });
   return L.divIcon({
     className: "acsil",
     iconSize: [size, size],
@@ -989,7 +1014,7 @@ function drawMap(finderResults: RankedBase[] | null) {
             (dst.lowConf ? " · low conf" : "")
         : "";
       const onRamp = mode === "tac" && st.c.code === "base" && !!st.c.base;
-      let icon = acIcon(col, rot, selHex === st.fl.h, st.c.persisted ? "dim" : st.c.stale || st.c.code === "nosig", st.fl.t);
+      let icon = acIcon(col, rot, selHex === st.fl.h, st.c.persisted ? "dim" : st.c.stale || st.c.code === "nosig", st.fl.t, a.icao);
       if (onRamp && st.c.base) {
         const n = rampStack.get(st.c.base.c) ?? 0;
         rampStack.set(st.c.base.c, n + 1);
@@ -1029,7 +1054,7 @@ const LG_KEY = "tb_lastGood",
   LG_MAX_H = 36;
 let lastGood: Record<
   string,
-  { lat: number; lon: number; ts: number; code: string; baseC: string | null; baseN: string | null }
+  { lat: number; lon: number; ts: number; code: string; baseC: string | null; baseN: string | null; icao?: string }
 > = {};
 try {
   const s = localStorage.getItem(LG_KEY);
@@ -1061,6 +1086,7 @@ function fleetStates(): FleetState[] {
           code: c.code,
           baseC: c.base ? c.base.c : null,
           baseN: c.base ? c.base.n : null,
+          icao: rec.icao || undefined,
         };
         saveLG();
       } else if (c.code === "fire" || c.code === "air") {
@@ -1072,7 +1098,7 @@ function fleetStates(): FleetState[] {
     } else {
       const lg = lastGood[fl.h];
       if (lg && now - lg.ts < LG_MAX_H * 3600 * 1000) {
-        rec = { lat: lg.lat, lon: lg.lon, alt: "ground", gs: 0, track: null, vr: null, age: (now - lg.ts) / 1000, ts: lg.ts, call: "" };
+        rec = { lat: lg.lat, lon: lg.lon, alt: "ground", gs: 0, track: null, vr: null, age: (now - lg.ts) / 1000, ts: lg.ts, call: "", icao: lg.icao || icaoSeen[fl.h] || "" };
         c =
           lg.code === "base" && lg.baseC
             ? { code: "base", label: "At " + lg.baseN, base: B.find((b) => b.c === lg.baseC), persisted: true }

@@ -12,7 +12,7 @@ import { fmtETE, parsePos } from "../src/lib/parse";
 import { selfTest } from "../src/lib/selftest";
 import { filterFleet, kindOf, parseFilter, parseIds } from "../src/lib/fleetFilter";
 import { daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "../src/lib/mapdates";
-import { keyFor, svg } from "../src/lib/silhouettes";
+import { keyFor, shapeKey, svg } from "../src/lib/silhouettes";
 import { fmtClock, solarTimes } from "../src/lib/solar";
 import { BASE_TZ, tzFor } from "../src/lib/tz";
 import bases from "../src/data/bases.json";
@@ -598,6 +598,14 @@ describe("aircraft silhouettes", () => {
     expect(keyFor("AT-802 Fire Boss")).toBe("AT8F");
     expect(keyFor("AT8T", { floats: true })).toBe("AT8F");
     expect(keyFor("")).toBe("GENERIC");
+  });
+
+  it("uses the transponder type when the roster type is a role", () => {
+    expect(shapeKey("Leadplane", "BE20")).toBe("BE20");
+    expect(shapeKey("Air Attack", "AC90")).toBe("AC90");
+    expect(shapeKey("BAe 146-200", "BE20")).toBe("B46X");
+    expect(shapeKey("Leadplane", "")).toBe("GENERIC");
+    expect(shapeKey("Leadplane", "ZZZZ")).toBe("GENERIC");
   });
 
   it("draws a colored planform with the nose along the heading", () => {

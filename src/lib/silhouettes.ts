@@ -73,6 +73,14 @@ export function keyFor(typeOrName: string | null | undefined, opts?: SilhouetteO
   return k;
 }
 
+// Roster type wins. A role string such as Leadplane has no shape, so use the
+// ICAO type the transponder sent. An unknown code stays the chevron.
+export function shapeKey(rosterType: string | null | undefined, icao?: string | null): string {
+  const fromRoster = keyFor(rosterType);
+  if (fromRoster !== "GENERIC") return fromRoster;
+  return keyFor(icao);
+}
+
 // Bigger when zoomed in, never too small to read on a phone.
 export function sizeForZoom(z: number | null | undefined): number {
   if (z == null) return 44;
