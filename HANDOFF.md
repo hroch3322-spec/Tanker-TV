@@ -58,6 +58,19 @@ Desktop after the silhouette change: Base Finder zoomed over central Texas. T-12
 
 Desktop after the editor stick: Editor, wide window. A-4 was selected. The left list was scrolled to the bottom and the form still showed On the board for A-4. Clicking the bottom ship switched the form to that DC-10. Bases: Abilene stayed on the form while the base list scrolled. Nothing was saved.
 
+## Checked 2026-09-27
+
+Stayed on `cursor/combined-atv-view-443c`. Did not merge PR #4. No product code changed. Nothing was saved.
+
+`GET /api/health` was already `"version":"16.0.0"` and `"fleet":89` (ADS-B hex count, not the 106-ship board). Listen PID 4648, `node server/index.mjs`, started 18:41 UTC in tmux `atv-dev`. That is this branch. It was not killed.
+
+Desktop reload of that server, wide window:
+
+- Base Finder: fire box `38.8394, -105.043`, Rank, and Hayden Pass (17 of 67). Colorado Springs is first. The list is on the left and the map is on the right.
+- Fleet Board chips: All 106, LAT 35, VLAT 4, Scooper 7, Leads/ASMs 33, Air Attacks 27, Custom 0. The line under the chips reads "Tracking all 106 aircraft." T-01 still reads "Days off: Tuesday, Monday".
+- Tac Report: National and the GACC chips, then regions from most aircraft to least. The status line read 30 open, 14 closed, 23 no MAP, 3 day off, 106 aircraft. On the first reload the yellow ADS-B line was up: providers failing, last good snapshot from api.adsb.lol, 0 s old. A health check after that was fresh (`aircraft.ok` true, age about 2 s, count 1). The banner is the stale-snapshot path in `refresh()`, not a v15 server.
+- Editor: Aircraft lookup, the list, and the form. Add and Reset are there. No row was saved and Reset was not clicked. Leaving the Editor returned to Base Finder with the map painted.
+
 ## In progress
 
 Nothing half-written. Justin has not entered cruise speeds or marked which leads are ASMs. Until `spd` is set, those ships show "no speed set" and are not ranked, so a real fire will often say no Lead/ASM is available. That is expected.
