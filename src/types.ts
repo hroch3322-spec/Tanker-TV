@@ -32,6 +32,8 @@ export type Tail = {
   r: string;
   h: string;
   t: string;
+  /** Silhouette key. Empty means the make and model, then the transponder type. */
+  sil?: string;
   o: string;
   g: number;
   v: boolean;

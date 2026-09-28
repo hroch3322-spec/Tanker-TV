@@ -54,7 +54,8 @@ import { selfTest } from "./lib/selftest";
 import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
 import { DOW_SHORT, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "./lib/mapdates";
-import { shapeKey, svg } from "./lib/silhouettes";
+import { registryFill } from "./lib/registry";
+import { keyFor, shapeChoices, shapeKey, svg } from "./lib/silhouettes";
 
 const BUNDLED_B = structuredClone(basesJson) as Base[];
 const BUNDLED_F = structuredClone(fleetJson) as Tail[];
@@ -719,10 +720,10 @@ function tankerNumIcon(id: string, stack: number) {
     html: `<span>${esc(id)}</span>`,
   });
 }
-function acIcon(col: string, rot: number, sel: boolean, stale: boolean | "dim", type: string, icao = "") {
+function acIcon(col: string, rot: number, sel: boolean, stale: boolean | "dim", type: string, icao = "", sil = "") {
   const size = 36;
   const op = stale === "dim" ? 0.7 : stale ? 0.45 : 1;
-  const body = svg(shapeKey(type, icao), { color: col, heading: rot, size });
+  const body = svg(shapeKey(type, icao, sil), { color: col, heading: rot, size });
   return L.divIcon({
     className: "acsil",
     iconSize: [size, size],
@@ -1014,7 +1015,7 @@ function drawMap(finderResults: RankedBase[] | null) {
             (dst.lowConf ? " · low conf" : "")
         : "";
       const onRamp = mode === "tac" && st.c.code === "base" && !!st.c.base;
-      let icon = acIcon(col, rot, selHex === st.fl.h, st.c.persisted ? "dim" : st.c.stale || st.c.code === "nosig", st.fl.t, a.icao);
+      let icon = acIcon(col, rot, selHex === st.fl.h, st.c.persisted ? "dim" : st.c.stale || st.c.code === "nosig", st.fl.t, a.icao, st.fl.sil);
       if (onRamp && st.c.base) {
         const n = rampStack.get(st.c.base.c) ?? 0;
         rampStack.set(st.c.base.c, n + 1);
@@ -1887,6 +1888,8 @@ function readTail(keepEmpty = false): { tail: Tail } | { error: string } {
     v: k === "vlat" || fieldOn("v"),
     k,
   };
+  const sil = fieldVal("sil");
+  if (sil) tail.sil = sil;
   if (k === "lat" || k === "vlat") {
     tail.mf = k === "lat" && fieldOn("mf");
     const locked = k === "vlat" || !!tail.mf;
@@ -1969,6 +1972,7 @@ function renderEditor() {
         );
   $("edList").innerHTML = items.length ? items.join("") : `<div class="edempty">Nothing matches.</div>`;
   $("edForm").innerHTML = edFormHTML();
+  paintSilPreview();
 }
 
 function edFormHTML(): string {
@@ -1980,8 +1984,9 @@ function edFormHTML(): string {
       <div id="edErr" class="ederr"></div>
       <div class="edsec"><h3>On the board</h3><div class="edgrid">
         ${input("id", "Tanker number", t.id)}
-        ${input("r", "N-number", t.r)}
-        ${input("t", "Type", t.t)}
+        <label>N-number<br><span class="nlook"><input data-f="r" value="${esc(t.r)}"><button type="button" id="edLookup">Look up</button></span></label>
+        ${input("t", "Make and model", t.t)}
+        <label class="wide">Silhouette<br><span class="silrow"><select data-f="sil">${silOptions(t.sil)}</select><span id="edSilPrev"></span></span></label>
         ${input("o", "Owner", t.o)}
         <label>Kind<br><select data-f="k">${["lat", "vlat", "scooper", "lead", "aa"].map((k) => `<option value="${k}"${t.k === k ? " selected" : ""}>${esc(KIND_LABEL[k as Tail["k"]])}</option>`).join("")}</select></label>
         <label class="edcheck"><input type="checkbox" data-f="v"${t.v ? " checked" : ""}> VLAT flag</label>
@@ -2053,6 +2058,62 @@ function edFormHTML(): string {
     </div>
     <div class="sharebar"><button type="button" id="edSave">Save</button>${edNew ? "" : `<button type="button" id="edRemove">Remove</button>`}</div>
   </form>`;
+}
+
+function silOptions(selected: string | undefined): string {
+  const cur = selected || "";
+  const opts = [`<option value="">Match the make and model</option>`];
+  for (const s of shapeChoices()) {
+    opts.push(`<option value="${esc(s.key)}"${cur === s.key ? " selected" : ""}>${esc(s.name)}</option>`);
+  }
+  opts.push(`<option value="GENERIC"${cur === "GENERIC" ? " selected" : ""}>Chevron (unknown)</option>`);
+  return opts.join("");
+}
+
+function paintSilPreview() {
+  const el = document.getElementById("edSilPrev");
+  if (!el) return;
+  const sil = fieldVal("sil");
+  const type = fieldVal("t");
+  const key = sil ? shapeKey(type, "", sil) : keyFor(type);
+  el.innerHTML = svg(key, { color: "#20558A", heading: 0, size: 44 });
+}
+
+async function lookupReg() {
+  const n = fieldVal("r").trim();
+  const errEl = document.getElementById("edErr");
+  if (!n) {
+    if (errEl) errEl.textContent = "Enter an N-number.";
+    return;
+  }
+  const btn = document.getElementById("edLookup") as HTMLButtonElement | null;
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fetch("/api/reg?n=" + encodeURIComponent(n), { cache: "no-store" });
+    const j = await r.json();
+    if (!j || !j.ok) {
+      if (errEl) errEl.textContent = (j && j.error) || "Registry lookup failed.";
+      return;
+    }
+    const fill = registryFill(j);
+    const typeEl = document.querySelector('#edForm [data-f="t"]') as HTMLInputElement | null;
+    const silEl = document.querySelector('#edForm [data-f="sil"]') as HTMLSelectElement | null;
+    const hexEl = document.querySelector('#edForm [data-f="h"]') as HTMLInputElement | null;
+    if (typeEl && fill.label) typeEl.value = fill.label;
+    if (silEl) silEl.value = fill.sil;
+    let note = "";
+    if (hexEl && fill.hex) {
+      const cur = hexEl.value.trim().toLowerCase();
+      if (!cur) hexEl.value = fill.hex;
+      else if (cur !== fill.hex) note = `Registry hex is ${fill.hex}. This form still has ${cur}.`;
+    }
+    if (errEl) errEl.textContent = note;
+    paintSilPreview();
+  } catch {
+    if (errEl) errEl.textContent = "Registry lookup failed.";
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 function showEdErr(msg: string) {
@@ -2518,6 +2579,7 @@ function bind() {
   $("editorUI").addEventListener("change", (e) => {
     const t = e.target as HTMLElement;
     if (!(t instanceof HTMLInputElement || t instanceof HTMLSelectElement)) return;
+    if (t.dataset.f === "sil" || t.dataset.f === "t") paintSilPreview();
     if (t.dataset.f !== "k" && t.dataset.f !== "mf" && t.dataset.f !== "nia") return;
     const k = fieldVal("k");
     const mf = fieldOn("mf");
@@ -2536,8 +2598,24 @@ function bind() {
     if (aktp) aktp.hidden = !niaOn;
     if (lead) lead.hidden = k !== "lead";
   });
+  $("editorUI").addEventListener("input", (e) => {
+    const t = e.target as HTMLElement;
+    if (t instanceof HTMLInputElement && t.dataset.f === "t") paintSilPreview();
+  });
+  $("editorUI").addEventListener("keydown", (e) => {
+    if (!(e instanceof KeyboardEvent) || e.key !== "Enter") return;
+    const el = e.target;
+    if (el instanceof HTMLInputElement && el.dataset.f === "r") {
+      e.preventDefault();
+      void lookupReg();
+    }
+  });
   $("editorUI").addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
+    if (t.closest("#edLookup")) {
+      void lookupReg();
+      return;
+    }
     const dow = t.closest("[data-dow]") as HTMLElement | null;
     if (dow) {
       dow.classList.toggle("on");

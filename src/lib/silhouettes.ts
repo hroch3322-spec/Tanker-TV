@@ -73,12 +73,21 @@ export function keyFor(typeOrName: string | null | undefined, opts?: SilhouetteO
   return k;
 }
 
-// Roster type wins. A role string such as Leadplane has no shape, so use the
-// ICAO type the transponder sent. An unknown code stays the chevron.
-export function shapeKey(rosterType: string | null | undefined, icao?: string | null): string {
+// A picked silhouette wins, including the chevron. Otherwise the roster model
+// wins. A role string such as Leadplane has no shape, so use the ICAO type the
+// transponder sent. An unknown code stays the chevron.
+export function shapeKey(rosterType: string | null | undefined, icao?: string | null, sil?: string | null): string {
+  if (sil && SHAPES[sil]) return sil;
   const fromRoster = keyFor(rosterType);
   if (fromRoster !== "GENERIC") return fromRoster;
   return keyFor(icao);
+}
+
+export function shapeChoices(): { key: string; name: string }[] {
+  return Object.keys(SHAPES)
+    .filter((key) => key !== "GENERIC")
+    .map((key) => ({ key, name: SHAPES[key].name }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // Bigger when zoomed in, never too small to read on a phone.

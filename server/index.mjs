@@ -256,6 +256,37 @@ function health() {
   };
 }
 
+function normReg(raw) {
+  const s = String(raw || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!s) return "";
+  const n = s.startsWith("N") ? s : "N" + s;
+  if (!/^N[1-9][0-9A-Z]{0,4}$/.test(n)) return "";
+  return n;
+}
+
+async function getReg(raw) {
+  const reg = normReg(raw);
+  if (!reg) return { ok: false, error: "Enter an N-number." };
+  try {
+    const r = await fetchTO("https://api.adsbdb.com/v0/aircraft/" + encodeURIComponent(reg), 8000);
+    if (r.status === 404) return { ok: false, error: "No aircraft registered as " + reg + "." };
+    if (!r.ok) return { ok: false, error: "Registry lookup failed." };
+    const j = await r.json();
+    const a = j && j.response && j.response.aircraft;
+    if (!a || !a.registration) return { ok: false, error: "No aircraft registered as " + reg + "." };
+    return {
+      ok: true,
+      registration: reg,
+      manufacturer: a.manufacturer || "",
+      model: a.type || "",
+      icao: a.icao_type || "",
+      hex: String(a.mode_s || "").toLowerCase(),
+    };
+  } catch {
+    return { ok: false, error: "Registry lookup failed." };
+  }
+}
+
 async function handleApi(req, res) {
   const url = new URL(req.url, "http://localhost");
   const path = url.pathname;
@@ -273,6 +304,11 @@ async function handleApi(req, res) {
   if (path === "/api/fires") {
     const body = await getFires(force);
     json(res, body.ok ? 200 : 502, body);
+    return true;
+  }
+  if (path === "/api/reg") {
+    const body = await getReg(url.searchParams.get("n") || "");
+    json(res, body.ok ? 200 : body.error === "Enter an N-number." ? 400 : 502, body);
     return true;
   }
   if (path === "/api/trace") {

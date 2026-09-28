@@ -12,6 +12,7 @@ import { fmtETE, parsePos } from "../src/lib/parse";
 import { selfTest } from "../src/lib/selftest";
 import { filterFleet, kindOf, parseFilter, parseIds } from "../src/lib/fleetFilter";
 import { daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "../src/lib/mapdates";
+import { registryFill } from "../src/lib/registry";
 import { keyFor, shapeKey, svg } from "../src/lib/silhouettes";
 import { fmtClock, solarTimes } from "../src/lib/solar";
 import { BASE_TZ, tzFor } from "../src/lib/tz";
@@ -606,6 +607,28 @@ describe("aircraft silhouettes", () => {
     expect(shapeKey("BAe 146-200", "BE20")).toBe("B46X");
     expect(shapeKey("Leadplane", "")).toBe("GENERIC");
     expect(shapeKey("Leadplane", "ZZZZ")).toBe("GENERIC");
+  });
+
+  it("lets a picked silhouette win", () => {
+    expect(shapeKey("Air Attack", "BE20", "C550")).toBe("C550");
+    expect(shapeKey("BAe 146-200", "BE20", "GENERIC")).toBe("GENERIC");
+    expect(shapeKey("BAe 146-200", "BE20", "")).toBe("B46X");
+    expect(shapeKey("Leadplane", "BE20")).toBe("BE20");
+  });
+
+  it("maps a registry record to make, model, and silhouette", () => {
+    expect(registryFill({ manufacturer: "Cessna", model: "Citation II", icao: "C550", hex: "A70712" })).toEqual({
+      label: "Cessna Citation II",
+      sil: "C550",
+      hex: "a70712",
+    });
+    expect(registryFill({ manufacturer: "Cessna", model: "Citation II", icao: "ZZZZ", hex: "A70712" }).sil).toBe("C550");
+    expect(registryFill({ manufacturer: "Widgets", model: "Mark 9", icao: "ZZZZ", hex: "nope" })).toEqual({
+      label: "Widgets Mark 9",
+      sil: "",
+      hex: "",
+    });
+    expect(registryFill({ manufacturer: "Cessna", model: "Cessna Citation II", icao: "C550", hex: "a70712" }).label).toBe("Cessna Citation II");
   });
 
   it("draws a colored planform with the nose along the heading", () => {
