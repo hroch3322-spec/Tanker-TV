@@ -54,6 +54,7 @@ import { selfTest } from "./lib/selftest";
 import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
 import { DOW_SHORT, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "./lib/mapdates";
+import { cruiseTas } from "./lib/cruise";
 import { registryFill } from "./lib/registry";
 import { keyFor, shapeChoices, shapeKey, svg } from "./lib/silhouettes";
 
@@ -1896,6 +1897,10 @@ function readTail(keepEmpty = false): { tail: Tail } | { error: string } {
     tail.nia = !locked && fieldOn("nia");
     tail.aktp = !locked && tail.nia && fieldOn("aktp");
   }
+  if (k === "aa") {
+    const n = Number(fieldVal("spd"));
+    if (n > 0) tail.spd = n;
+  }
   if (k === "lead") {
     const role = fieldVal("role");
     tail.role = role === "asm" ? "asm" : "leadplane";
@@ -1973,6 +1978,7 @@ function renderEditor() {
   $("edList").innerHTML = items.length ? items.join("") : `<div class="edempty">Nothing matches.</div>`;
   $("edForm").innerHTML = edFormHTML();
   paintSilPreview();
+  rememberShape();
 }
 
 function edFormHTML(): string {
@@ -1999,9 +2005,11 @@ function edFormHTML(): string {
         <label class="edcheck"><input type="checkbox" data-f="nia"${t.nia ? " checked" : ""}> Non-IA Rated Airtanker (Lead/ASM Required)</label>
         <label class="edcheck" id="edAktp"${t.nia ? "" : " hidden"}><input type="checkbox" data-f="aktp"${t.aktp ? " checked" : ""}> AKTP on board (right seat)</label>
       </div>
+      <div id="edSpd" class="edgrid" style="margin-top:8px"${t.k === "lead" || t.k === "aa" ? "" : " hidden"}>
+        <label>Cruise speed (kts TAS)<br><span id="edSpdNote" class="ednote"></span><input data-f="spd" value="${t.spd != null ? esc(String(t.spd)) : ""}"></label>
+      </div>
       <div id="edLead" class="edgrid" style="margin-top:8px"${t.k === "lead" ? "" : " hidden"}>
         <label>Type<br><select data-f="role"><option value="leadplane"${leadRole(t) !== "asm" ? " selected" : ""}>Leadplane</option><option value="asm"${t.role === "asm" ? " selected" : ""}>ASM</option></select></label>
-        ${input("spd", "Cruise speed (kts TAS)", t.spd != null ? String(t.spd) : "", note("Required. Used for Lead/ASM ETE."))}
         ${input("su", "Startup/launch time (min)", String(t.su ?? 0), note("Optional. Added when this ship is still on the ground."))}
       </div>
       </div>
@@ -2079,6 +2087,43 @@ function paintSilPreview() {
   el.innerHTML = svg(key, { color: "#20558A", heading: 0, size: 44 });
 }
 
+/** Shape whose typical cruise is currently in the box, so a later pick can replace only that number. */
+let edCruiseSil = "";
+
+function shapeNow(): string {
+  const sil = fieldVal("sil");
+  return sil ? shapeKey(fieldVal("t"), "", sil) : keyFor(fieldVal("t"));
+}
+
+function paintCruiseNote() {
+  const note = document.getElementById("edSpdNote");
+  if (!note) return;
+  const typical = cruiseTas(shapeNow());
+  const base = typical != null
+    ? "Typical cruise for this model. Change it if this ship is different."
+    : "No typical speed is on file for this model.";
+  note.textContent = fieldVal("k") === "lead" ? base + " Required for Lead/ASM ETE." : base;
+}
+
+function rememberShape() {
+  if (!document.getElementById("edSpdNote")) return;
+  edCruiseSil = shapeNow();
+  paintCruiseNote();
+}
+
+function onSilhouetteChange() {
+  const box = document.querySelector('#edForm [data-f="spd"]') as HTMLInputElement | null;
+  const next = shapeNow();
+  if (box) {
+    const typical = cruiseTas(next);
+    const prev = cruiseTas(edCruiseSil);
+    const cur = box.value.trim();
+    if (!cur || (prev != null && cur === String(prev))) box.value = typical != null ? String(typical) : "";
+  }
+  edCruiseSil = next;
+  paintCruiseNote();
+}
+
 async function lookupReg() {
   const n = fieldVal("r").trim();
   const errEl = document.getElementById("edErr");
@@ -2107,8 +2152,12 @@ async function lookupReg() {
       if (!cur) hexEl.value = fill.hex;
       else if (cur !== fill.hex) note = `Registry hex is ${fill.hex}. This form still has ${cur}.`;
     }
+    const spdEl = document.querySelector('#edForm [data-f="spd"]') as HTMLInputElement | null;
+    if (spdEl && !spdEl.value.trim() && fill.spd != null) spdEl.value = String(fill.spd);
     if (errEl) errEl.textContent = note;
     paintSilPreview();
+    edCruiseSil = shapeNow();
+    paintCruiseNote();
   } catch {
     if (errEl) errEl.textContent = "Registry lookup failed.";
   } finally {
@@ -2580,6 +2629,7 @@ function bind() {
     const t = e.target as HTMLElement;
     if (!(t instanceof HTMLInputElement || t instanceof HTMLSelectElement)) return;
     if (t.dataset.f === "sil" || t.dataset.f === "t") paintSilPreview();
+    if (t.dataset.f === "sil") onSilhouetteChange();
     if (t.dataset.f !== "k" && t.dataset.f !== "mf" && t.dataset.f !== "nia") return;
     const k = fieldVal("k");
     const mf = fieldOn("mf");
@@ -2589,6 +2639,7 @@ function bind() {
     const niaBox = document.getElementById("edNia");
     const aktp = document.getElementById("edAktp");
     const lead = document.getElementById("edLead");
+    const spdRow = document.getElementById("edSpd");
     if (maffs) maffs.hidden = k !== "lat";
     if (lock) {
       lock.hidden = !(k === "vlat" || (k === "lat" && mf));
@@ -2597,6 +2648,8 @@ function bind() {
     if (niaBox) niaBox.hidden = !(k === "lat" && !mf);
     if (aktp) aktp.hidden = !niaOn;
     if (lead) lead.hidden = k !== "lead";
+    if (spdRow) spdRow.hidden = !(k === "lead" || k === "aa");
+    paintCruiseNote();
   });
   $("editorUI").addEventListener("input", (e) => {
     const t = e.target as HTMLElement;

@@ -1,3 +1,4 @@
+import { cruiseTas } from "./cruise";
 import { keyFor } from "./silhouettes";
 
 /** Fields the registration proxy returns. Owner is not included. */
@@ -8,11 +9,12 @@ export type RegistryAircraft = {
   hex?: string | null;
 };
 
-/** Make and model label, silhouette key (empty when none matches), and hex. */
+/** Make and model label, silhouette key (empty when none matches), hex, and typical cruise. */
 export type RegistryFill = {
   label: string;
   sil: string;
   hex: string;
+  spd: number | null;
 };
 
 function clean(s: string | null | undefined): string {
@@ -32,5 +34,5 @@ export function registryFill(rec: RegistryAircraft): RegistryFill {
   const fromModel = keyFor(model);
   const sil = fromIcao !== "GENERIC" ? fromIcao : fromLabel !== "GENERIC" ? fromLabel : fromModel !== "GENERIC" ? fromModel : "";
   const hex = clean(rec.hex).toLowerCase();
-  return { label, sil, hex: /^[0-9a-f]{6}$/.test(hex) ? hex : "" };
+  return { label, sil, hex: /^[0-9a-f]{6}$/.test(hex) ? hex : "", spd: cruiseTas(sil) };
 }

@@ -12,6 +12,7 @@ import { fmtETE, parsePos } from "../src/lib/parse";
 import { selfTest } from "../src/lib/selftest";
 import { filterFleet, kindOf, parseFilter, parseIds } from "../src/lib/fleetFilter";
 import { daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "../src/lib/mapdates";
+import { cruiseTas } from "../src/lib/cruise";
 import { registryFill } from "../src/lib/registry";
 import { keyFor, shapeKey, svg } from "../src/lib/silhouettes";
 import { fmtClock, solarTimes } from "../src/lib/solar";
@@ -621,14 +622,24 @@ describe("aircraft silhouettes", () => {
       label: "Cessna Citation II",
       sil: "C550",
       hex: "a70712",
+      spd: 370,
     });
     expect(registryFill({ manufacturer: "Cessna", model: "Citation II", icao: "ZZZZ", hex: "A70712" }).sil).toBe("C550");
     expect(registryFill({ manufacturer: "Widgets", model: "Mark 9", icao: "ZZZZ", hex: "nope" })).toEqual({
       label: "Widgets Mark 9",
       sil: "",
       hex: "",
+      spd: null,
     });
     expect(registryFill({ manufacturer: "Cessna", model: "Cessna Citation II", icao: "C550", hex: "a70712" }).label).toBe("Cessna Citation II");
+  });
+
+  it("uses a typical cruise for known shapes and nothing for the rest", () => {
+    expect(cruiseTas("C550")).toBe(370);
+    expect(cruiseTas("BE20")).toBe(289);
+    expect(cruiseTas("DC10")).toBeNull();
+    expect(cruiseTas("")).toBeNull();
+    expect(registryFill({ manufacturer: "Beechcraft", model: "King Air 200", icao: "BE20", hex: "a80c75" }).spd).toBe(289);
   });
 
   it("draws a colored planform with the nose along the heading", () => {
