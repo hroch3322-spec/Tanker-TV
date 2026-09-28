@@ -6,6 +6,25 @@
 *{box-sizing:border-box;margin:0;padding:0}
 html{-webkit-text-size-adjust:100%}
 body{background:var(--paper);color:var(--ink);font:15px/1.45 -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;padding:14px 12px 60px;max-width:880px;margin:0 auto}
+.topbar{display:flex;justify-content:space-between;align-items:flex-start;gap:12px 16px;margin-bottom:12px}
+.topbar-titles{min-width:0}
+.topbar-acts{display:flex;gap:8px;align-items:flex-start;flex-shrink:0;margin-left:auto}
+.drop{position:relative}
+.corner{border:1.5px solid var(--ink);background:#fff;border-radius:8px;padding:8px 12px;font-weight:800;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink);white-space:nowrap}
+.corner.on{background:var(--ink);color:#fff}
+.dropbox{position:absolute;right:0;top:calc(100% + 6px);z-index:30;width:min(380px,calc(100vw - 24px));background:#fff;border:1.5px solid var(--ink);border-radius:10px;padding:12px;box-shadow:0 8px 24px rgba(22,35,46,.16)}
+.dropbox textarea{width:100%;font:14px var(--mono);padding:7px 8px;border:1.5px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);min-height:72px;resize:vertical}
+.dropbox .f{margin-top:8px}
+.dropbox .seg{margin-top:0}
+.dropbox .seg button{font-size:11px;letter-spacing:.04em;padding:8px 4px;text-transform:none}
+.suggestprompt{font-size:13px;font-weight:700;margin:0 0 8px}
+#edPass{width:100%;font:16px var(--mono);padding:9px 10px;border:1.5px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink)}
+#edBack{margin-bottom:10px}
+.ednotes{margin-top:10px}
+.ednoteitem{border-top:1px solid var(--line);padding:8px 0;font-size:13px}
+.ednoteitem b{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+body[data-mode="editor"] .modeseg,body[data-mode="editor"] .how{display:none}
+@media(max-width:640px){.topbar{flex-wrap:wrap}}
 .eyebrow{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);font-weight:600}
 h1{font-size:21px;letter-spacing:.05em;text-transform:uppercase;font-weight:800;margin:2px 0 2px}
 h1 .h1full{font-size:14px;letter-spacing:.08em;color:var(--muted);font-weight:700;margin-left:4px}

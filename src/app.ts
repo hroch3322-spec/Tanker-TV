@@ -58,6 +58,7 @@ import { DOW_SHORT, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, 
 import { cruiseTas } from "./lib/cruise";
 import { registryFill } from "./lib/registry";
 import { keyFor, shapeChoices, shapeKey, svg } from "./lib/silhouettes";
+import { suggestError, type SuggestKind } from "./lib/suggest";
 
 const BUNDLED_B = structuredClone(basesJson) as Base[];
 const BUNDLED_F = structuredClone(fleetJson) as Tail[];
@@ -371,6 +372,12 @@ function destETA(a: AcRec, fl: Tail, hex: string): Dest | null {
 }
 
 let mode: "finder" | "fleet" | "tac" | "editor" = "finder";
+let boardMode: "finder" | "fleet" | "tac" = "finder";
+let askEditor = false;
+let editorOk = false;
+let sugKind: SuggestKind = "broken";
+const EDITOR_PASS = "PMS508";
+const EDITOR_KEY = "atv_editor";
 let edKind: "fleet" | "base" = "fleet";
 let edQuery = "";
 let edKey: string | null = null;
@@ -1997,6 +2004,7 @@ function renderEditor() {
   $("edForm").innerHTML = edFormHTML();
   paintSilPreview();
   rememberShape();
+  loadSuggestions();
 }
 
 function edFormHTML(): string {
@@ -2478,6 +2486,70 @@ function setTacChips() {
   });
 }
 
+function editorUnlocked(): boolean {
+  if (editorOk) return true;
+  try {
+    editorOk = sessionStorage.getItem(EDITOR_KEY) === "1";
+  } catch {
+    editorOk = false;
+  }
+  return editorOk;
+}
+
+function showEditorGate() {
+  $("suggestBox").hidden = true;
+  $("suggestBtn").setAttribute("aria-expanded", "false");
+  $("editorGate").hidden = false;
+  $("mEdit").setAttribute("aria-expanded", "true");
+  $("edPassErr").textContent = "";
+  ($("edPass") as HTMLInputElement).focus();
+}
+
+function enterEditor() {
+  mode = "editor";
+  $("editorGate").hidden = true;
+  $("mEdit").setAttribute("aria-expanded", "false");
+  setModeUI();
+  if (map) map.closePopup();
+  render();
+}
+
+function setSuggestKind(kind: SuggestKind) {
+  sugKind = kind;
+  $("sugBroken").classList.toggle("on", kind === "broken");
+  $("sugAdd").classList.toggle("on", kind === "add");
+  $("sugNoteLabel").textContent = kind === "broken" ? "What is broken" : "What should be added";
+  $("sugHowWrap").hidden = kind !== "broken";
+  $("sugWhereWrap").hidden = kind !== "add";
+  $("sugErr").textContent = "";
+}
+
+async function loadSuggestions() {
+  const el = $("edNotes");
+  if (!el || !editorUnlocked()) return;
+  try {
+    const r = await fetch("/api/suggest", { headers: { "x-atv-pass": EDITOR_PASS } });
+    const j = (await r.json()) as { ok?: boolean; error?: string; notes?: { at?: string; kind?: string; note?: string; how?: string; where?: string }[] };
+    if (!j.ok || !j.notes) {
+      el.innerHTML = `<div class="edempty">${esc(j.error || "Could not load suggestions.")}</div>`;
+      return;
+    }
+    if (!j.notes.length) {
+      el.innerHTML = `<div class="edempty">No suggestions yet.</div>`;
+      return;
+    }
+    const rows = [...j.notes].reverse().map((n) => {
+      const kind = n.kind === "add" ? "Something to add" : "Something is broken";
+      const extra = n.kind === "add" ? n.where : n.how;
+      const when = n.at ? n.at.replace("T", " ").slice(0, 16) + " UTC" : "";
+      return `<div class="ednoteitem"><b>${esc(kind)}${when ? " · " + esc(when) : ""}</b>${esc(n.note || "")}${extra ? `<div class="ednote">${esc(extra)}</div>` : ""}</div>`;
+    });
+    el.innerHTML = `<div class="f">Suggestions</div>${rows.join("")}`;
+  } catch {
+    el.innerHTML = `<div class="edempty">Could not load suggestions.</div>`;
+  }
+}
+
 function setModeUI() {
   document.body.dataset.mode = mode;
   const ops = mode !== "editor";
@@ -2527,6 +2599,12 @@ async function copyText(text: string, ok: string) {
 function applyShare(search: string) {
   const s = parseShareQuery(search);
   mode = s.mode;
+  askEditor = false;
+  if (mode === "editor" && !editorUnlocked()) {
+    mode = "finder";
+    askEditor = true;
+  }
+  if (mode === "finder" || mode === "fleet" || mode === "tac") boardMode = mode;
   if (s.mode === "tac") tacScope = s.gacc || "national";
   fire = s.fire;
   fireName = s.fireName;
@@ -2581,6 +2659,7 @@ function bind() {
   });
   $("mFinder").onclick = () => {
     mode = "finder";
+    boardMode = mode;
     setModeUI();
     if (map) map.closePopup();
     render();
@@ -2588,6 +2667,7 @@ function bind() {
   };
   $("mFleet").onclick = () => {
     mode = "fleet";
+    boardMode = mode;
     setModeUI();
     if (map) map.closePopup();
     render();
@@ -2595,17 +2675,100 @@ function bind() {
   };
   $("mTac").onclick = () => {
     mode = "tac";
+    boardMode = mode;
     setModeUI();
     if (map) map.closePopup();
     render();
     startFleetPoll();
   };
   $("mEdit").onclick = () => {
-    mode = "editor";
+    $("suggestBox").hidden = true;
+    $("suggestBtn").setAttribute("aria-expanded", "false");
+    if (editorUnlocked()) {
+      if (mode !== "editor") enterEditor();
+      return;
+    }
+    const gate = $("editorGate");
+    const show = gate.hasAttribute("hidden");
+    gate.toggleAttribute("hidden", !show);
+    $("mEdit").setAttribute("aria-expanded", String(show));
+    $("edPassErr").textContent = "";
+    if (show) ($("edPass") as HTMLInputElement).focus();
+  };
+  $("editorGate").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const pass = ($("edPass") as HTMLInputElement).value;
+    if (pass !== EDITOR_PASS) {
+      $("edPassErr").textContent = "That password is not right.";
+      return;
+    }
+    editorOk = true;
+    try {
+      sessionStorage.setItem(EDITOR_KEY, "1");
+    } catch {
+      /* the unlock still lasts for this view */
+    }
+    ($("edPass") as HTMLInputElement).value = "";
+    enterEditor();
+  });
+  $("edPassCancel").onclick = () => {
+    $("editorGate").hidden = true;
+    $("mEdit").setAttribute("aria-expanded", "false");
+    $("edPassErr").textContent = "";
+  };
+  $("edBack").onclick = () => {
+    mode = boardMode;
     setModeUI();
     if (map) map.closePopup();
     render();
+    startFleetPoll();
+    if (map) window.setTimeout(() => map?.invalidateSize(), 0);
   };
+  $("suggestBtn").onclick = () => {
+    $("editorGate").hidden = true;
+    $("mEdit").setAttribute("aria-expanded", "false");
+    const box = $("suggestBox");
+    const show = box.hasAttribute("hidden");
+    box.toggleAttribute("hidden", !show);
+    $("suggestBtn").setAttribute("aria-expanded", String(show));
+    if (show) ($("sugNote") as HTMLTextAreaElement).focus();
+  };
+  $("sugBroken").onclick = () => setSuggestKind("broken");
+  $("sugAdd").onclick = () => setSuggestKind("add");
+  $("suggestBox").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const note = ($("sugNote") as HTMLTextAreaElement).value;
+    const how = ($("sugHow") as HTMLTextAreaElement).value;
+    const where = ($("sugWhere") as HTMLTextAreaElement).value;
+    const err = suggestError(sugKind, note, how, where);
+    $("sugErr").textContent = err || "";
+    $("sugToast").textContent = "";
+    if (err) return;
+    try {
+      const r = await fetch("/api/suggest", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: sugKind,
+          note: note.trim(),
+          how: sugKind === "broken" ? how.trim() : "",
+          where: sugKind === "add" ? where.trim() : "",
+        }),
+      });
+      const j = (await r.json()) as { ok?: boolean; error?: string };
+      if (!r.ok || !j.ok) {
+        $("sugErr").textContent = j.error || "Could not save that note.";
+        return;
+      }
+      ($("sugNote") as HTMLTextAreaElement).value = "";
+      ($("sugHow") as HTMLTextAreaElement).value = "";
+      ($("sugWhere") as HTMLTextAreaElement).value = "";
+      $("sugToast").textContent = "Saved.";
+      if (mode === "editor") loadSuggestions();
+    } catch {
+      $("sugErr").textContent = "Could not save that note.";
+    }
+  });
   $("edFleet").onclick = () => {
     edKind = "fleet";
     edKey = null;
@@ -2916,6 +3079,7 @@ export function boot() {
   applyShare(location.search);
   bind();
   setModeUI();
+  if (askEditor) showEditorGate();
   initMap();
   render();
   if (fire && mapReady && map) map.setView(fire, 7);

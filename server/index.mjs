@@ -3,13 +3,16 @@
  * public CORS relays, plus Vite (dev) or static dist (prod) on one port.
  */
 import { createServer } from "node:http";
-import { readFileSync, existsSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
 const PORT = Number(process.env.PORT || 43147);
+const EDITOR_PASS = "PMS508";
+const SUGGEST_FILE = join(ROOT, "uploads", "suggestions.jsonl");
+const SUGGEST_MAX = 2000;
 const PROD = process.env.ATV_PROD === "1" || process.env.NODE_ENV === "production";
 
 const fleet = JSON.parse(readFileSync(join(ROOT, "src/data/fleet.json"), "utf8"));
@@ -338,6 +341,96 @@ async function getReg(raw) {
   return { ok: false, error: "No aircraft registered as " + reg + "." };
 }
 
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let n = 0;
+    req.on("data", (c) => {
+      n += c.length;
+      if (n > 12000) {
+        reject(new Error("too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+function cleanSuggest(s) {
+  return String(s || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, SUGGEST_MAX);
+}
+
+async function postSuggest(req, res) {
+  let raw;
+  try {
+    raw = await readBody(req);
+  } catch {
+    json(res, 400, { ok: false, error: "That note is too long." });
+    return;
+  }
+  let j;
+  try {
+    j = JSON.parse(raw);
+  } catch {
+    json(res, 400, { ok: false, error: "Could not read that note." });
+    return;
+  }
+  const kind = j.kind === "add" ? "add" : j.kind === "broken" ? "broken" : "";
+  const note = cleanSuggest(j.note);
+  const how = cleanSuggest(j.how);
+  const where = cleanSuggest(j.where);
+  if (!kind || !note || (kind === "broken" && !how) || (kind === "add" && !where)) {
+    json(res, 400, {
+      ok: false,
+      error:
+        kind === "add"
+          ? "Say what you want added, and where you expected to find it."
+          : "Say exactly what is broken, and how you found it.",
+    });
+    return;
+  }
+  mkdirSync(join(ROOT, "uploads"), { recursive: true });
+  const row = {
+    at: new Date().toISOString(),
+    kind,
+    note,
+    how: kind === "broken" ? how : "",
+    where: kind === "add" ? where : "",
+  };
+  appendFileSync(SUGGEST_FILE, JSON.stringify(row) + "\n");
+  json(res, 200, { ok: true });
+}
+
+function listSuggest(req, res) {
+  const pass = req.headers["x-atv-pass"] || "";
+  if (pass !== EDITOR_PASS) {
+    json(res, 401, { ok: false, error: "That password is not right." });
+    return;
+  }
+  if (!existsSync(SUGGEST_FILE)) {
+    json(res, 200, { ok: true, notes: [] });
+    return;
+  }
+  const notes = readFileSync(SUGGEST_FILE, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      try {
+        return JSON.parse(line);
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+  json(res, 200, { ok: true, notes });
+}
+
 async function handleApi(req, res) {
   const url = new URL(req.url, "http://localhost");
   const path = url.pathname;
@@ -360,6 +453,14 @@ async function handleApi(req, res) {
   if (path === "/api/reg") {
     const body = await getReg(url.searchParams.get("n") || "");
     json(res, body.ok ? 200 : body.error === "Enter an N-number." ? 400 : 502, body);
+    return true;
+  }
+  if (path === "/api/suggest" && req.method === "POST") {
+    await postSuggest(req, res);
+    return true;
+  }
+  if (path === "/api/suggest" && req.method === "GET") {
+    listSuggest(req, res);
     return true;
   }
   if (path === "/api/trace") {

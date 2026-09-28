@@ -13,6 +13,7 @@ import { selfTest } from "../src/lib/selftest";
 import { filterFleet, kindOf, parseFilter, parseIds } from "../src/lib/fleetFilter";
 import { daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tacBaseDot, tankerMapNote, weekdaysIn } from "../src/lib/mapdates";
 import { cruiseTas } from "../src/lib/cruise";
+import { suggestError } from "../src/lib/suggest";
 import { registryFill } from "../src/lib/registry";
 import { keyFor, shapeKey, svg } from "../src/lib/silhouettes";
 import { fmtClock, solarTimes } from "../src/lib/solar";
@@ -679,6 +680,16 @@ describe("aircraft silhouettes", () => {
     expect(mark).toContain('width="36"');
     expect(mark).toContain('aria-label="McDonnell Douglas DC-10-30"');
     expect(svg("nope")).toContain("Unknown type");
+  });
+});
+
+describe("suggestions", () => {
+  it("requires what is broken and how it was found, or what to add and where", () => {
+    expect(suggestError("broken", "", "", "")).toMatch(/what is broken/);
+    expect(suggestError("broken", "MCC dot missing", "", "")).toMatch(/how you found it/);
+    expect(suggestError("broken", "MCC dot missing", "Tac map, national view", "")).toBeNull();
+    expect(suggestError("add", "Show base codes", "", "")).toMatch(/where you expected/);
+    expect(suggestError("add", "Show base codes", "", "On the Tac map")).toBeNull();
   });
 });
 
