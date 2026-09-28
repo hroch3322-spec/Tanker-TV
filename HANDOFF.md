@@ -2,7 +2,7 @@
 
 Branch: `cursor/combined-atv-view-443c` (tracks origin). Base: `main`. Draft PR #4: https://cursor.com/codebase/justin-hroch-dev/atv-tool/pull/4. Do not merge unless Justin asks.
 
-`npm test` is 47 passing. `npx tsc --noEmit` is clean.
+`npm test` is 49 passing. `npx tsc --noEmit` is clean.
 
 ## Goal
 
@@ -75,6 +75,8 @@ Desktop after the map-button removal: Base Finder, Fleet Board, and Tac Report e
 
 Desktop after the transponder-type silhouettes: Fleet Board, Leads/ASMs. K-5 (N618, roster type Leadplane) was shut down at Boise, last seen 13 minutes earlier. The list row and the marker tooltip both said K-5, N618, Leadplane, At Boise, shut down. The marker's SVG label was "Beechcraft King Air 200 / 260" (the transponder had sent BE20). Other leads with no known type still labeled "Unknown type". On LAT, a C-130 marker stayed "Lockheed C-130H / MAFFS", and the BAe 146 and MD-87 labels were still there. Nothing was saved.
 
+Desktop after the N-number lookup: Editor, AA201. Before Look up, Make and model was Air Attack and the preview was the chevron. After Look up, Make and model was Cessna Citation II, the silhouette was Cessna Citation II / Bravo, and the preview was the Citation jet. Kind stayed Air Attack. Hex stayed a70712. Save was not clicked. Nothing was saved.
+
 ## In progress
 
 Nothing half-written. Justin has not entered cruise speeds or marked which leads are ASMs. Until `spd` is set, those ships show "no speed set" and are not ranked, so a real fire will often say no Lead/ASM is available. That is expected.
@@ -97,6 +99,7 @@ His browser roster overlay may already contain edits. Chandler was restored afte
 - The page is an 880px stack under 1100px: controls, then the map, then the list. At 1100px and wider the window is the width. Base Finder, Fleet Board, and Tac Report keep a 520–760px column on the left and a sticky map on the right. The map card fits the viewport so the legend stays on screen. There are no Lower 48, Alaska, or COS buttons under the map. The Editor hides the map and uses the full width; its field grid is three columns. A window resize calls `map.invalidateSize()`.
 - Base Finder map draws every roster ship that has a position. The Fleet Board type filter does not hide those ships, so the "ON RAMP" count and the markers stay in step. ADS-B polls while Base Finder, Fleet Board, or Tac Report is open. A missed feed shows in `#finderErr`.
 - Map markers are the model, from `src/lib/silhouettes.ts` (`keyFor` + `svg` inside `acIcon`). Color is still status: red working a fire, blue at a base, amber airborne, gray no signal, purple on a day off. The nose follows the track. A selected ship has a dark ring. Dim and stale ships are faded. Roster type strings map like this: DC-10-30 → DC-10, MD-87 → MD-87, BAe 146-200 and Avro RJ85 → the shared 146 planform, B737-300 → 737-300 (not the NG wing), C-130H and C-130Q → C-130, DHC-8-400 → Dash 8, CL-415 and CL-415EAF → CL-415, Twin Commander 690 → Commander 690. Leadplane and Air Attack are roles, not airframes. When the transponder sends an ICAO type (`t` on the ADS-B record, kept as `icao` and cached in `atv_icao`), that type picks the shape. A King Air 200 reports BE20. A ship that has never sent a known type stays the chevron. Do not invent a model from the role string. The Tac Report still prints the tanker number on the ramp.
+- Editor, aircraft: Look up next to the N-number asks `GET /api/reg` (adsbdb). It fills Make and model, picks the silhouette when the ICAO code or the model name matches, and fills a blank ADS-B hex. Kind, tanker number, owner, gallons, and MAP stay. A chosen silhouette (`sil` on the tail) wins over the make and model and over the transponder. Empty `sil` keeps the old rule. Save is still required. The bundled roster is not rewritten by a lookup.
 - Editor, wide window: the aircraft list (`#edList`) and the form (`#edForm`) stay on screen. Scrolling the list does not move the form. Inside the form, "On the board" (`.edstick`) stays at the top while hex, MAP, and days off scroll. The base list uses the same stick. Under 800px the list is a 70vh scroller and the form is not pinned.
 
 ## What did not work
