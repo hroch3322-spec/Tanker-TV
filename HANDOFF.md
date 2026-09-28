@@ -2,7 +2,7 @@
 
 Branch: `cursor/combined-atv-view-443c` (tracks origin). Base: `main`. Draft PR #4: https://cursor.com/codebase/justin-hroch-dev/atv-tool/pull/4. Do not merge unless Justin asks.
 
-`npm test` is 49 passing. `npx tsc --noEmit` is clean.
+`npm test` is 50 passing. `npx tsc --noEmit` is clean.
 
 ## Goal
 
@@ -77,9 +77,11 @@ Desktop after the transponder-type silhouettes: Fleet Board, Leads/ASMs. K-5 (N6
 
 Desktop after the N-number lookup: Editor, AA201. Before Look up, Make and model was Air Attack and the preview was the chevron. After Look up, Make and model was Cessna Citation II, the silhouette was Cessna Citation II / Bravo, and the preview was the Citation jet. Kind stayed Air Attack. Hex stayed a70712. Save was not clicked. Nothing was saved.
 
+Desktop after the cruise table: Editor, AA201. Before Look up, Make and model was Air Attack, the silhouette was "Match the make and model", and Cruise speed was empty. The note said "No typical speed is on file for this model." After Look up, Make and model was Cessna Citation II, the silhouette was Cessna Citation II / Bravo, Kind stayed Air Attack, hex stayed a70712, and Cruise speed was 370. The note said "Typical cruise for this model. Change it if this ship is different." Save was not clicked. Nothing was saved. Airtanker speeds in `ETE_MODELS` were not changed. A model with no table entry is not given a guessed speed.
+
 ## In progress
 
-Nothing half-written. Justin has not entered cruise speeds or marked which leads are ASMs. Until `spd` is set, those ships show "no speed set" and are not ranked, so a real fire will often say no Lead/ASM is available. That is expected.
+Nothing half-written. Look up can put a typical cruise in an empty Lead or Air Attack box. That number is not on the roster until Save. Justin has not marked which leads are ASMs. Until `spd` is saved, those ships show "no speed set" and are not ranked, so a real fire will often say no Lead/ASM is available. That is expected.
 
 His browser roster overlay may already contain edits. Chandler was restored after a bad test delete: name Chandler, code CHD, lat 33.2691, lon -111.811, region NWCC, elevation 0. Pits, dispatch, and any other fields from his first attempt were not recovered. T-01's Non-IA toggle was turned on to prove the red label, then turned off and saved.
 
@@ -91,7 +93,7 @@ His browser roster overlay may already contain edits. Chandler was restored afte
 - Editor edits stay in this browser. There is no auth and no server write of `bases.json` / `fleet.json`. Reset is the way back to the bundled roster.
 - Leadplane vs ASM is `role` on `k: "lead"`, not two new fleet kinds. Splitting `FleetKind` would change Tac counts, filters, and `EXPECT_LEAD` (33).
 - All 33 current leads were tagged `leadplane` because the roster type string is "Leadplane". Justin changes the ones that are ASMs. Do not guess ASM from the K- call signs.
-- Do not invent cruise speeds. Justin enters them. The contract/standards speeds in `ETE_MODELS` are for airtanker models, not for these leadplanes.
+- Lead and Air Attack cruise (`spd`) is filled from `src/lib/cruise.ts` when Look up runs and the box is empty. Citation II / Bravo (`C550`) 370, King Air 200 / 260 (`BE20`) 289, King Air 350 (`B350`) 312, King Air 90 (`BE9L`) 247, Twin Commander 690 (`AC90`) 280, OV-10 Bronco (`OV10`) 240. These are typical published cruise figures, not a contract speed. A shape with no entry stays blank. Do not guess. A speed already typed is left alone. Changing the silhouette updates the box only when it is empty or still holds the previous shape's typical number. The cruise box shows for Lead and Air Attack. Startup stays on Lead only. Lead still cannot save without a speed. Air Attack can. Airtanker loaded speeds stay in `ETE_MODELS`. Look up does not change them.
 - Lead ETE does not add `ETE_ALLOW_MIN` (10). Justin specified distance/speed plus startup only. The tanker side of the comparison still uses the existing model ETE, including that 10 minutes.
 - Sunset aerial supervision (`src/lib/aerial.ts`) is separate from the VLAT/MAFFS/Non-IA Lead/ASM panel. It shows on a loaded ETE row when that model's arrival is from 30 minutes before sunset through pumpkin (civil end in Alaska). The line is "Aerial supervision needs to be on scene when drop is made." Under it, the two closest Air Attack, Lead, ASM, or HLCO ships that have a position, with location and ETE to the fire. Closest means great-circle distance. HLCO is a type or tanker number containing HLCO, or `role: "hlco"`. None are on the roster today. ETE uses live groundspeed above 60 kt when airborne, otherwise cruise `spd` plus startup on the ground. No speed means "ETE — no speed set". Do not invent cruise speeds for these ships. The 10-minute allowance is not added.
 - MAFFS is `mf` on a LAT, not a fleet kind. The MAFFS ETE row (`ETE_MODELS` key `maffs`) always shows the Lead/ASM panel even though no roster tail matches that model.
@@ -99,7 +101,7 @@ His browser roster overlay may already contain edits. Chandler was restored afte
 - The page is an 880px stack under 1100px: controls, then the map, then the list. At 1100px and wider the window is the width. Base Finder, Fleet Board, and Tac Report keep a 520–760px column on the left and a sticky map on the right. The map card fits the viewport so the legend stays on screen. There are no Lower 48, Alaska, or COS buttons under the map. The Editor hides the map and uses the full width; its field grid is three columns. A window resize calls `map.invalidateSize()`.
 - Base Finder map draws every roster ship that has a position. The Fleet Board type filter does not hide those ships, so the "ON RAMP" count and the markers stay in step. ADS-B polls while Base Finder, Fleet Board, or Tac Report is open. A missed feed shows in `#finderErr`.
 - Map markers are the model, from `src/lib/silhouettes.ts` (`keyFor` + `svg` inside `acIcon`). Color is still status: red working a fire, blue at a base, amber airborne, gray no signal, purple on a day off. The nose follows the track. A selected ship has a dark ring. Dim and stale ships are faded. Roster type strings map like this: DC-10-30 → DC-10, MD-87 → MD-87, BAe 146-200 and Avro RJ85 → the shared 146 planform, B737-300 → 737-300 (not the NG wing), C-130H and C-130Q → C-130, DHC-8-400 → Dash 8, CL-415 and CL-415EAF → CL-415, Twin Commander 690 → Commander 690. Leadplane and Air Attack are roles, not airframes. When the transponder sends an ICAO type (`t` on the ADS-B record, kept as `icao` and cached in `atv_icao`), that type picks the shape. A King Air 200 reports BE20. A ship that has never sent a known type stays the chevron. Do not invent a model from the role string. The Tac Report still prints the tanker number on the ramp.
-- Editor, aircraft: Look up next to the N-number asks `GET /api/reg` (adsbdb). It fills Make and model, picks the silhouette when the ICAO code or the model name matches, and fills a blank ADS-B hex. Kind, tanker number, owner, gallons, and MAP stay. A chosen silhouette (`sil` on the tail) wins over the make and model and over the transponder. Empty `sil` keeps the old rule. Save is still required. The bundled roster is not rewritten by a lookup.
+- Editor, aircraft: Look up next to the N-number asks `GET /api/reg` (adsbdb). It fills Make and model, picks the silhouette when the ICAO code or the model name matches, fills a blank ADS-B hex, and writes the typical cruise when that box is empty. Kind, tanker number, owner, gallons, and MAP stay. A chosen silhouette (`sil` on the tail) wins over the make and model and over the transponder. Empty `sil` keeps the old rule. Save is still required. The bundled roster is not rewritten by a lookup.
 - Editor, wide window: the aircraft list (`#edList`) and the form (`#edForm`) stay on screen. Scrolling the list does not move the form. Inside the form, "On the board" (`.edstick`) stays at the top while hex, MAP, and days off scroll. The base list uses the same stick. Under 800px the list is a 70vh scroller and the form is not pinned.
 
 ## What did not work
@@ -116,7 +118,7 @@ His browser roster overlay may already contain edits. Chandler was restored afte
 
 1. Stay on `cursor/combined-atv-view-443c`. Do not merge PR #4.
 2. To look at the tool, use Desktop → Take control and reload. Ignore `127.0.0.1:43147` on Justin's machine. First confirm `/api/health` is version 16.0.0 and fleet 89. A v15 health payload is the boot copy of `main`, not this branch.
-3. Do not add Lead cruise speeds or flip Non-IA / MAFFS / ASM unless Justin names the ship and the value.
+3. Look up fills a typical cruise from `src/lib/cruise.ts` when the box is empty. Do not guess a speed for a model that is not in that table, and do not change `ETE_MODELS`. Do not flip Non-IA / MAFFS / ASM unless Justin names the ship and the value. Save is still required.
 4. If a save "does nothing", check the toast and `#edErr` first, then `localStorage["atv_roster"]`. A duplicate code returns "already on the roster" and still leaves the form filled.
 5. If he reports another airport labeled as the wrong base, confirm the ship is on the ground and more than 3 NM from the real field before changing `AT_BASE_NM`. Airborne ships still use the nearest tanker base.
 6. After any UI change, reload Desktop and check the Editor plus the surface that reads the same data (Fleet Board, Tac Report, or ETE). `npm test` and `npx tsc --noEmit` before pushing.
