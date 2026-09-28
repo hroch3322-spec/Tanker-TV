@@ -90,6 +90,10 @@ Desktop, Editor. Save was not clicked.
 
 `npm test` is 50 passing. `npx tsc --noEmit` is clean.
 
+Desktop, Tac Report. Nothing was saved.
+
+McClellan was on the map the whole time as a gray radius-3 dot. That is the same size as the fire dots around Sacramento, so it looked missing. It is now the same size as an open base, dark gray `#4E5C67` with a dark ring. Clicking McClellan in the Northern California list centered the map on Sacramento. The letters MCC sit above that dot. The tooltip read "McClellan (MCC) — VLAT · hot load" and "no MAP on the daily report". No MAP dates were added.
+
 ## In progress
 
 Nothing half-written. Look up can put a typical cruise in an empty Lead or Air Attack box. That number is not on the roster until Save. Fifteen leads and two air attacks have no N-number, so they stay the chevron: L-43, L-50, L-55, L-70, L-71, L-73, L-75, L-76, L-77, L-78, L-79, K-6, A-4, A-5, C-6, AA305, AA515. Do not invent a model for them. Justin has not marked which leads are ASMs. Until `spd` is saved, those ships show "no speed set" and are not ranked, so a real fire will often say no Lead/ASM is available. That is expected.
@@ -99,6 +103,7 @@ His browser roster overlay may already contain edits. Chandler was restored afte
 ## Decisions and why
 
 - Tac order is by aircraft count, then name. Not the old fixed GACC order. Justin asked for most aircraft first.
+- McClellan has no `mp` on the 2026 daily report, so Tac status stays "no MAP". Do not invent a MAP window. The Tac dot for a no-MAP base is the same size as an open base (`tacBaseDot`), or it vanishes next to the fire dots. The base code is drawn from zoom 6, and clicking the Tac row centers the map.
 - Off-base label is the airport the ship is sitting on. Nearest tanker base was wrong: L-33 on the ground at CHD was labeled IWA because Gateway is the closest tanker base (~8 NM) and CHD is not a tanker base.
 - Days off stay a list of dates in `do` so `isDayOff` and the Tac Report duty line do not change. The editor picks weekdays. The fleet card line is the weekday name only (`daysOffLabel`): "Wednesday", or "Tuesday, Monday" when the weekday changes inside the MAP. No month or year on that line.
 - Editor edits stay in this browser. There is no auth and no server write of `bases.json` / `fleet.json`. Reset is the way back to the bundled roster.
