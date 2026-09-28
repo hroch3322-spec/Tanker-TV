@@ -54,7 +54,7 @@ import { fmtAge, fmtETE, fmtFireDate, parsePos, shortIrwin } from "./lib/parse";
 import { selfTest } from "./lib/selftest";
 import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
-import { DOW_SHORT, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "./lib/mapdates";
+import { DOW_SHORT, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tacBaseDot, tankerMapNote, weekdaysIn } from "./lib/mapdates";
 import { cruiseTas } from "./lib/cruise";
 import { registryFill } from "./lib/registry";
 import { keyFor, shapeChoices, shapeKey, svg } from "./lib/silhouettes";
@@ -735,20 +735,43 @@ function acIcon(col: string, rot: number, sel: boolean, stale: boolean | "dim", 
 }
 
 const FIRE_LABEL_MAX = 15;
+/** Tac base codes (MCC and the rest) appear once the map is close enough to read them. */
+const BASE_CODE_ZOOM = 6;
 let gFireLbl: L.LayerGroup | null = null;
+let gBaseLbl: L.LayerGroup | null = null;
 function updateFireLabels() {
   if (!mapReady || !map) return;
   if (!gFireLbl) gFireLbl = L.layerGroup().addTo(map);
   gFireLbl.clearLayers();
   const bb = map.getBounds();
   const vis = fires.filter((fr) => bb.contains([fr.la, fr.lo]));
-  if (!vis.length || vis.length > FIRE_LABEL_MAX) return;
-  for (const fr of vis) {
-    L.marker([fr.la, fr.lo], {
+  if (vis.length && vis.length <= FIRE_LABEL_MAX) {
+    for (const fr of vis) {
+      L.marker([fr.la, fr.lo], {
+        interactive: false,
+        keyboard: false,
+        icon: L.divIcon({ className: "firelbl", iconSize: [0, 0], html: `<span>${esc(fr.n)}</span>` }),
+      }).addTo(gFireLbl);
+    }
+  }
+  updateBaseLabels();
+}
+function updateBaseLabels() {
+  if (!mapReady || !map) return;
+  if (!gBaseLbl) gBaseLbl = L.layerGroup().addTo(map);
+  gBaseLbl.clearLayers();
+  if (mode !== "tac") return;
+  const z = map.getZoom();
+  for (const b of B) {
+    if (!Number.isFinite(b.la) || !Number.isFinite(b.lo)) continue;
+    const inScope = tacScope === "national" || b.g === tacScope;
+    if (!inScope) continue;
+    if (z < BASE_CODE_ZOOM && selBase !== b.c) continue;
+    L.marker([b.la, b.lo], {
       interactive: false,
       keyboard: false,
-      icon: L.divIcon({ className: "firelbl", iconSize: [0, 0], html: `<span>${esc(fr.n)}</span>` }),
-    }).addTo(gFireLbl);
+      icon: L.divIcon({ className: "baselbl", iconSize: [0, 0], html: `<span>${esc(b.c)}</span>` }),
+    }).addTo(gBaseLbl);
   }
 }
 function fireKey(fr: Fire) {
@@ -939,29 +962,23 @@ function drawMap(finderResults: RankedBase[] | null) {
     const mb = mapBits(b);
     let fill = b.v ? "#20558A" : "#8C99A4";
     let radius = b.v ? 6 : 5;
+    let stroke = "#fff";
+    let weight = 1.4;
     let tacNote = "";
     if (mode === "tac") {
       const inScope = tacScope === "national" || b.g === tacScope;
       const open = onMap(b, new Date(), zone(b.la, b.lo));
-      if (!inScope) {
-        fill = "#C5CDD3";
-        radius = 2;
-      } else if (open === true) {
-        fill = "#2E7D4F";
-        radius = 7;
-      } else if (open === false) {
-        fill = "#9C1B0F";
-        radius = 5;
-      } else {
-        fill = "#8C99A4";
-        radius = 3;
-      }
+      const dot = tacBaseDot(open, inScope);
+      fill = dot.fill;
+      radius = dot.radius;
+      stroke = dot.stroke;
+      weight = dot.weight;
       tacNote = `<br>${open === true ? "OPEN on MAP" : open === false ? "CLOSED on MAP" : "no MAP on the daily report"}`;
     }
     const m = L.circleMarker([b.la, b.lo], {
       radius,
-      color: "#fff",
-      weight: 1.4,
+      color: stroke,
+      weight,
       fillColor: fill,
       fillOpacity: mode === "tac" ? 1 : mb.closed ? 0.35 : 1,
     })
@@ -1043,7 +1060,7 @@ function drawMap(finderResults: RankedBase[] | null) {
     mode === "finder"
       ? 'aircraft shape is the model (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;● <span style="color:var(--blue);font-weight:700">VLAT-capable</span> &nbsp;● <span style="color:#8C99A4;font-weight:700">LAT</span> &nbsp;✕ <span style="color:var(--fire);font-weight:700">fire position</span> — tap the map to set it; tap a base for its ramp.'
       : mode === "tac"
-        ? '● <span style="color:var(--ok);font-weight:700">open on MAP</span> &nbsp;● <span style="color:#9C1B0F;font-weight:700">closed on MAP</span> &nbsp;● gray no MAP. A tanker on a ramp is its number. The aircraft shape is airborne, working a fire, or days off. Bases outside this report are faded.'
+        ? '● <span style="color:var(--ok);font-weight:700">open on MAP</span> &nbsp;● <span style="color:#9C1B0F;font-weight:700">closed on MAP</span> &nbsp;● <span style="color:#4E5C67;font-weight:700">gray no MAP</span>. Zoom in and the base code is on the dot. A tanker on a ramp is its number. The aircraft shape is airborne, working a fire, or days off. Bases outside this report are faded.'
         : 'aircraft shape is the model (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;● base &nbsp;· all current wildfires (sized by acreage). Tap a base, aircraft, or fire. Use LAT / VLAT / Scooper / Leads / Air Attacks or Custom to hide the rest.';
   $("mapnote").innerHTML += ` Fire names show when ${FIRE_LABEL_MAX} or fewer fires are in view.`;
   updateFireLabels();
@@ -2773,6 +2790,10 @@ function bind() {
     if (baseBtn && mode === "tac") {
       selBase = baseBtn.dataset.tacbase || null;
       selHex = null;
+      const b = B.find((x) => x.c === selBase);
+      if (b && mapReady && map && Number.isFinite(b.la) && Number.isFinite(b.lo)) {
+        map.setView([b.la, b.lo], Math.max(map.getZoom(), 7), { animate: false });
+      }
       render();
       $("deckPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
       return;

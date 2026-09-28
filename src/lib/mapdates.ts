@@ -75,6 +75,19 @@ export function onMap(h: MapCal, when: Date = new Date(), tz?: string): boolean 
   return h.mp.some(([a, c]) => day >= a && day <= c);
 }
 
+export type TacDot = { radius: number; fill: string; stroke: string; weight: number };
+
+/**
+ * Tac Report base dot. A base with no MAP window is drawn the same size as an
+ * open base. A 3px gray dot sits under the fire dots and reads as missing.
+ */
+export function tacBaseDot(open: boolean | null, inScope: boolean): TacDot {
+  if (!inScope) return { radius: 2, fill: "#C5CDD3", stroke: "#fff", weight: 1.4 };
+  if (open === true) return { radius: 7, fill: "#2E7D4F", stroke: "#fff", weight: 1.4 };
+  if (open === false) return { radius: 5, fill: "#9C1B0F", stroke: "#fff", weight: 1.4 };
+  return { radius: 7, fill: "#4E5C67", stroke: "#16232E", weight: 2 };
+}
+
 export function isDayOff(h: MapCal, when: Date = new Date(), tz?: string): boolean {
   if (!h.do?.length) return false;
   return h.do.includes(ymdInZone(when, tz));

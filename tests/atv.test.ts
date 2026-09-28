@@ -11,7 +11,7 @@ import { esc } from "../src/lib/html";
 import { fmtETE, parsePos } from "../src/lib/parse";
 import { selfTest } from "../src/lib/selftest";
 import { filterFleet, kindOf, parseFilter, parseIds } from "../src/lib/fleetFilter";
-import { daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "../src/lib/mapdates";
+import { daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tacBaseDot, tankerMapNote, weekdaysIn } from "../src/lib/mapdates";
 import { cruiseTas } from "../src/lib/cruise";
 import { registryFill } from "../src/lib/registry";
 import { keyFor, shapeKey, svg } from "../src/lib/silhouettes";
@@ -59,6 +59,14 @@ describe("data integrity", () => {
     expect(mapClosedNote(fhu, sep20, "America/Phoenix")).toMatch(/MAP ended Jul 21, 2026/);
     expect(onMap(ptv, sep20, "America/Los_Angeles")).toBe(true);
     expect(mapDatesLabel(ptv)).toBe("Jan 1 – Dec 31, 2026");
+    const mcc = B.find((b) => b.c === "MCC")!;
+    expect(mcc.n).toBe("McClellan");
+    expect(mcc.mp).toBeUndefined();
+    expect(onMap(mcc, sep20, "America/Los_Angeles")).toBeNull();
+    expect(tacBaseDot(null, true)).toEqual({ radius: 7, fill: "#4E5C67", stroke: "#16232E", weight: 2 });
+    expect(tacBaseDot(true, true).radius).toBe(7);
+    expect(tacBaseDot(false, true).radius).toBe(5);
+    expect(tacBaseDot(null, false).radius).toBe(2);
   });
 
   it("puts 2026 MAP dates and days off on airtankers from the daily report", () => {
