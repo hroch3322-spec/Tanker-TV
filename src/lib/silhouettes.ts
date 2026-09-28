@@ -32,7 +32,7 @@ const ICAO: Record<string, string> = {
   AC50: 'AC50', AC56: 'AC50', AC68: 'AC90', AC6L: 'AC90', AC69: 'AC90', AC80: 'AC90', AC90: 'AC90', AC95: 'AC90',
   C182: 'C206', C206: 'C206', T206: 'C206', C210: 'C206',
   KODI: 'KODI', BE58: 'BE58', C337: 'C337', O2: 'C337',
-  C550: 'C550', C55B: 'C550', C551: 'C550'
+  C550: 'C550', C55B: 'C550', C551: 'C550', C560: 'C550'
 };
 
 // Free-text model names (fleet roster, IROC-style strings) -> key. Order matters.
@@ -51,7 +51,7 @@ const TEXT: [RegExp, string][] = [
   [/s-?2t?\b|tracker/i, 'S2T'],
   [/ov-?10|bronco/i, 'OV10'],
   [/king\s*air\s*350|\bb?350\b/i, 'B350'],
-  [/king\s*air\s*(b?200|250|260)|\bb200\b/i, 'BE20'],
+  [/king\s*air\s*(b?200|250|260)|\bb200(gt)?\b/i, 'BE20'],
   [/king\s*air\s*c?90|\bc90\b/i, 'BE9L'],
   [/commander\s*500|aero\s*commander\s*500/i, 'AC50'],
   [/commander\s*(680|690|695)|\b690\b|\b680\b/i, 'AC90'],

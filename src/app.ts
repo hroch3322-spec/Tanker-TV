@@ -11,6 +11,7 @@ import {
   blankTail,
   matchBase,
   matchTail,
+  mergeBundledShapes,
   parseRoster,
   replaceAll,
   tailError,
@@ -1828,7 +1829,7 @@ function loadRoster() {
   const saved = parseRoster(localStorage.getItem(ROSTER_KEY));
   if (!saved) return;
   replaceAll(B, saved.bases);
-  replaceAll(F, saved.fleet);
+  replaceAll(F, mergeBundledShapes(saved.fleet, BUNDLED_F));
 }
 
 function note(text: string): string {

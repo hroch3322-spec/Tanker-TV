@@ -21,15 +21,38 @@ function clean(s: string | null | undefined): string {
   return String(s || "").trim();
 }
 
+/**
+ * FAA model codes that are not the name the rest of the tool matches.
+ * B200 is a King Air 200. Model 550 from Cessna is a Citation II.
+ */
+function normalize(manufacturer: string, model: string, icao: string): { manufacturer: string; model: string; icao: string } {
+  if (/^(b200|b200gt)$/i.test(model)) {
+    return {
+      manufacturer: "Beechcraft",
+      model: "King Air " + model.toUpperCase(),
+      icao: keyFor(icao) === "GENERIC" ? "BE20" : icao,
+    };
+  }
+  if (/cessna/i.test(manufacturer) && model === "550") {
+    return {
+      manufacturer: "Cessna",
+      model: "Citation II",
+      icao: keyFor(icao) === "GENERIC" ? "C550" : icao,
+    };
+  }
+  return { manufacturer, model, icao };
+}
+
 /** Turn a registry record into the editor fields. No network. */
 export function registryFill(rec: RegistryAircraft): RegistryFill {
-  const manufacturer = clean(rec.manufacturer);
-  const model = clean(rec.model);
+  const norm = normalize(clean(rec.manufacturer), clean(rec.model), clean(rec.icao));
+  const manufacturer = norm.manufacturer;
+  const model = norm.model;
   let label = model;
   if (manufacturer && (!model || !model.toLowerCase().startsWith(manufacturer.toLowerCase()))) {
     label = model ? manufacturer + " " + model : manufacturer;
   }
-  const fromIcao = keyFor(rec.icao);
+  const fromIcao = keyFor(norm.icao);
   const fromLabel = keyFor(label);
   const fromModel = keyFor(model);
   const sil = fromIcao !== "GENERIC" ? fromIcao : fromLabel !== "GENERIC" ? fromLabel : fromModel !== "GENERIC" ? fromModel : "";

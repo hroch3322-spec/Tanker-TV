@@ -264,27 +264,78 @@ function normReg(raw) {
   return n;
 }
 
+function faaField(html, label) {
+  const plain = String(html || "")
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<style[\s\S]*?<\/style>/gi, "")
+    .replace(/<[^>]+>/g, "\n")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&");
+  const lines = plain.split("\n").map((s) => s.trim()).filter(Boolean);
+  const i = lines.findIndex((l) => l.toLowerCase() === label.toLowerCase());
+  return i >= 0 ? lines[i + 1] : "";
+}
+
+/** adsbdb's aircraft file 404s for some valid N-numbers. The FAA page still has the type. */
+async function faaReg(reg) {
+  const r = await fetchTO(
+    "https://registry.faa.gov/AircraftInquiry/Search/NNumberResult?nNumberTxt=" + encodeURIComponent(reg.slice(1)),
+    8000,
+    { Accept: "text/html" },
+  );
+  if (!r.ok) return null;
+  const html = await r.text();
+  if (/reserved\/multiple records/i.test(html)) return { reserved: true };
+  const manufacturer = faaField(html, "Manufacturer Name");
+  const model = faaField(html, "Model");
+  const hex = faaField(html, "Mode S Code (Base 16 / Hex)").toLowerCase();
+  if (!manufacturer || !model) return null;
+  return { manufacturer, model, hex };
+}
+
 async function getReg(raw) {
   const reg = normReg(raw);
   if (!reg) return { ok: false, error: "Enter an N-number." };
+  let adsbErr = "";
   try {
     const r = await fetchTO("https://api.adsbdb.com/v0/aircraft/" + encodeURIComponent(reg), 8000);
-    if (r.status === 404) return { ok: false, error: "No aircraft registered as " + reg + "." };
-    if (!r.ok) return { ok: false, error: "Registry lookup failed." };
-    const j = await r.json();
-    const a = j && j.response && j.response.aircraft;
-    if (!a || !a.registration) return { ok: false, error: "No aircraft registered as " + reg + "." };
-    return {
-      ok: true,
-      registration: reg,
-      manufacturer: a.manufacturer || "",
-      model: a.type || "",
-      icao: a.icao_type || "",
-      hex: String(a.mode_s || "").toLowerCase(),
-    };
+    if (r.ok) {
+      const j = await r.json();
+      const a = j && j.response && j.response.aircraft;
+      if (a && a.registration) {
+        return {
+          ok: true,
+          registration: reg,
+          manufacturer: a.manufacturer || "",
+          model: a.type || "",
+          icao: a.icao_type || "",
+          hex: String(a.mode_s || "").toLowerCase(),
+        };
+      }
+    } else if (r.status !== 404) {
+      adsbErr = "Registry lookup failed.";
+    }
   } catch {
-    return { ok: false, error: "Registry lookup failed." };
+    adsbErr = "Registry lookup failed.";
   }
+  try {
+    const faa = await faaReg(reg);
+    if (faa && faa.reserved) return { ok: false, error: reg + " is reserved and has no aircraft type on file." };
+    if (faa && faa.model) {
+      return {
+        ok: true,
+        registration: reg,
+        manufacturer: faa.manufacturer,
+        model: faa.model,
+        icao: "",
+        hex: faa.hex || "",
+      };
+    }
+  } catch {
+    return { ok: false, error: adsbErr || "Registry lookup failed." };
+  }
+  if (adsbErr) return { ok: false, error: adsbErr };
+  return { ok: false, error: "No aircraft registered as " + reg + "." };
 }
 
 async function handleApi(req, res) {

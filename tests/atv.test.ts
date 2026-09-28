@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { airportAt } from "../src/lib/airports";
 import { arrivesInSunsetSupervision, closestSupervision, SUNSET_SUPERVISION_MSG, supervisionEtaMin, supervisionKind, type SupFix } from "../src/lib/aerial";
 import { aktpClears, fmtHM, leadEtaMin, leadNeed, rankLeadAsm, type LeadFix } from "../src/lib/leadAsm";
-import { baseError, blankBase, blankTail, matchBase, matchTail, parseRoster, tailError, westLon } from "../src/lib/roster";
+import { baseError, blankBase, blankTail, matchBase, matchTail, mergeBundledShapes, parseRoster, tailError, westLon } from "../src/lib/roster";
 import { rankingBriefing, parseShareQuery, shareQuery } from "../src/lib/briefing";
 import { buildTacReport, formatTacReport, typeCountText, unknownGaccs, type TacBaseRow, type TacShip } from "../src/lib/tac";
 import { eteMinutes, ETE_MODELS } from "../src/lib/ete";
@@ -317,6 +317,11 @@ describe("roster editor", () => {
     expect(matchTail("900", { ...blankTail(), id: "T-900" })).toBe(true);
     expect(parseRoster('{"bases":[],"fleet":[]}')?.fleet).toEqual([]);
     expect(parseRoster("nope")).toBeNull();
+    const saved = { ...blankTail(), id: "K-5", r: "N618", t: "Leadplane", k: "lead" as const };
+    const bundled = { ...saved, t: "Beechcraft King Air B200", sil: "BE20" };
+    expect(mergeBundledShapes([saved], [bundled])[0]).toMatchObject({ t: "Beechcraft King Air B200", sil: "BE20" });
+    expect(mergeBundledShapes([{ ...saved, r: "N999" }], [bundled])[0].t).toBe("Leadplane");
+    expect(mergeBundledShapes([{ ...saved, t: "OV-10 Bronco", sil: "OV10" }], [bundled])[0]).toMatchObject({ t: "OV-10 Bronco", sil: "OV10" });
   });
 });
 
@@ -591,15 +596,22 @@ describe("aircraft silhouettes", () => {
       Leadplane: "GENERIC",
       "Air Attack": "GENERIC",
     };
-    const seen = new Set<string>();
-    for (const f of F) {
-      seen.add(f.t);
-      expect(keyFor(f.t), f.id + " " + f.t).toBe(expectKey[f.t]);
-    }
-    expect([...seen].sort()).toEqual(Object.keys(expectKey).sort());
+    for (const [type, key] of Object.entries(expectKey)) expect(keyFor(type)).toBe(key);
+    expect(keyFor("King Air B200GT")).toBe("BE20");
+    expect(keyFor("C560")).toBe("C550");
     expect(keyFor("AT-802 Fire Boss")).toBe("AT8F");
     expect(keyFor("AT8T", { floats: true })).toBe("AT8F");
     expect(keyFor("")).toBe("GENERIC");
+    const noNumber = ["A-4", "A-5", "AA305", "AA515", "C-6", "K-6", "L-43", "L-50", "L-55", "L-70", "L-71", "L-73", "L-75", "L-76", "L-77", "L-78", "L-79"];
+    const open = F.filter((f) => shapeKey(f.t, "", f.sil) === "GENERIC").map((f) => f.id);
+    expect(open.sort()).toEqual(noNumber);
+    expect(F.find((f) => f.id === "K-5")?.sil).toBe("BE20");
+    expect(F.find((f) => f.id === "AA201")?.sil).toBe("C550");
+    expect(F.find((f) => f.id === "K-7")?.sil).toBe("BE20");
+    expect(F.find((f) => f.id === "AA101")?.sil).toBe("C550");
+    expect(F.find((f) => f.id === "T-161")?.sil).toBe("B46X");
+    expect(F.find((f) => f.id === "T-01")?.t).toBe("BAe 146-200");
+    expect(F.find((f) => f.id === "C-6")?.sil).toBeUndefined();
   });
 
   it("uses the transponder type when the roster type is a role", () => {
@@ -632,6 +644,16 @@ describe("aircraft silhouettes", () => {
       spd: null,
     });
     expect(registryFill({ manufacturer: "Cessna", model: "Cessna Citation II", icao: "C550", hex: "a70712" }).label).toBe("Cessna Citation II");
+    expect(registryFill({ manufacturer: "RAYTHEON AIRCRAFT COMPANY", model: "B200", hex: "A63834" })).toMatchObject({
+      label: "Beechcraft King Air B200",
+      sil: "BE20",
+      hex: "a63834",
+    });
+    expect(registryFill({ manufacturer: "TEXTRON AVIATION INC", model: "B200GT", hex: "A65843" }).sil).toBe("BE20");
+    expect(registryFill({ manufacturer: "CESSNA", model: "550", hex: "A6F5DD" })).toMatchObject({
+      label: "Cessna Citation II",
+      sil: "C550",
+    });
   });
 
   it("uses a typical cruise for known shapes and nothing for the rest", () => {

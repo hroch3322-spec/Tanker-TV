@@ -20,6 +20,19 @@ export function replaceAll<T>(target: T[], next: T[]) {
   target.splice(0, target.length, ...next);
 }
 
+/** Copy a bundled silhouette onto a saved tail of the same N-number when that tail has none. */
+export function mergeBundledShapes(saved: Tail[], bundled: Tail[]): Tail[] {
+  const byId = new Map(bundled.map((t) => [t.id, t]));
+  return saved.map((t) => {
+    const b = byId.get(t.id);
+    if (!b || (t.r || "") !== (b.r || "")) return t;
+    const next = { ...t };
+    if (!next.sil && b.sil) next.sil = b.sil;
+    if ((next.t === "Leadplane" || next.t === "Air Attack") && b.t && b.t !== next.t) next.t = b.t;
+    return next;
+  });
+}
+
 export function blankTail(): Tail {
   return { id: "", r: "", h: "", t: "", o: "", g: 0, v: false, k: "lat" };
 }
