@@ -2,7 +2,7 @@
 
 Branch: `cursor/combined-atv-view-443c` (tracks origin). Base: `main`. Draft PR #4: https://cursor.com/codebase/justin-hroch-dev/atv-tool/pull/4. Do not merge unless Justin asks.
 
-`npm test` is 50 passing. `npx tsc --noEmit` is clean.
+`npm test` is 51 passing. `npx tsc --noEmit` is clean.
 
 ## Goal
 
@@ -94,6 +94,10 @@ Desktop, Tac Report. Nothing was saved.
 
 McClellan was on the map the whole time as a gray radius-3 dot. That is the same size as the fire dots around Sacramento, so it looked missing. It is now the same size as an open base, dark gray `#4E5C67` with a dark ring. Clicking McClellan in the Northern California list centered the map on Sacramento. The letters MCC sit above that dot. The tooltip read "McClellan (MCC) — VLAT · hot load" and "no MAP on the daily report". No MAP dates were added.
 
+The dev server was restarted again after `server/index.mjs` gained `/api/suggest`. Health is still `"version":"16.0.0"` and `"fleet":89`.
+
+Desktop. The mode bar is Base Finder, Fleet Board, and Tac Report. Editor is the top-right button. A wrong password stayed on Base Finder and said "That password is not right." `PMS508` opened the editor with no map and Back to the board. Back returned to Base Finder. Suggestions refused an empty note ("Say exactly what is broken, and how you found it.") and saved two notes: "The editor used to be a tab" / "Looked at the top of the page", and "A locked editor" / "Top right of the page". Opening Editor again in that tab did not ask for the password. Both notes were listed on the editor screen. Save and Reset were not clicked. The notes are in `uploads/suggestions.jsonl`, which is gitignored.
+
 ## In progress
 
 Nothing half-written. Look up can put a typical cruise in an empty Lead or Air Attack box. That number is not on the roster until Save. Fifteen leads and two air attacks have no N-number, so they stay the chevron: L-43, L-50, L-55, L-70, L-71, L-73, L-75, L-76, L-77, L-78, L-79, K-6, A-4, A-5, C-6, AA305, AA515. Do not invent a model for them. Justin has not marked which leads are ASMs. Until `spd` is saved, those ships show "no speed set" and are not ranked, so a real fire will often say no Lead/ASM is available. That is expected.
@@ -107,6 +111,8 @@ His browser roster overlay may already contain edits. Chandler was restored afte
 - Off-base label is the airport the ship is sitting on. Nearest tanker base was wrong: L-33 on the ground at CHD was labeled IWA because Gateway is the closest tanker base (~8 NM) and CHD is not a tanker base.
 - Days off stay a list of dates in `do` so `isDayOff` and the Tac Report duty line do not change. The editor picks weekdays. The fleet card line is the weekday name only (`daysOffLabel`): "Wednesday", or "Tuesday, Monday" when the weekday changes inside the MAP. No month or year on that line.
 - Editor edits stay in this browser. There is no auth and no server write of `bases.json` / `fleet.json`. Reset is the way back to the bundled roster.
+- Editor is a top-right button, not a mode tab. The password is `PMS508`. It opens the editor on its own screen. The unlock lasts until the tab closes (`sessionStorage` key `atv_editor`). A link with `mode=editor` still stops at the password. This stops a casual click. The password is in the page, so it is not an account.
+- Suggestions is the other top-right button. The form asks what is broken and how they found it, or what to add and where they expected it. `POST /api/suggest` appends a line to `uploads/suggestions.jsonl`. `GET /api/suggest` needs the same password in the `x-atv-pass` header. The list shows only on the unlocked editor screen.
 - Leadplane vs ASM is `role` on `k: "lead"`, not two new fleet kinds. Splitting `FleetKind` would change Tac counts, filters, and `EXPECT_LEAD` (33).
 - All 33 current leads stay `role: "leadplane"`. Justin changes the ones that are ASMs. Do not guess ASM from the K- call signs. A lead or air attack with an N-number now has the registry make and model in `t` and a `sil`. The 17 ships with a blank N-number still say Leadplane or Air Attack and have no silhouette.
 - Lead and Air Attack cruise (`spd`) is filled from `src/lib/cruise.ts` when Look up runs and the box is empty. Citation II / Bravo (`C550`) 370, King Air 200 / 260 (`BE20`) 289, King Air 350 (`B350`) 312, King Air 90 (`BE9L`) 247, Twin Commander 690 (`AC90`) 280, OV-10 Bronco (`OV10`) 240. These are typical published cruise figures, not a contract speed. A shape with no entry stays blank. Do not guess. A speed already typed is left alone. Changing the silhouette updates the box only when it is empty or still holds the previous shape's typical number. The cruise box shows for Lead and Air Attack. Startup stays on Lead only. Lead still cannot save without a speed. Air Attack can. Airtanker loaded speeds stay in `ETE_MODELS`. Look up does not change them.
