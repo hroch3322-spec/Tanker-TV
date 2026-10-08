@@ -164,7 +164,7 @@ function sheetLine(cells: string[]): string {
 
 export function formatTacReport(report: TacBuilt, generatedAt = new Date(), adsbAsOf: string | null = null): string {
   const lines = [
-    `ATV TACTICAL REPORT — ${report.scopeLabel.toUpperCase()}`,
+    `TANKER TV TACTICAL REPORT — ${report.scopeLabel.toUpperCase()}`,
     `Generated ${generatedAt.toLocaleString("en-US")}`,
     adsbAsOf ? `Aircraft positions as of ${adsbAsOf}` : "Aircraft positions: no ADS-B snapshot yet",
     `Bases open ${report.openCount} · closed ${report.closedCount} · no MAP ${report.unmarkedCount}`,

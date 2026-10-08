@@ -1,6 +1,6 @@
 {
-  "name": "ATV · Airtanker Vector",
-  "short_name": "ATV",
+  "name": "Tanker TV",
+  "short_name": "Tanker TV",
   "description": "DTF ranking for every LAT/VLAT base and a live LAT / VLAT / scooper / lead / air attack board.",
   "start_url": "/",
   "display": "standalone",

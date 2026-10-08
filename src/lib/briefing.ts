@@ -25,7 +25,7 @@ export function rankingBriefing(opts: {
     .join(" · ");
 
   const lines = [
-    "ATV BASE RANKING — DTF from fire",
+    "TANKER TV BASE RANKING — DTF from fire",
     opts.fireName ? `${opts.fireName} fire` : "Selected point",
     `${opts.fire[0].toFixed(4)}, ${opts.fire[1].toFixed(4)}`,
     filters,

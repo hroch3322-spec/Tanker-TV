@@ -6,7 +6,7 @@ Branch: `cursor/combined-atv-view-443c` (tracks origin). Base: `main`. Draft PR 
 
 ## Goal
 
-One running copy of ATV (Airtanker Vector) that Justin can look at and edit: Base Finder, Fleet Board, Tac Report, and an Editor. The Tac Report and the Lead/ASM rule follow the 2026 MAP and Forest Service airtanker doctrine, not switches the user flips for open/closed.
+One running copy of Tanker TV that Justin can look at and edit: Base Finder, Fleet Board, Tac Report, and an Editor. The page title, heading, home-screen name, and copied ranking and Tac Report headers say Tanker TV. The Tac Report and the Lead/ASM rule follow the 2026 MAP and Forest Service airtanker doctrine, not switches the user flips for open/closed.
 
 ## How to see the app
 
