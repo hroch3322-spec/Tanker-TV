@@ -98,6 +98,8 @@ The dev server was restarted again after `server/index.mjs` gained `/api/suggest
 
 Desktop. The mode bar is Base Finder, Fleet Board, and Tac Report. Editor is the top-right button. A wrong password stayed on Base Finder and said "That password is not right." `PMS508` opened the editor with no map and Back to the board. Back returned to Base Finder. Suggestions refused an empty note ("Say exactly what is broken, and how you found it.") and saved two notes: "The editor used to be a tab" / "Looked at the top of the page", and "A locked editor" / "Top right of the page". Opening Editor again in that tab did not ask for the password. Both notes were listed on the editor screen. Save and Reset were not clicked. The notes are in `uploads/suggestions.jsonl`, which is gitignored.
 
+Desktop reload on 2026-10-08. The heading reads TANKER TV. The browser title is Tanker TV. Save was not clicked.
+
 ## In progress
 
 Nothing half-written. Look up can put a typical cruise in an empty Lead or Air Attack box. That number is not on the roster until Save. Fifteen leads and two air attacks have no N-number, so they stay the chevron: L-43, L-50, L-55, L-70, L-71, L-73, L-75, L-76, L-77, L-78, L-79, K-6, A-4, A-5, C-6, AA305, AA515. Do not invent a model for them. Justin has not marked which leads are ASMs. Until `spd` is saved, those ships show "no speed set" and are not ranked, so a real fire will often say no Lead/ASM is available. That is expected.
