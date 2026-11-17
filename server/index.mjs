@@ -10,7 +10,15 @@ import { fileURLToPath } from "node:url";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
 const PORT = Number(process.env.PORT || 43147);
-const EDITOR_PASS = "PMS508";
+
+function editorPass() {
+  return process.env.EDITOR_PASS || "";
+}
+
+function passMatches(got) {
+  const expected = editorPass();
+  return !!expected && typeof got === "string" && got === expected;
+}
 const SUGGEST_FILE = join(ROOT, "uploads", "suggestions.jsonl");
 const SUGGEST_MAX = 2000;
 const PROD = process.env.ATV_PROD === "1" || process.env.NODE_ENV === "production";
@@ -72,7 +80,6 @@ function json(res, status, body) {
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
-    "Access-Control-Allow-Origin": "*",
   });
   res.end(data);
 }
@@ -407,9 +414,39 @@ async function postSuggest(req, res) {
   json(res, 200, { ok: true });
 }
 
+async function postEditorAuth(req, res) {
+  if (!editorPass()) {
+    json(res, 503, { ok: false, error: "The editor password is not set on this server." });
+    return;
+  }
+  let raw;
+  try {
+    raw = await readBody(req);
+  } catch {
+    json(res, 400, { ok: false, error: "That password is not right." });
+    return;
+  }
+  let j;
+  try {
+    j = JSON.parse(raw);
+  } catch {
+    json(res, 400, { ok: false, error: "That password is not right." });
+    return;
+  }
+  if (!passMatches(j.password)) {
+    json(res, 401, { ok: false, error: "That password is not right." });
+    return;
+  }
+  json(res, 200, { ok: true });
+}
+
 function listSuggest(req, res) {
+  if (!editorPass()) {
+    json(res, 503, { ok: false, error: "The editor password is not set on this server." });
+    return;
+  }
   const pass = req.headers["x-atv-pass"] || "";
-  if (pass !== EDITOR_PASS) {
+  if (!passMatches(pass)) {
     json(res, 401, { ok: false, error: "That password is not right." });
     return;
   }
@@ -453,6 +490,10 @@ async function handleApi(req, res) {
   if (path === "/api/reg") {
     const body = await getReg(url.searchParams.get("n") || "");
     json(res, body.ok ? 200 : body.error === "Enter an N-number." ? 400 : 502, body);
+    return true;
+  }
+  if (path === "/api/editor-auth" && req.method === "POST") {
+    await postEditorAuth(req, res);
     return true;
   }
   if (path === "/api/suggest" && req.method === "POST") {

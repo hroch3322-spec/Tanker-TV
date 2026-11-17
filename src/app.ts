@@ -375,9 +375,10 @@ let mode: "finder" | "fleet" | "tac" | "editor" = "finder";
 let boardMode: "finder" | "fleet" | "tac" = "finder";
 let askEditor = false;
 let editorOk = false;
+let editorPassMem = "";
 let sugKind: SuggestKind = "broken";
-const EDITOR_PASS = "PMS508";
 const EDITOR_KEY = "atv_editor";
+const EDITOR_PASS_KEY = "atv_editor_pass";
 let edKind: "fleet" | "base" = "fleet";
 let edQuery = "";
 let edKey: string | null = null;
@@ -2486,10 +2487,20 @@ function setTacChips() {
   });
 }
 
+function storedEditorPass(): string {
+  if (editorPassMem) return editorPassMem;
+  try {
+    editorPassMem = sessionStorage.getItem(EDITOR_PASS_KEY) || "";
+  } catch {
+    editorPassMem = "";
+  }
+  return editorPassMem;
+}
+
 function editorUnlocked(): boolean {
   if (editorOk) return true;
   try {
-    editorOk = sessionStorage.getItem(EDITOR_KEY) === "1";
+    editorOk = sessionStorage.getItem(EDITOR_KEY) === "1" && !!storedEditorPass();
   } catch {
     editorOk = false;
   }
@@ -2528,7 +2539,7 @@ async function loadSuggestions() {
   const el = $("edNotes");
   if (!el || !editorUnlocked()) return;
   try {
-    const r = await fetch("/api/suggest", { headers: { "x-atv-pass": EDITOR_PASS } });
+    const r = await fetch("/api/suggest", { headers: { "x-atv-pass": storedEditorPass() } });
     const j = (await r.json()) as { ok?: boolean; error?: string; notes?: { at?: string; kind?: string; note?: string; how?: string; where?: string }[] };
     if (!j.ok || !j.notes) {
       el.innerHTML = `<div class="edempty">${esc(j.error || "Could not load suggestions.")}</div>`;
@@ -2695,16 +2706,30 @@ function bind() {
     $("edPassErr").textContent = "";
     if (show) ($("edPass") as HTMLInputElement).focus();
   };
-  $("editorGate").addEventListener("submit", (e) => {
+  $("editorGate").addEventListener("submit", async (e) => {
     e.preventDefault();
     const pass = ($("edPass") as HTMLInputElement).value;
-    if (pass !== EDITOR_PASS) {
+    $("edPassErr").textContent = "";
+    try {
+      const r = await fetch("/api/editor-auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: pass }),
+      });
+      const j = (await r.json()) as { ok?: boolean; error?: string };
+      if (!r.ok || !j.ok) {
+        $("edPassErr").textContent = j.error || "That password is not right.";
+        return;
+      }
+    } catch {
       $("edPassErr").textContent = "That password is not right.";
       return;
     }
     editorOk = true;
+    editorPassMem = pass;
     try {
       sessionStorage.setItem(EDITOR_KEY, "1");
+      sessionStorage.setItem(EDITOR_PASS_KEY, pass);
     } catch {
       /* the unlock still lasts for this view */
     }
