@@ -49,6 +49,7 @@ import {
 } from "./lib/fleetFilter";
 import { airportAt } from "./lib/airports";
 import { angDiff, brg, distNM, inAlaskaCoords, nearest } from "./lib/geo";
+import { matchFires, type FireQuery } from "./lib/fireSearch";
 import { esc } from "./lib/html";
 import { fmtAge, fmtETE, fmtFireDate, parsePos, shortIrwin } from "./lib/parse";
 import { selfTest } from "./lib/selftest";
@@ -706,6 +707,7 @@ function initMap() {
     fire = [+fr.la.toFixed(4), +fr.lo.toFixed(4)];
     fireName = fr.n;
     ($("pos") as HTMLInputElement).value = fire[0] + ", " + fire[1];
+    fillFireQuery(fr.n);
     render();
     openFirePopup(fr);
   });
@@ -952,6 +954,7 @@ function drawMap(finderResults: RankedBase[] | null) {
         fire = [+fr.la.toFixed(4), +fr.lo.toFixed(4)];
         fireName = fr.n;
         ($("pos") as HTMLInputElement).value = fire[0] + ", " + fire[1];
+        fillFireQuery(fr.n);
         render();
       }
       openFirePopup(fr);
@@ -2637,6 +2640,7 @@ function applyShare(search: string) {
   }
   if (fleetFilter === "custom") customOpen = true;
   if (fire) ($("pos") as HTMLInputElement).value = fire[0] + ", " + fire[1];
+  if (fireName) ($("fireQ") as HTMLInputElement).value = fireName;
   $("segL").classList.toggle("on", cls === "L");
   $("segV").classList.toggle("on", cls === "V");
   for (const [id, on] of [
@@ -2659,6 +2663,196 @@ function startFleetPoll() {
   } else if (mode !== "editor") {
     refresh();
   }
+}
+
+let fireHitItems: Fire[] = [];
+let fireHitIndex = -1;
+let firePollPromise: ReturnType<typeof pollFires> | null = null;
+
+function xText(fr: Fire, ...keys: string[]): string | null {
+  const x = fr.x || {};
+  for (const k of keys) {
+    const t = x[k];
+    if (t != null && String(t).trim() !== "") return String(t).trim();
+  }
+  return null;
+}
+
+function fireQuery(fr: Fire): FireQuery {
+  return {
+    name: fr.n,
+    state: fr.st,
+    irwin: fr.irwin,
+    category: fr.cat,
+    acres: fr.ac,
+    code: xText(fr, "FireCode", "attr_FireCode"),
+    uid: xText(fr, "UniqueFireIdentifier", "attr_UniqueFireIdentifier"),
+    city: xText(fr, "POOCity", "attr_POOCity"),
+    county: xText(fr, "POOCounty", "attr_POOCounty"),
+    gacc: xText(fr, "GACC", "attr_GACC"),
+    dispatch: xText(fr, "POODispatchCenterID", "attr_POODispatchCenterID"),
+    complex: xText(fr, "CpxName", "attr_CpxName"),
+  };
+}
+
+function fireHitMeta(fr: Fire): string {
+  const bits: string[] = [];
+  if (fr.st) bits.push(esc(String(fr.st).replace(/^US-/, "")));
+  if (fr.ac != null && Number.isFinite(+fr.ac)) bits.push(esc(Math.round(+fr.ac).toLocaleString() + " ac"));
+  if (fr.pc != null && Number.isFinite(+fr.pc)) bits.push(esc(Math.round(+fr.pc) + "% contained"));
+  const code = xText(fr, "FireCode", "attr_FireCode");
+  if (code) bits.push(esc(code));
+  return bits.join(" · ");
+}
+
+function hideFireHits() {
+  const box = $("fireHits");
+  box.hidden = true;
+  box.replaceChildren();
+  fireHitItems = [];
+  fireHitIndex = -1;
+  const input = $("fireQ");
+  input.setAttribute("aria-expanded", "false");
+  input.removeAttribute("aria-activedescendant");
+}
+
+function showFireHits(html: string) {
+  const box = $("fireHits");
+  box.innerHTML = html;
+  box.hidden = false;
+  const input = $("fireQ");
+  input.setAttribute("aria-expanded", "true");
+  input.removeAttribute("aria-activedescendant");
+}
+
+function markFireHit() {
+  const buttons = $("fireHits").querySelectorAll<HTMLButtonElement>(".firehit");
+  buttons.forEach((b, i) => {
+    const on = i === fireHitIndex;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  const input = $("fireQ");
+  const active = fireHitIndex >= 0 ? buttons[fireHitIndex] : undefined;
+  if (active) {
+    input.setAttribute("aria-activedescendant", active.id);
+    active.scrollIntoView({ block: "nearest" });
+  } else input.removeAttribute("aria-activedescendant");
+}
+
+function fillFireQuery(name: string) {
+  ($("fireQ") as HTMLInputElement).value = name;
+  hideFireHits();
+}
+
+function chooseFire(fr: Fire) {
+  fillFireQuery(fr.n);
+  if (mode === "finder") {
+    fire = [+fr.la.toFixed(4), +fr.lo.toFixed(4)];
+    fireName = fr.n;
+    ($("pos") as HTMLInputElement).value = fire[0] + ", " + fire[1];
+    render();
+  }
+  if (mapReady && map) map.setView([fr.la, fr.lo], Math.max(map.getZoom(), 8), { animate: false });
+  openFirePopup(fr);
+}
+
+function paintFireHits(allowPoll = true) {
+  const input = $("fireQ") as HTMLInputElement;
+  const q = input.value;
+  if (q.trim().length < 2) {
+    hideFireHits();
+    return;
+  }
+  if (!fires.length) {
+    const loading = lastFireUpdate === 0;
+    fireHitItems = [];
+    fireHitIndex = -1;
+    showFireHits(`<div class="firemiss">${esc(loading ? "Incidents are still loading." : "No incidents are loaded.")}</div>`);
+    if (loading && allowPoll) {
+      const snapshot = q;
+      const pending =
+        firePollPromise ||
+        (firePollPromise = pollFires().finally(() => {
+          firePollPromise = null;
+        }));
+      pending.then(() => {
+        if (($("fireQ") as HTMLInputElement).value !== snapshot) return;
+        if ($("fireHits").hidden) return;
+        paintFireHits(false);
+      });
+    }
+    return;
+  }
+  const ranked = fires.map((fr) => ({ ...fireQuery(fr), fr }));
+  const { hits, total } = matchFires(ranked, q, 12);
+  fireHitItems = hits.map((h) => h.fr);
+  fireHitIndex = -1;
+  if (!hits.length) {
+    showFireHits(`<div class="firemiss">${esc("No current incident matches that.")}</div>`);
+    return;
+  }
+  const rows = hits
+    .map((h, i) => {
+      const meta = fireHitMeta(h.fr);
+      return `<button type="button" class="firehit" role="option" id="firehit-${i}" data-idx="${i}" aria-selected="false"><b>${esc(h.fr.n)}</b>${meta ? `<small>${meta}</small>` : ""}</button>`;
+    })
+    .join("");
+  const more = total > hits.length ? `<div class="firemiss">Showing 12. Add a word to narrow.</div>` : "";
+  showFireHits(rows + more);
+}
+
+function moveFireHit(key: "ArrowDown" | "ArrowUp") {
+  const n = fireHitItems.length;
+  if (!n) return;
+  if (fireHitIndex < 0) fireHitIndex = key === "ArrowDown" ? 0 : n - 1;
+  else if (key === "ArrowDown") fireHitIndex = Math.min(n - 1, fireHitIndex + 1);
+  else fireHitIndex = Math.max(0, fireHitIndex - 1);
+  markFireHit();
+}
+
+function bindFireSearch() {
+  const input = $("fireQ") as HTMLInputElement;
+  const box = $("fireHits");
+  input.addEventListener("input", () => paintFireHits());
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      hideFireHits();
+      return;
+    }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (input.value.trim().length < 2) return;
+      if (box.hidden) paintFireHits();
+      if (!fireHitItems.length) return;
+      e.preventDefault();
+      moveFireHit(e.key);
+      return;
+    }
+    if (e.key === "Enter") {
+      if (box.hidden || !fireHitItems.length) return;
+      e.preventDefault();
+      const fr = fireHitItems[fireHitIndex >= 0 ? fireHitIndex : 0];
+      if (fr) chooseFire(fr);
+    }
+  });
+  box.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+  });
+  box.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement).closest("[data-idx]") as HTMLElement | null;
+    if (!btn || btn.dataset.idx == null) return;
+    const fr = fireHitItems[Number(btn.dataset.idx)];
+    if (fr) chooseFire(fr);
+  });
+  document.addEventListener("mousedown", (e) => {
+    if (box.hidden) return;
+    const t = e.target;
+    if (!(t instanceof Node)) return;
+    const root = document.querySelector(".firesearch");
+    if (root && root.contains(t)) return;
+    hideFireHits();
+  });
 }
 
 function bind() {
@@ -3096,6 +3290,7 @@ function bind() {
       if (map && document.body.dataset.mode !== "editor") map.invalidateSize();
     }, 150);
   });
+  bindFireSearch();
 }
 
 export function boot() {
@@ -3108,6 +3303,9 @@ export function boot() {
   initMap();
   render();
   if (fire && mapReady && map) map.setView(fire, 7);
-  pollFires().then(() => render());
+  pollFires().then(() => {
+    render();
+    if (!$("fireHits").hidden) paintFireHits(false);
+  });
   if (mode !== "editor") startFleetPoll();
 }

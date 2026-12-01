@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { airportAt } from "../src/lib/airports";
+import { matchFires, type FireQuery } from "../src/lib/fireSearch";
 import { arrivesInSunsetSupervision, closestSupervision, SUNSET_SUPERVISION_MSG, supervisionEtaMin, supervisionKind, type SupFix } from "../src/lib/aerial";
 import { aktpClears, fmtHM, leadEtaMin, leadNeed, rankLeadAsm, type LeadFix } from "../src/lib/leadAsm";
 import { baseError, blankBase, blankTail, matchBase, matchTail, mergeBundledShapes, parseRoster, tailError, westLon } from "../src/lib/roster";
@@ -701,5 +702,60 @@ describe("fleet filters", () => {
     const custom = filterFleet(F, "custom", ["T-910", "S-261", "AA402"]);
     expect(custom.map((f) => f.id).sort()).toEqual(["AA402", "S-261", "T-910"]);
     expect(filterFleet(F, "all", []).length).toBe(F.length);
+  });
+});
+
+describe("fire lookup", () => {
+  const incidents: FireQuery[] = [
+    { name: "Hayden Pass", state: "US-CO", irwin: "{3F250A1C-1111-HAYDEN}", category: "WF", code: "N3QR", uid: "2026-COGFX-000111", acres: 1200 },
+    { name: "Hayden Pass North", state: "US-CO", irwin: "{AAAA-NORTH}", category: "WF", code: "N3QN", uid: "2026-COGFX-000333", acres: 100 },
+    { name: "Little Coop", state: "US-CO", irwin: "{BBBB-COOP}", category: "WF", code: "P1AA", uid: "2026-COGFX-000222", acres: 8000 },
+    { name: "Park", state: "US-CA", irwin: "{CCCC-PARKCA}", category: "WF", code: "C1PK", uid: "2026-CABDF-000003", city: "Auberry", acres: 50 },
+    { name: "Park", state: "US-NV", irwin: "{DDDD-PARKNV}", category: "WF", code: "N1PK", uid: "2026-NVBDF-000004", acres: 90 },
+    { name: "Moapa", state: "US-NV", irwin: "{EEEE-MOAPA}", category: "WF", code: "N9MP", uid: "2026-NVBDF-000005", acres: 400 },
+    { name: "Basin", state: "US-CA", irwin: "{FFFF-BASIN}", category: "WF", code: "C9BS", uid: "2026-CABDF-000006", acres: 10 },
+    { name: "Spring Pile", state: "US-OR", irwin: "{GGGG-PILE}", category: "RX", code: "R2X1", uid: "2026-ORXXX-000006", acres: 4 },
+  ];
+
+  it("returns nothing under 2 characters", () => {
+    expect(matchFires(incidents, "").total).toBe(0);
+    expect(matchFires(incidents, "r").hits).toEqual([]);
+    expect(matchFires(incidents, "  q ").total).toBe(0);
+  });
+
+  it("ranks Hayden Pass first", () => {
+    expect(matchFires(incidents, "Hayden Pass").hits.map((h) => h.name)).toEqual(["Hayden Pass", "Hayden Pass North"]);
+  });
+
+  it("returns Colorado incidents and leaves a Nevada incident out", () => {
+    const hits = matchFires(incidents, "colorado").hits;
+    expect(hits.every((h) => h.state === "US-CO")).toBe(true);
+    expect(hits.map((h) => h.name)).toContain("Hayden Pass");
+    expect(hits.map((h) => h.name)).toContain("Little Coop");
+    expect(hits.map((h) => h.name)).not.toContain("Moapa");
+  });
+
+  it("returns only the California Park for park ca", () => {
+    const hits = matchFires(incidents, "park ca").hits;
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({ name: "Park", state: "US-CA" });
+  });
+
+  it("matches an exact fire code, an IRWIN fragment, and a unit id fragment", () => {
+    expect(matchFires(incidents, "N3QR").hits.map((h) => h.name)).toEqual(["Hayden Pass"]);
+    expect(matchFires(incidents, "3f250a1c").hits.map((h) => h.name)).toEqual(["Hayden Pass"]);
+    expect(matchFires(incidents, "cogfx-000222").hits.map((h) => h.name)).toEqual(["Little Coop"]);
+  });
+
+  it("matches a category", () => {
+    expect(matchFires(incidents, "rx").hits.map((h) => h.name)).toEqual(["Spring Pile"]);
+  });
+
+  it("orders a state-only query by larger acres first", () => {
+    expect(matchFires(incidents, "colorado").hits.map((h) => h.name)).toEqual([
+      "Little Coop",
+      "Hayden Pass",
+      "Hayden Pass North",
+    ]);
   });
 });

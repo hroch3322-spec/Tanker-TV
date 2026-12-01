@@ -64,7 +64,7 @@
 <details class="how">
   <summary>How other base / dispatch workers use this</summary>
   <div class="howbody">
-    <p><b>Base Finder</b> ranks every matching LAT/VLAT base by distance to a fire. Paste decimal degrees, tap the map, or tap a NIFC fire. Filters (VLAT, hot load, fuel &amp; load, MAFFS) stay on the URL so you can send a coworker the same view.</p>
+    <p><b>Base Finder</b> ranks every matching LAT/VLAT base by distance to a fire. Look up a current incident by name, state, fire code, or IRWIN, paste decimal degrees, tap the map, or tap a NIFC fire. Filters (VLAT, hot load, fuel &amp; load, MAFFS) stay on the URL so you can send a coworker the same view.</p>
     <ul>
       <li><b>Copy ranking</b> pastes a 10-base DTF list into chat or a scratch pad — not a resource order.</li>
       <li><b>Copy link</b> shares the fire, class, and filters. They land on the same ranking.</li>
@@ -179,6 +179,11 @@
 </div>
 
 <div class="card" id="mapCard">
+  <label class="f" for="fireQ">Look up a fire</label>
+  <div class="firesearch">
+    <input type="search" id="fireQ" placeholder="Name, state, fire code, or IRWIN" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="fireHits" aria-autocomplete="list">
+    <div id="fireHits" class="firehits" hidden role="listbox"></div>
+  </div>
   <div id="mapEl"></div>
   <div class="mapnote" id="mapnote"></div>
 </div>
