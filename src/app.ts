@@ -663,7 +663,7 @@ let map: L.Map | null = null,
 type BoundKind = "gacc" | "dispatch";
 const BOUND_STYLE: Record<BoundKind, L.PathOptions> = {
   gacc: { color: "#16232E", weight: 3.5, opacity: 1, fillColor: "#20558A", fillOpacity: 0.22, bubblingMouseEvents: true },
-  dispatch: { color: "#9C1B0F", weight: 2.5, opacity: 1, fillColor: "#DD4A26", fillOpacity: 0.16, bubblingMouseEvents: true },
+  dispatch: { color: "#1A6FDB", weight: 2.5, opacity: 1, fillColor: "#7EB6E8", fillOpacity: 0.14, bubblingMouseEvents: true },
 };
 const boundsReady: Record<BoundKind, boolean> = { gacc: false, dispatch: false };
 const boundsNote: Record<BoundKind, string> = { gacc: "", dispatch: "" };
@@ -735,8 +735,8 @@ function initMap() {
   map.createPane("dispPane");
   const gaccPane = map.getPane("gaccPane");
   const dispPane = map.getPane("dispPane");
-  if (gaccPane) gaccPane.style.zIndex = "340";
-  if (dispPane) dispPane.style.zIndex = "360";
+  if (dispPane) dispPane.style.zIndex = "340";
+  if (gaccPane) gaccPane.style.zIndex = "360";
   const gaccLayer = boundLayer("gacc", "gaccPane");
   const dispLayer = boundLayer("dispatch", "dispPane");
   L.control.layers(
