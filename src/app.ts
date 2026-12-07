@@ -660,6 +660,55 @@ let map: L.Map | null = null,
   gHist: L.LayerGroup | null = null,
   mapReady = false;
 
+type BoundKind = "gacc" | "dispatch";
+const BOUND_STYLE: Record<BoundKind, L.PathOptions> = {
+  gacc: { color: "#16232E", weight: 3.5, opacity: 1, fillColor: "#20558A", fillOpacity: 0.22, bubblingMouseEvents: true },
+  dispatch: { color: "#9C1B0F", weight: 2.5, opacity: 1, fillColor: "#DD4A26", fillOpacity: 0.16, bubblingMouseEvents: true },
+};
+const boundsReady: Record<BoundKind, boolean> = { gacc: false, dispatch: false };
+const boundsNote: Record<BoundKind, string> = { gacc: "", dispatch: "" };
+
+function boundLabel(kind: BoundKind, props: Record<string, unknown> | null | undefined): string {
+  const p = props || {};
+  if (kind === "gacc") return String(p.GACCName || p.GACCAbbreviation || "GACC");
+  const id = p.DispUnitID ? " (" + String(p.DispUnitID) + ")" : "";
+  return String(p.DispName || "Dispatch") + id;
+}
+
+function boundLayer(kind: BoundKind, pane: string): L.GeoJSON {
+  return L.geoJSON(undefined, {
+    pane,
+    style: () => BOUND_STYLE[kind],
+    onEachFeature(feature, layer) {
+      layer.bindTooltip(esc(boundLabel(kind, feature.properties as Record<string, unknown>)), { sticky: true });
+    },
+  });
+}
+
+function appendBoundsNote() {
+  const el = document.getElementById("mapnote");
+  if (!el) return;
+  const text = [boundsNote.gacc, boundsNote.dispatch].filter(Boolean).join(" ");
+  if (!text || el.textContent?.includes(text)) return;
+  el.insertAdjacentHTML("beforeend", ` <span class="boundswarn">${esc(text)}</span>`);
+}
+
+async function loadBounds(kind: BoundKind, layer: L.GeoJSON) {
+  if (boundsReady[kind]) return;
+  try {
+    const r = await fetch("/api/bounds/" + kind, { cache: "no-store" });
+    const j = (await r.json()) as { ok?: boolean; features?: GeoJSON.Feature[]; error?: string };
+    if (!r.ok || !j.ok || !j.features?.length) throw new Error(j.error || "no features");
+    layer.clearLayers();
+    layer.addData({ type: "FeatureCollection", features: j.features } as GeoJSON.FeatureCollection);
+    boundsReady[kind] = true;
+    boundsNote[kind] = "";
+  } catch {
+    boundsNote[kind] = kind === "gacc" ? "GACC boundaries did not load." : "Dispatch boundaries did not load.";
+  }
+  appendBoundsNote();
+}
+
 function initMap() {
   const el = $("mapEl");
   try {
@@ -682,7 +731,23 @@ function initMap() {
     { maxZoom: 18, attribution: "Esri, Maxar" },
   );
   topo.addTo(map);
-  L.control.layers({ Terrain: topo, Streets: osm, Satellite: sat }, undefined, { position: "topright" }).addTo(map);
+  map.createPane("gaccPane");
+  map.createPane("dispPane");
+  const gaccPane = map.getPane("gaccPane");
+  const dispPane = map.getPane("dispPane");
+  if (gaccPane) gaccPane.style.zIndex = "340";
+  if (dispPane) dispPane.style.zIndex = "360";
+  const gaccLayer = boundLayer("gacc", "gaccPane");
+  const dispLayer = boundLayer("dispatch", "dispPane");
+  L.control.layers(
+    { Terrain: topo, Streets: osm, Satellite: sat },
+    { "GACC areas": gaccLayer, "Dispatch areas": dispLayer },
+    { position: "topright" },
+  ).addTo(map);
+  map.on("overlayadd", (e: L.LayersControlEvent) => {
+    if (e.layer === gaccLayer) void loadBounds("gacc", gaccLayer);
+    if (e.layer === dispLayer) void loadBounds("dispatch", dispLayer);
+  });
   gFires = L.layerGroup().addTo(map);
   gHl = L.layerGroup().addTo(map);
   gBases = L.layerGroup().addTo(map);
@@ -1074,6 +1139,7 @@ function drawMap(finderResults: RankedBase[] | null) {
         ? '● <span style="color:var(--ok);font-weight:700">open on MAP</span> &nbsp;● <span style="color:#9C1B0F;font-weight:700">closed on MAP</span> &nbsp;● <span style="color:#4E5C67;font-weight:700">gray no MAP</span>. Zoom in and the base code is on the dot. A tanker on a ramp is its number. The aircraft shape is airborne, working a fire, or days off. Bases outside this report are faded.'
         : 'aircraft shape is the model (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;● base &nbsp;· all current wildfires (sized by acreage). Tap a base, aircraft, or fire. Use LAT / VLAT / Scooper / Leads / Air Attacks or Custom to hide the rest.';
   $("mapnote").innerHTML += ` Fire names show when ${FIRE_LABEL_MAX} or fewer fires are in view.`;
+  appendBoundsNote();
   updateFireLabels();
   if (firePopupKey && firePopup && map.hasLayer(firePopup)) {
     const fr = fires.find((f) => fireKey(f) === firePopupKey);

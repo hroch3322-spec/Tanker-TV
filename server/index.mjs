@@ -74,6 +74,24 @@ const AC_FRESH_MS = 12_000;
 const AC_STALE_MS = 15 * 60_000;
 const FIRE_FRESH_MS = 5 * 60_000;
 const FIRE_STALE_MS = 45 * 60_000;
+const BOUNDS_FRESH_MS = 12 * 60 * 60_000;
+
+/** Fixed NIFC boundary services. The browser never chooses the URL.
+ * maxAllowableOffset=0.01 degrees keeps the national outlines (raw GeoJSON is tens of MB). */
+const BOUNDS = {
+  gacc: {
+    service: "DMP_NationalGACCBoundaries_Public",
+    fields: "GACCName,GACCAbbreviation",
+  },
+  dispatch: {
+    service: "DMP_National_Dispatch_Boundaries_Public",
+    fields: "DispName,DispUnitID,GACCAbbreviation",
+  },
+};
+const boundsState = {
+  gacc: { at: 0, payload: null, lastError: null },
+  dispatch: { at: 0, payload: null, lastError: null },
+};
 
 function json(res, status, body) {
   const data = JSON.stringify(body);
@@ -205,6 +223,44 @@ async function getFires(force) {
     };
   }
   return { ok: false, features: [], errors, lastError: fireState.lastError };
+}
+
+async function getBounds(kind) {
+  const spec = BOUNDS[kind];
+  if (!spec) return { ok: false, features: [], error: "Unknown boundary set." };
+  const st = boundsState[kind];
+  if (st.payload && Date.now() - st.at < BOUNDS_FRESH_MS) {
+    return { ok: true, cached: true, features: st.payload };
+  }
+  try {
+    const features = [];
+    let offset = 0;
+    for (let page = 0; page < 8; page++) {
+      const q =
+        "/query?where=1%3D1&outFields=" +
+        encodeURIComponent(spec.fields) +
+        "&returnGeometry=true&outSR=4326&f=geojson&resultRecordCount=2000" +
+        "&maxAllowableOffset=0.01&resultOffset=" +
+        offset;
+      const r = await fetchTO(FIRE_BASE + spec.service + "/FeatureServer/0" + q, 30000);
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const j = await r.json();
+      if (!j || !Array.isArray(j.features)) throw new Error("no features");
+      features.push(...j.features);
+      const more = j.exceededTransferLimit || j.properties?.exceededTransferLimit;
+      if (!more || !j.features.length) break;
+      offset += j.features.length;
+    }
+    if (!features.length) throw new Error("no features");
+    st.at = Date.now();
+    st.payload = features;
+    st.lastError = null;
+    return { ok: true, cached: false, features };
+  } catch (e) {
+    st.lastError = e.name === "AbortError" ? "timeout" : e.message;
+    if (st.payload) return { ok: true, stale: true, features: st.payload, lastError: st.lastError };
+    return { ok: false, features: [], error: st.lastError };
+  }
 }
 
 function utcDay(off) {
@@ -484,6 +540,12 @@ async function handleApi(req, res) {
   }
   if (path === "/api/fires") {
     const body = await getFires(force);
+    json(res, body.ok ? 200 : 502, body);
+    return true;
+  }
+  if (path === "/api/bounds/gacc" || path === "/api/bounds/dispatch") {
+    const kind = path.endsWith("/dispatch") ? "dispatch" : "gacc";
+    const body = await getBounds(kind);
     json(res, body.ok ? 200 : 502, body);
     return true;
   }

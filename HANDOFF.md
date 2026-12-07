@@ -109,6 +109,7 @@ His browser roster overlay may already contain edits. Chandler was restored afte
 ## Decisions and why
 
 - Tac order is by aircraft count, then name. Not the old fixed GACC order. Justin asked for most aircraft first.
+- Map layer control overlays: GACC areas and Dispatch areas, from NIFC `DMP_NationalGACCBoundaries_Public` and `DMP_National_Dispatch_Boundaries_Public`, proxied at `/api/bounds/gacc` and `/api/bounds/dispatch`. Both start off. Checkboxes can be on together. Lines sit under the fire dots. Geometry uses `maxAllowableOffset=0.01` because the raw outlines are tens of megabytes.
 - McClellan has no `mp` on the 2026 daily report, so Tac status stays "no MAP". Do not invent a MAP window. The Tac dot for a no-MAP base is the same size as an open base (`tacBaseDot`), or it vanishes next to the fire dots. The base code is drawn from zoom 6, and clicking the Tac row centers the map.
 - Off-base label is the airport the ship is sitting on. Nearest tanker base was wrong: L-33 on the ground at CHD was labeled IWA because Gateway is the closest tanker base (~8 NM) and CHD is not a tanker base.
 - Days off stay a list of dates in `do` so `isDayOff` and the Tac Report duty line do not change. The editor picks weekdays. The fleet card line is the weekday name only (`daysOffLabel`): "Wednesday", or "Tuesday, Monday" when the weekday changes inside the MAP. No month or year on that line.
