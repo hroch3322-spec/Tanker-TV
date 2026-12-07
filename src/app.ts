@@ -56,7 +56,7 @@ import { fmtAge, fmtETE, fmtFireDate, parsePos, shortIrwin } from "./lib/parse";
 import { selfTest } from "./lib/selftest";
 import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
-import { DOW_SHORT, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tacBaseDot, tankerMapNote, weekdaysIn } from "./lib/mapdates";
+import { DOW_SHORT, HOUSE_CLOSED, HOUSE_OPEN, baseHouseColor, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "./lib/mapdates";
 import { cruiseTas } from "./lib/cruise";
 import { registryFill } from "./lib/registry";
 import { keyFor, shapeChoices, shapeKey, svg } from "./lib/silhouettes";
@@ -864,6 +864,21 @@ function tankerNumIcon(id: string, stack: number) {
     html: `<span>${esc(id)}</span>`,
   });
 }
+function houseLegend(color: string): string {
+  return `<svg class="houseleg" viewBox="0 0 18 18" width="12" height="12" aria-hidden="true"><path d="M9 1.2 L16.2 8.2 V16.6 H11.2 V10.4 H6.8 V16.6 H1.8 V8.2 Z" fill="${color}"/></svg>`;
+}
+
+function baseHouseIcon(open: boolean, selected: boolean, faded: boolean) {
+  const fill = baseHouseColor(open);
+  const size = 18;
+  return L.divIcon({
+    className: "basehouse",
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size - 1],
+    html: `<svg viewBox="0 0 18 18" width="${size}" height="${size}" style="opacity:${faded ? 0.4 : 1}" aria-label="${open ? "Open base" : "Closed base"}"><path d="M9 1.2 L16.2 8.2 V16.6 H11.2 V10.4 H6.8 V16.6 H1.8 V8.2 Z" fill="${fill}" stroke="${selected ? "#16232E" : "#fff"}" stroke-width="${selected ? 1.8 : 1.1}" stroke-linejoin="round"/></svg>`,
+  });
+}
+
 function acIcon(col: string, rot: number, sel: boolean, stale: boolean | "dim", type: string, icao = "", sil = "") {
   const size = 36;
   const op = stale === "dim" ? 0.7 : stale ? 0.45 : 1;
@@ -1056,7 +1071,7 @@ function openFirePopup(fr: Fire) {
     firePopupKey = null;
   });
 }
-function drawMap(finderResults: RankedBase[] | null) {
+function drawMap(_finderResults: RankedBase[] | null) {
   if (!mapReady || !map || !gBases || !gFires || !gAc || !gHl || !gPos) return;
   gBases.clearLayers();
   gFires.clearLayers();
@@ -1095,41 +1110,21 @@ function drawMap(finderResults: RankedBase[] | null) {
   if (mode === "finder" && fire && fireName) {
     L.circleMarker(fire, { radius: 10, color: "#DD4A26", weight: 2, fill: false, dashArray: "3 3" }).addTo(gHl);
   }
-  const top = finderResults ? finderResults.slice(0, shownCount(finderResults)) : [];
-  for (const r of top) {
-    L.circleMarker([r.b.la, r.b.lo], { radius: 11, color: "#DD4A26", weight: 2.5, fill: false }).addTo(gHl);
-  }
   for (const b of B) {
     if (!Number.isFinite(b.la) || !Number.isFinite(b.lo)) continue;
     const bst = sunAt(b.la, b.lo);
     const mb = mapBits(b);
-    let fill = b.v ? "#20558A" : "#8C99A4";
-    let radius = b.v ? 6 : 5;
-    let stroke = "#fff";
-    let weight = 1.4;
-    let tacNote = "";
-    if (mode === "tac") {
-      const inScope = tacScope === "national" || b.g === tacScope;
-      const open = onMap(b, new Date(), zone(b.la, b.lo));
-      const dot = tacBaseDot(open, inScope);
-      fill = dot.fill;
-      radius = dot.radius;
-      stroke = dot.stroke;
-      weight = dot.weight;
-      tacNote = `<br>${open === true ? "OPEN on MAP" : open === false ? "CLOSED on MAP" : "no MAP on the daily report"}`;
-    }
-    const m = L.circleMarker([b.la, b.lo], {
-      radius,
-      color: stroke,
-      weight,
-      fillColor: fill,
-      fillOpacity: mode === "tac" ? 1 : mb.closed ? 0.35 : 1,
-    })
+    const open = onMap(b, new Date(), zone(b.la, b.lo));
+    const inScope = mode !== "tac" || tacScope === "national" || b.g === tacScope;
+    const tacNote =
+      mode === "tac"
+        ? `<br>${open === true ? "OPEN on MAP" : open === false ? "CLOSED on MAP" : "no MAP on the daily report"}`
+        : "";
+    const m = L.marker([b.la, b.lo], { icon: baseHouseIcon(open === true, selBase === b.c, !inScope) })
       .bindTooltip(
-        `${esc(b.n)} (${b.c}) — ${b.v ? "VLAT" : "LAT"}${b.hl ? " · hot load" : ""}${mb.closed ? " · CLOSED" : ""}${tacNote}${mb.dates ? "<br>MAP " + esc(mb.dates) : ""}<br><span style="font-size:10px;color:#B2360F">🎃 ${clockAt(bst.pumpkin, b.la, b.lo)}${untilStr(bst.pumpkin) ? " (" + untilStr(bst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SR ${clockAt(bst.sunrise, b.la, b.lo)} · SS ${clockAt(bst.sunset, b.la, b.lo)}</span>`,
+        `${esc(b.n)} (${b.c}) — ${b.v ? "VLAT" : "LAT"}${b.hl ? " · hot load" : ""}${open === true ? " · OPEN" : open === false ? " · CLOSED" : " · no MAP"}${tacNote}${mb.dates ? "<br>MAP " + esc(mb.dates) : ""}<br><span style="font-size:10px;color:#B2360F">🎃 ${clockAt(bst.pumpkin, b.la, b.lo)}${untilStr(bst.pumpkin) ? " (" + untilStr(bst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SR ${clockAt(bst.sunrise, b.la, b.lo)} · SS ${clockAt(bst.sunset, b.la, b.lo)}</span>`,
       )
       .addTo(gBases);
-    if (selBase === b.c) L.circleMarker([b.la, b.lo], { radius: 12, color: "#16232E", weight: 2.2, fill: false }).addTo(gHl);
     m.on("click", (e) => {
       L.DomEvent.stopPropagation(e);
       selBase = selBase === b.c ? null : b.c;
@@ -1201,10 +1196,10 @@ function drawMap(finderResults: RankedBase[] | null) {
   }
   $("mapnote").innerHTML =
     mode === "finder"
-      ? 'aircraft shape is the model (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;● <span style="color:var(--blue);font-weight:700">VLAT-capable</span> &nbsp;● <span style="color:#8C99A4;font-weight:700">LAT</span> &nbsp;✕ <span style="color:var(--fire);font-weight:700">fire position</span> — tap the map to set it; tap a base for its ramp.'
+      ? `aircraft shape is the model (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;${houseLegend(HOUSE_OPEN)} open base &nbsp;${houseLegend(HOUSE_CLOSED)} closed base &nbsp;✕ <span style="color:var(--fire);font-weight:700">fire position</span> — tap the map to set it; tap a base for its ramp.`
       : mode === "tac"
-        ? '● <span style="color:var(--ok);font-weight:700">open on MAP</span> &nbsp;● <span style="color:#9C1B0F;font-weight:700">closed on MAP</span> &nbsp;● <span style="color:#4E5C67;font-weight:700">gray no MAP</span>. Zoom in and the base code is on the dot. A tanker on a ramp is its number. The aircraft shape is airborne, working a fire, or days off. Bases outside this report are faded.'
-        : 'aircraft shape is the model (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;● base &nbsp;· all current wildfires (sized by acreage). Tap a base, aircraft, or fire. Use LAT / VLAT / Scooper / Leads / Air Attacks or Custom to hide the rest.';
+        ? `${houseLegend(HOUSE_OPEN)} open on MAP &nbsp;${houseLegend(HOUSE_CLOSED)} closed on MAP. Zoom in and the base code is on the house. A tanker on a ramp is its number. The aircraft shape is airborne, working a fire, or days off. Bases outside this report are faded.`
+        : `aircraft shape is the model (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;${houseLegend(HOUSE_OPEN)} open base &nbsp;${houseLegend(HOUSE_CLOSED)} closed base &nbsp;· all current wildfires (sized by acreage). Tap a base, aircraft, or fire. Use LAT / VLAT / Scooper / Leads / Air Attacks or Custom to hide the rest.`;
   $("mapnote").innerHTML += ` Fire names show when ${FIRE_LABEL_MAX} or fewer fires are in view.`;
   appendBoundsNote();
   updateFireLabels();

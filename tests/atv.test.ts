@@ -12,7 +12,7 @@ import { esc } from "../src/lib/html";
 import { fmtETE, parsePos } from "../src/lib/parse";
 import { selfTest } from "../src/lib/selftest";
 import { filterFleet, kindOf, parseFilter, parseIds } from "../src/lib/fleetFilter";
-import { daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tacBaseDot, tankerMapNote, weekdaysIn } from "../src/lib/mapdates";
+import { baseHouseColor, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "../src/lib/mapdates";
 import { cruiseTas } from "../src/lib/cruise";
 import { suggestError } from "../src/lib/suggest";
 import { registryFill } from "../src/lib/registry";
@@ -65,10 +65,9 @@ describe("data integrity", () => {
     expect(mcc.n).toBe("McClellan");
     expect(mcc.mp).toBeUndefined();
     expect(onMap(mcc, sep20, "America/Los_Angeles")).toBeNull();
-    expect(tacBaseDot(null, true)).toEqual({ radius: 7, fill: "#4E5C67", stroke: "#16232E", weight: 2 });
-    expect(tacBaseDot(true, true).radius).toBe(7);
-    expect(tacBaseDot(false, true).radius).toBe(5);
-    expect(tacBaseDot(null, false).radius).toBe(2);
+    expect(baseHouseColor(true)).toBe("#2E7D4F");
+    expect(baseHouseColor(false)).toBe("#C4281C");
+    expect(baseHouseColor(null)).toBe("#C4281C");
   });
 
   it("puts 2026 MAP dates and days off on airtankers from the daily report", () => {

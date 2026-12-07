@@ -202,8 +202,11 @@ footer{margin-top:16px;font-size:11.5px;color:var(--muted);line-height:1.5}
 .firelbl{background:none;border:none}
 .firelbl span{display:inline-block;transform:translate(-50%,-100%);margin-top:-6px;white-space:nowrap;font-size:11px;font-weight:800;color:#7A2410;
   text-shadow:0 0 2px #fff,0 0 2px #fff,0 0 3px #fff,0 0 4px #fff;pointer-events:none}
+.leaflet-div-icon.basehouse{background:none;border:none;overflow:visible}
+.basehouse svg{display:block;filter:drop-shadow(0 1px 1px rgba(0,0,0,.45))}
+.houseleg{vertical-align:-2px;margin-right:2px}
 .leaflet-div-icon.baselbl{background:none;border:none}
-.baselbl span{display:inline-block;transform:translate(-50%,-100%);margin-top:-10px;white-space:nowrap;font-family:var(--mono);font-size:11px;font-weight:800;color:#16232E;
+.baselbl span{display:inline-block;transform:translate(-50%,-100%);margin-top:-20px;white-space:nowrap;font-family:var(--mono);font-size:11px;font-weight:800;color:#16232E;
   text-shadow:0 0 2px #fff,0 0 2px #fff,0 0 3px #fff,0 0 4px #fff;pointer-events:none}
 .leaflet-div-icon.tnlbl{background:none;border:none}
 .tnlbl span{display:block;font-family:var(--mono);font-size:11px;font-weight:800;color:#1B2733;white-space:nowrap;line-height:14px;
