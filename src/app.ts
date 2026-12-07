@@ -577,10 +577,11 @@ async function pollAircraft() {
     for (const h in ac) {
       if (!seenHex.has(h)) ac[h].age = (now - ac[h].ts) / 1000 + (ac[h].age || 0);
     }
-    lastUpdate = now;
+    const ageSec = typeof j.ageSec === "number" ? j.ageSec : 0;
+    lastUpdate = j.stale ? now - ageSec * 1000 : now;
     acStale = !!j.stale;
     acSource = j.source || "";
-    return { ok: true, stale: !!j.stale, count: (j.ac || []).length };
+    return { ok: true, stale: !!j.stale, count: (j.ac || []).length, ageSec };
   } catch {
     return { ok: false, stale: acStale, count: 0 };
   }
@@ -634,13 +635,13 @@ async function refresh() {
   let msg = "";
   if (!a.ok && !lastUpdate)
     msg +=
-      '<div class="err">Aircraft feed unreachable (adsb.one / adsb.lol / adsb.fi via this app’s proxy). Rankings still work. Try Refresh; if it stays down, ADS-B public APIs may be rate-limiting.</div>';
+      '<div class="err">Aircraft feed unreachable (adsb.fi / adsb.lol via this app’s proxy). Rankings still work. Try Refresh; if it stays down, ADS-B public APIs may be rate-limiting.</div>';
   else if (!a.ok && lastUpdate)
     msg +=
       `<div class="stalewarn">Aircraft feed missed this poll — holding last positions from ${new Date(lastUpdate).toLocaleTimeString()}. Board will recover on the next good cycle.</div>`;
   else if (a.ok && a.stale)
     msg +=
-      `<div class="stalewarn">ADS-B providers are failing; showing last good snapshot${acSource ? " from " + esc(acSource) : ""} (${fmtAge((Date.now() - (lastUpdate || Date.now())) / 1000)} old). Treat positions as delayed.</div>`;
+      `<div class="stalewarn">ADS-B providers are failing; showing last good snapshot${acSource ? " from " + esc(acSource) : ""} (${fmtAge(a.ageSec)} old). Treat positions as delayed.</div>`;
   if (!f.ok && !fires.length)
     msg +=
       '<div class="err">NIFC fire feed unreachable — fire attachment can’t be inferred until it loads. Base ranking from a pasted coordinate still works.</div>';

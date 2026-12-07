@@ -26,13 +26,13 @@ const PROD = process.env.ATV_PROD === "1" || process.env.NODE_ENV === "productio
 
 const fleet = JSON.parse(readFileSync(join(ROOT, "src/data/fleet.json"), "utf8"));
 const HEXES = fleet.map((f) => f.h).filter((h) => /^[0-9a-f]{6}$/i.test(h || ""));
-const HEX_CHUNKS = [];
-for (let i = 0; i < HEXES.length; i += 40) HEX_CHUNKS.push(HEXES.slice(i, i + 40).join(","));
+/** One request for the whole roster. Both hosts allow a comma list, and 89 is under the 1,000 cap. */
+const HEX_QUERY = HEXES.join(",");
 
+/** adsb.fi allows about one request a second. adsb.lol's free day is 500 requests, so it is the backup. */
 const ADSB_PROVIDERS = [
-  "https://api.adsb.one/v2/hex/",
-  "https://api.adsb.lol/v2/hex/",
   "https://opendata.adsb.fi/api/v2/hex/",
+  "https://api.adsb.lol/v2/hex/",
 ];
 
 const TRACE_HOSTS = [
@@ -71,7 +71,9 @@ const fireState = {
   lastError: null,
 };
 
-const AC_FRESH_MS = 12_000;
+const AC_FRESH_MS = 30_000;
+/** Hosts that returned 429 are skipped until this time so a room of tablets does not burn the daily quota. */
+const adsbSkipUntil = new Map();
 const AC_STALE_MS = 15 * 60_000;
 const FIRE_FRESH_MS = 5 * 60_000;
 const FIRE_STALE_MS = 45 * 60_000;
@@ -124,6 +126,16 @@ async function fetchTO(url, ms, extraHeaders = {}) {
   }
 }
 
+function retryAfterMs(res) {
+  const raw = res.headers.get("retry-after");
+  if (raw == null || raw === "") return 60_000;
+  const secs = Number(raw);
+  if (Number.isFinite(secs) && secs >= 0) return Math.min(secs, 24 * 3600) * 1000;
+  const when = Date.parse(raw);
+  if (Number.isFinite(when)) return Math.min(Math.max(0, when - Date.now()), 24 * 3600 * 1000);
+  return 60_000;
+}
+
 async function getAircraft(force) {
   if (!force && acState.payload && Date.now() - acState.at < AC_FRESH_MS) {
     return {
@@ -136,34 +148,37 @@ async function getAircraft(force) {
     };
   }
   const errors = [];
+  const now = Date.now();
   for (const base of ADSB_PROVIDERS) {
+    const host = new URL(base).hostname;
+    const skip = adsbSkipUntil.get(host) || 0;
+    if (now < skip) {
+      errors.push(`${host}: rate limited`);
+      continue;
+    }
     try {
-      const chunks = [];
-      for (const hexes of HEX_CHUNKS) {
-        const r = await fetchTO(base + hexes, 8000);
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        const j = await r.json();
-        if (!j || !Array.isArray(j.ac)) throw new Error("bad payload");
-        chunks.push(j);
+      const r = await fetchTO(base + HEX_QUERY, 8000);
+      if (r.status === 429) {
+        adsbSkipUntil.set(host, Date.now() + retryAfterMs(r));
+        throw new Error("HTTP 429");
       }
-      const merged = {
-        ...chunks[0],
-        ac: chunks.flatMap((j) => j.ac || []),
-      };
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const j = await r.json();
+      if (!j || !Array.isArray(j.ac)) throw new Error("bad payload");
       acState.at = Date.now();
-      acState.payload = merged;
-      acState.source = new URL(base).hostname;
+      acState.payload = j;
+      acState.source = host;
       acState.lastError = null;
       return {
+        ...j,
         ok: true,
         stale: false,
         cached: false,
-        source: acState.source,
+        source: host,
         ageSec: 0,
-        ...merged,
       };
     } catch (e) {
-      errors.push(`${new URL(base).hostname}: ${e.name === "AbortError" ? "timeout" : e.message}`);
+      errors.push(`${host}: ${e.name === "AbortError" ? "timeout" : e.message}`);
     }
   }
   acState.lastError = errors.join("; ");

@@ -9,7 +9,7 @@ Distance-to-fire ranking for every LAT/VLAT base, plus a live board for the LAT,
 - **Base Finder** — paste a fire (decimal degrees; west longitude works without the minus), tap the map, or tap a NIFC incident. Bases sort by DTF. Filters: LAT vs VLAT, hot loading, fuel & load, MAFFS.
 - **Copy ranking / Copy link** — paste a 10-base list into chat, or send a coworker a URL that opens the same fire and filters.
 - **ETE by tanker** — published cruise TAS (FS Standards for Airtanker Operations, 2026) plus 10 min for takeoff/climb/descent. Pumpkin and daylight flags are computed at the fire and shown in that location's timezone (nearest ATB), not the phone's. No wind, no routing, not terrain-corrected.
-- **Fleet Board** — live ADS-B of LAT, VLAT, scooper, lead/ASM, and air attack tails through this app’s own proxy (adsb.one, then adsb.lol / adsb.fi). Filter the board to one type, or build a custom watchlist of only the aircraft you care about. If a provider blips, the board holds the last good snapshot instead of going blank.
+- **Fleet Board** — live ADS-B of LAT, VLAT, scooper, lead/ASM, and air attack tails through this app’s own proxy (adsb.fi, then adsb.lol). Filter the board to one type, or build a custom watchlist of only the aircraft you care about. If a provider blips, the board holds the last good snapshot instead of going blank.
 - **History** — last 4 days of tar1090 traces, with this board’s own recording as fallback.
 
 Base list: ATBD PMS 507 (Jul 13 2026), 67 LAT/VLAT bases. AUS / OCF / PGD coordinates backfilled from FAA data.
@@ -74,7 +74,7 @@ http://127.0.0.1:43147/?mode=fleet&ff=scooper
 
 | Feed | Source | Notes |
 | --- | --- | --- |
-| Aircraft | Community ADS-B (`/api/aircraft`) | Cached ~12 s on the server so a room full of tablets does not hammer the public APIs. Last good snapshot kept up to 15 min. |
+| Aircraft | Community ADS-B (`/api/aircraft`) | adsb.fi, then adsb.lol. One request for the whole roster, cached 30 s so a room of tablets shares it. A host that returns 429 is skipped until its Retry-After. Last good snapshot kept up to 15 min. |
 | Fires | NIFC WFIGS Current Incident Locations (`/api/fires`) | IRWIN is the system of record. Cached 5 min. |
 | History | tar1090 globe traces (`/api/trace`) | adsb.lol / adsb.fi / adsb.one |
 
