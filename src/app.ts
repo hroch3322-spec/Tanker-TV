@@ -50,6 +50,7 @@ import {
 import { airportAt } from "./lib/airports";
 import { angDiff, brg, distNM, inAlaskaCoords, nearest } from "./lib/geo";
 import { matchFires, type FireQuery } from "./lib/fireSearch";
+import { tfrHover, tfrPopupHtml, type TfrProps } from "./lib/tfrCard";
 import { esc } from "./lib/html";
 import { fmtAge, fmtETE, fmtFireDate, parsePos, shortIrwin } from "./lib/parse";
 import { selfTest } from "./lib/selftest";
@@ -667,6 +668,8 @@ const BOUND_STYLE: Record<BoundKind, L.PathOptions> = {
 };
 const boundsReady: Record<BoundKind, boolean> = { gacc: false, dispatch: false };
 const boundsNote: Record<BoundKind, string> = { gacc: "", dispatch: "" };
+let tfrNote = "";
+let tfrTimer = 0;
 
 function boundLabel(kind: BoundKind, props: Record<string, unknown> | null | undefined): string {
   const p = props || {};
@@ -688,9 +691,43 @@ function boundLayer(kind: BoundKind, pane: string): L.GeoJSON {
 function appendBoundsNote() {
   const el = document.getElementById("mapnote");
   if (!el) return;
-  const text = [boundsNote.gacc, boundsNote.dispatch].filter(Boolean).join(" ");
-  if (!text || el.textContent?.includes(text)) return;
-  el.insertAdjacentHTML("beforeend", ` <span class="boundswarn">${esc(text)}</span>`);
+  const text = [boundsNote.gacc, boundsNote.dispatch, tfrNote].filter(Boolean).join(" ");
+  let span = el.querySelector(".boundswarn");
+  if (!text) {
+    span?.remove();
+    return;
+  }
+  if (!span) {
+    el.insertAdjacentHTML("beforeend", ` <span class="boundswarn"></span>`);
+    span = el.querySelector(".boundswarn");
+  }
+  if (span) span.textContent = text;
+}
+
+async function loadTfrs(layer: L.GeoJSON) {
+  if (!layer.getLayers().length) {
+    tfrNote = "Loading TFRs…";
+    appendBoundsNote();
+  }
+  try {
+    const r = await fetch("/api/tfrs", { cache: "no-store" });
+    const j = (await r.json()) as {
+      ok?: boolean;
+      features?: GeoJSON.Feature[];
+      unshaped?: number;
+      error?: string;
+    };
+    if (!r.ok || !j.ok) throw new Error(j.error || "no features");
+    layer.clearLayers();
+    layer.addData({ type: "FeatureCollection", features: j.features || [] } as GeoJSON.FeatureCollection);
+    const left = Number(j.unshaped) || 0;
+    tfrNote = left
+      ? `${left} TFR${left === 1 ? "" : "s"} ha${left === 1 ? "s" : "ve"} no published shape and ${left === 1 ? "is" : "are"} not on the map.`
+      : "";
+  } catch {
+    tfrNote = "TFRs did not load.";
+  }
+  appendBoundsNote();
 }
 
 async function loadBounds(kind: BoundKind, layer: L.GeoJSON) {
@@ -733,20 +770,49 @@ function initMap() {
   topo.addTo(map);
   map.createPane("gaccPane");
   map.createPane("dispPane");
+  map.createPane("tfrPane");
   const gaccPane = map.getPane("gaccPane");
   const dispPane = map.getPane("dispPane");
+  const tfrPane = map.getPane("tfrPane");
   if (dispPane) dispPane.style.zIndex = "340";
   if (gaccPane) gaccPane.style.zIndex = "360";
+  if (tfrPane) tfrPane.style.zIndex = "380";
   const gaccLayer = boundLayer("gacc", "gaccPane");
   const dispLayer = boundLayer("dispatch", "dispPane");
+  const tfrLayer = L.geoJSON(undefined, {
+    pane: "tfrPane",
+    style: () => ({ color: "#6B2D8B", weight: 2.5, opacity: 1, fillColor: "#C9A0DC", fillOpacity: 0.22 }),
+    onEachFeature(feature, layer) {
+      const props = (feature.properties || {}) as TfrProps;
+      layer.bindTooltip(esc(tfrHover(props)), { sticky: true });
+      layer.on("click", (e: L.LeafletMouseEvent) => {
+        L.DomEvent.stopPropagation(e);
+        if (!map) return;
+        L.popup({ className: "firepop", maxWidth: 320 })
+          .setLatLng(e.latlng)
+          .setContent(tfrPopupHtml(props))
+          .openOn(map);
+      });
+    },
+  });
   L.control.layers(
     { Terrain: topo, Streets: osm, Satellite: sat },
-    { "GACC areas": gaccLayer, "Dispatch areas": dispLayer },
+    { "GACC areas": gaccLayer, "Dispatch areas": dispLayer, TFRs: tfrLayer },
     { position: "topright" },
   ).addTo(map);
   map.on("overlayadd", (e: L.LayersControlEvent) => {
     if (e.layer === gaccLayer) void loadBounds("gacc", gaccLayer);
     if (e.layer === dispLayer) void loadBounds("dispatch", dispLayer);
+    if (e.layer === tfrLayer) {
+      void loadTfrs(tfrLayer);
+      window.clearInterval(tfrTimer);
+      tfrTimer = window.setInterval(() => {
+        if (map && map.hasLayer(tfrLayer)) void loadTfrs(tfrLayer);
+      }, 10 * 60 * 1000);
+    }
+  });
+  map.on("overlayremove", (e: L.LayersControlEvent) => {
+    if (e.layer === tfrLayer) window.clearInterval(tfrTimer);
   });
   gFires = L.layerGroup().addTo(map);
   gHl = L.layerGroup().addTo(map);

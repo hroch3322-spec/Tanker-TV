@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { detailFile, faaPageFile, notamIdFromKey, parseTfrXml } from "./tfr.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
@@ -92,6 +93,12 @@ const boundsState = {
   gacc: { at: 0, payload: null, lastError: null },
   dispatch: { at: 0, payload: null, lastError: null },
 };
+
+const TFR_WFS =
+  "https://tfr.faa.gov/geoserver/TFR/ows?service=WFS&version=1.0.0&request=GetFeature&typeName=TFR:V_TFR_LOC&outputFormat=application/json&maxFeatures=300";
+const TFR_LIST = "https://tfr.faa.gov/tfrapi/exportTfrList";
+const TFR_FRESH_MS = 10 * 60 * 1000;
+const tfrState = { at: 0, payload: null, lastError: null };
 
 function json(res, status, body) {
   const data = JSON.stringify(body);
@@ -260,6 +267,106 @@ async function getBounds(kind) {
     st.lastError = e.name === "AbortError" ? "timeout" : e.message;
     if (st.payload) return { ok: true, stale: true, features: st.payload, lastError: st.lastError };
     return { ok: false, features: [], error: st.lastError };
+  }
+}
+
+async function mapPool(items, n, fn) {
+  const out = new Array(items.length);
+  let i = 0;
+  async function worker() {
+    while (i < items.length) {
+      const k = i++;
+      out[k] = await fn(items[k], k);
+    }
+  }
+  const workers = Math.min(n, items.length);
+  if (workers) await Promise.all(Array.from({ length: workers }, () => worker()));
+  return out;
+}
+
+function shortReason(text) {
+  const clean = String(text || "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return clean.length > 400 ? clean.slice(0, 397) + "…" : clean;
+}
+
+/** FAA temporary flight restrictions. Shapes from the fixed WFS, details from each NOTAM XML. */
+async function getTfrs() {
+  if (tfrState.payload && Date.now() - tfrState.at < TFR_FRESH_MS) {
+    return { ok: true, cached: true, ...tfrState.payload };
+  }
+  try {
+    const [wfsRes, listRes] = await Promise.all([fetchTO(TFR_WFS, 30000), fetchTO(TFR_LIST, 20000)]);
+    if (!wfsRes.ok) throw new Error("HTTP " + wfsRes.status);
+    const wfs = await wfsRes.json();
+    if (!wfs || !Array.isArray(wfs.features)) throw new Error("no features");
+    const listById = new Map();
+    if (listRes.ok) {
+      const list = await listRes.json();
+      if (Array.isArray(list)) {
+        for (const row of list) {
+          if (row && typeof row.notam_id === "string") listById.set(row.notam_id, row);
+        }
+      }
+    }
+    const ids = new Set();
+    for (const f of wfs.features) {
+      const id = notamIdFromKey(f?.properties?.NOTAM_KEY);
+      if (id) ids.add(id);
+    }
+    for (const id of listById.keys()) ids.add(id);
+    const details = new Map();
+    await mapPool([...ids], 8, async (id) => {
+      const file = detailFile(id);
+      if (!file) return;
+      try {
+        const r = await fetchTO("https://tfr.faa.gov/download/" + file, 15000);
+        if (!r.ok) return;
+        details.set(id, parseTfrXml(await r.text()));
+      } catch {
+        /* This NOTAM still draws from the published shape. */
+      }
+    });
+    const shaped = new Set();
+    const features = [];
+    for (const f of wfs.features) {
+      if (!f || !f.geometry) continue;
+      const id = notamIdFromKey(f.properties?.NOTAM_KEY);
+      if (id) shaped.add(id);
+      const meta = listById.get(id) || {};
+      const det = details.get(id) || {};
+      const page = faaPageFile(id);
+      features.push({
+        type: "Feature",
+        geometry: f.geometry,
+        properties: {
+          notam: id,
+          type: meta.type || f.properties?.LEGAL || "",
+          authority: det.authority || "",
+          location: det.location || "",
+          state: det.state || f.properties?.STATE || meta.state || "",
+          begin: det.begin || "",
+          end: det.end || "",
+          artcc: det.artcc || f.properties?.CNS_LOCATION_ID || meta.facility || "",
+          reason: shortReason(meta.description || det.localName || f.properties?.TITLE || ""),
+          areas: Array.isArray(det.areas) ? det.areas : [],
+          faa: page ? "https://tfr.faa.gov/save_pages/" + page : "",
+        },
+      });
+    }
+    let unshaped = 0;
+    for (const id of listById.keys()) if (!shaped.has(id)) unshaped++;
+    const payload = { features, unshaped };
+    tfrState.at = Date.now();
+    tfrState.payload = payload;
+    tfrState.lastError = null;
+    return { ok: true, cached: false, ...payload };
+  } catch (e) {
+    tfrState.lastError = e.name === "AbortError" ? "timeout" : e.message;
+    if (tfrState.payload) return { ok: true, stale: true, ...tfrState.payload, lastError: tfrState.lastError };
+    return { ok: false, features: [], unshaped: 0, error: tfrState.lastError };
   }
 }
 
@@ -546,6 +653,11 @@ async function handleApi(req, res) {
   if (path === "/api/bounds/gacc" || path === "/api/bounds/dispatch") {
     const kind = path.endsWith("/dispatch") ? "dispatch" : "gacc";
     const body = await getBounds(kind);
+    json(res, body.ok ? 200 : 502, body);
+    return true;
+  }
+  if (path === "/api/tfrs") {
+    const body = await getTfrs();
     json(res, body.ok ? 200 : 502, body);
     return true;
   }
