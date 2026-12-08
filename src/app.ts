@@ -3,7 +3,7 @@ import basesJson from "./data/bases.json";
 import fleetJson from "./data/fleet.json";
 import type { Base, FleetFilter, RankedBase, Tail } from "./types";
 import { rankingBriefing, parseShareQuery, shareQuery } from "./lib/briefing";
-import { doiPayCodes } from "./lib/paycodes";
+import { doiPayCodes, fsAssistLabel } from "./lib/paycodes";
 import { buildTacReport, formatTacReport, GACCS, typeCountText, type TacBaseRow, type TacShip } from "./lib/tac";
 import {
   ROSTER_KEY,
@@ -948,6 +948,7 @@ function fireFin(fr: Fire): {
   fireCode: string | null;
   fsJob: string | null;
   override: string | null;
+  assist: "Yes" | "No" | null;
 } {
   const x = fr.x || {};
   const pick = (...keys: string[]) => {
@@ -960,7 +961,8 @@ function fireFin(fr: Fire): {
   const fireCode = pick("FireCode", "attr_FireCode");
   const jc = pick("FSJobCode", "attr_FSJobCode");
   const override = pick("FSOverrideCode", "attr_FSOverrideCode");
-  return { fireCode, fsJob: jc && fireCode ? jc + fireCode : null, override };
+  const assist = fsAssistLabel(x.IsFSAssisted ?? x.attr_IsFSAssisted);
+  return { fireCode, fsJob: jc && fireCode ? jc + fireCode : null, override, assist };
 }
 
 function fireCodeHoverLine(fr: Fire): string {
@@ -996,6 +998,7 @@ function fireCodeHeadHTML(fr: Fire): string {
     ${doiLine("FWS", doi?.fws ?? null)}
     ${doiLine("BIA", doi?.bia ?? null)}
     ${doiLine("NPS", doi?.nps ?? null)}
+    <div><span class="k">FS assist</span> <span class="fpmono">${fin.assist ?? "Not listed"}</span></div>
     ${npsNote}
   </div>`;
 }

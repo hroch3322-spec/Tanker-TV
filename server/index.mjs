@@ -55,7 +55,7 @@ const FIRE_EXT =
   "POOProtectingAgency,POOProtectingUnit,POOJurisdictionalAgency,POOLandownerKind,FireCause,FireCauseGeneral," +
   "FireBehaviorGeneral,FireMgmtComplexity,IncidentComplexityLevel,IncidentManagementOrganization,TotalIncidentPersonnel," +
   "PercentPerimeterToBeContained,ContainmentDateTime,ControlDateTime,PredominantFuelGroup,PrimaryFuelModel," +
-  "EstimatedCostToDate,ICS209ReportDateTime,ModifiedOnDateTime_dt,CpxName,DiscoveryAcres,FireCode,FSJobCode,FSOverrideCode";
+  "EstimatedCostToDate,ICS209ReportDateTime,ModifiedOnDateTime_dt,CpxName,DiscoveryAcres,FireCode,FSJobCode,FSOverrideCode,IsFSAssisted";
 
 const UA = "ATV-Airtanker-Vector/16 (ops awareness tool for airtanker bases)";
 

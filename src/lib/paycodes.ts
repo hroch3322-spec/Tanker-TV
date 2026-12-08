@@ -12,6 +12,13 @@ export type DoiPayCodes = {
  * Returns null when the incident has no FireCode. Does not include a home-unit cost center.
  * NPS is the suppression functional area only.
  */
+/** Yes or no from IRWIN IsFSAssisted. Null when the feed did not say. */
+export function fsAssistLabel(value: unknown): "Yes" | "No" | null {
+  if (value === true || value === 1 || value === "1" || value === "Yes" || value === "Y") return "Yes";
+  if (value === false || value === 0 || value === "0" || value === "No" || value === "N") return "No";
+  return null;
+}
+
 export function doiPayCodes(fireCode: string | null | undefined): DoiPayCodes | null {
   const code = (fireCode ?? "").trim().toUpperCase();
   if (!code) return null;

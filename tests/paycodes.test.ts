@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { doiPayCodes } from "../src/lib/paycodes";
+import { doiPayCodes, fsAssistLabel } from "../src/lib/paycodes";
 
 describe("doiPayCodes", () => {
   it("builds the four suppression strings for SU5J", () => {
@@ -16,6 +16,16 @@ describe("doiPayCodes", () => {
     expect(codes?.blm).toBe("LF2000000 HU0000 LFSPSU5J0000");
     expect(codes?.nps).toBe("PF200SP85.WW0000");
     expect(codes?.nps.includes("SU5J")).toBe(false);
+  });
+
+  it("reads Forest Service assist as yes, no, or not listed", () => {
+    expect(fsAssistLabel(1)).toBe("Yes");
+    expect(fsAssistLabel("1")).toBe("Yes");
+    expect(fsAssistLabel(0)).toBe("No");
+    expect(fsAssistLabel("0")).toBe("No");
+    expect(fsAssistLabel(null)).toBeNull();
+    expect(fsAssistLabel(undefined)).toBeNull();
+    expect(fsAssistLabel("")).toBeNull();
   });
 
   it("returns null when the fire code is missing", () => {
