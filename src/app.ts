@@ -3,6 +3,7 @@ import basesJson from "./data/bases.json";
 import fleetJson from "./data/fleet.json";
 import type { Base, FleetFilter, RankedBase, Tail } from "./types";
 import { rankingBriefing, parseShareQuery, shareQuery } from "./lib/briefing";
+import { doiPayCodes } from "./lib/paycodes";
 import { buildTacReport, formatTacReport, GACCS, typeCountText, type TacBaseRow, type TacShip } from "./lib/tac";
 import {
   ROSTER_KEY,
@@ -982,9 +983,20 @@ function fireCodeHeadHTML(fr: Fire): string {
   } else {
     job = "Not listed";
   }
+  const doi = doiPayCodes(fin.fireCode);
+  const doiLine = (label: string, value: string | null) =>
+    `<div><span class="k">${label}</span> <span class="fpmono">${value ? esc(value) : "Not assigned"}</span></div>`;
+  const npsNote = doi
+    ? `<div class="fpsub">NPS WBS is the one the park released. Cost center is the home unit.</div>`
+    : "";
   return `<div class="fpcodes">
     <div><span class="k">Fire code</span> <span class="fpmono">${fc}</span></div>
     <div><span class="k">FS job code</span> <span class="fpmono">${job}</span></div>
+    ${doiLine("BLM", doi?.blm ?? null)}
+    ${doiLine("FWS", doi?.fws ?? null)}
+    ${doiLine("BIA", doi?.bia ?? null)}
+    ${doiLine("NPS", doi?.nps ?? null)}
+    ${npsNote}
   </div>`;
 }
 function fireInfoHTML(fr: Fire) {
