@@ -211,8 +211,8 @@ footer{margin-top:16px;font-size:11.5px;color:var(--muted);line-height:1.5}
 .tnlbl span{display:block;font-family:var(--mono);font-size:11px;font-weight:800;color:#1B2733;white-space:nowrap;line-height:14px;
   text-shadow:0 0 2px #fff,0 0 2px #fff,0 0 3px #fff,0 0 4px #fff}
 .firepop .leaflet-popup-content{margin:10px 12px;font-size:12.5px;line-height:1.45}
-.fp{max-height:300px;overflow-y:auto;min-width:200px;overscroll-behavior:contain}
-@media(max-width:520px){.fp{max-height:210px}.fp h4{font-size:14px}}
+.fp{min-width:200px}
+@media(max-width:520px){.fp h4{font-size:14px}}
 .fp h4{margin:0 0 2px;font-size:15px}
 .fp .fptop{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
 .fp .fptop h4{margin:0}

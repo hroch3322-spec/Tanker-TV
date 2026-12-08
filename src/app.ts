@@ -789,7 +789,7 @@ function initMap() {
       layer.on("click", (e: L.LeafletMouseEvent) => {
         L.DomEvent.stopPropagation(e);
         if (!map) return;
-        L.popup({ className: "firepop", maxWidth: 320 })
+        L.popup({ className: "firepop", maxWidth: 320, autoPan: false })
           .setLatLng(e.latlng)
           .setContent(tfrPopupHtml(props))
           .openOn(map);
@@ -821,6 +821,14 @@ function initMap() {
   gAc = L.layerGroup().addTo(map);
   gPos = L.layerGroup().addTo(map);
   gHist = L.layerGroup().addTo(map);
+  map.on("popupopen", (e: L.PopupEvent) => {
+    window.clearTimeout(popupFitTimer);
+    growMapForPopup(e.popup);
+  });
+  map.on("popupclose", () => {
+    window.clearTimeout(popupFitTimer);
+    popupFitTimer = window.setTimeout(restoreMapAfterPopup, 260);
+  });
   map.on("click", (e: L.LeafletMouseEvent) => {
     if (mode !== "finder") return;
     fire = [+e.latlng.lat.toFixed(4), +e.latlng.lng.toFixed(4)];
@@ -1053,7 +1061,45 @@ function fireInfoHTML(fr: Fire) {
   </div>`;
 }
 let firePopup: L.Popup | null = null,
-  firePopupKey: string | null = null;
+  firePopupKey: string | null = null,
+  popupFitTimer = 0;
+function growMapForPopup(popup: L.Popup) {
+  if (!map) return;
+  const el = popup.getElement();
+  const mapEl = $("mapEl");
+  const card = $("mapCard");
+  if (!el) return;
+  const need = Math.ceil(el.offsetHeight + 48);
+  if (mapEl.clientHeight < need) {
+    mapEl.style.height = need + "px";
+    mapEl.style.flexShrink = "0";
+    card.style.maxHeight = "none";
+    card.style.position = "relative";
+    map.invalidateSize(false);
+  }
+  popup.update();
+  const popRect = el.getBoundingClientRect();
+  const mapRect = mapEl.getBoundingClientRect();
+  let dy = 0;
+  if (popRect.bottom > mapRect.bottom - 8) dy = popRect.bottom - (mapRect.bottom - 8);
+  else if (popRect.top < mapRect.top + 8) dy = popRect.top - (mapRect.top + 8);
+  if (dy) map.panBy([0, dy], { animate: false });
+  const r = el.getBoundingClientRect();
+  const pad = 12;
+  if (r.bottom > window.innerHeight - pad) window.scrollBy(0, r.bottom - window.innerHeight + pad);
+  else if (r.top < pad) window.scrollBy(0, r.top - pad);
+}
+function restoreMapAfterPopup() {
+  if (!map || document.querySelector("#mapEl .leaflet-popup")) return;
+  const mapEl = $("mapEl");
+  const card = $("mapCard");
+  if (!mapEl.style.height && !card.style.position) return;
+  mapEl.style.height = "";
+  mapEl.style.flexShrink = "";
+  card.style.maxHeight = "";
+  card.style.position = "";
+  map.invalidateSize(false);
+}
 function openFirePopup(fr: Fire) {
   if (!mapReady || !map) return;
   firePopupKey = fireKey(fr);
@@ -1061,8 +1107,7 @@ function openFirePopup(fr: Fire) {
   firePopup = L.popup({
     className: "firepop",
     maxWidth: narrow ? 250 : 300,
-    autoPanPaddingTopLeft: [10, 56],
-    autoPanPaddingBottomRight: [10, 12],
+    autoPan: false,
   })
     .setLatLng([fr.la, fr.lo])
     .setContent(fireInfoHTML(fr))
