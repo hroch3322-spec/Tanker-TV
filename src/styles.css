@@ -23,7 +23,7 @@ body{background:var(--paper);color:var(--ink);font:15px/1.45 -apple-system,'Sego
 .ednotes{margin-top:10px}
 .ednoteitem{border-top:1px solid var(--line);padding:8px 0;font-size:13px}
 .ednoteitem b{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
-body[data-mode="editor"] .modeseg,body[data-mode="editor"] .how{display:none}
+body[data-mode="editor"] .modeseg{display:none}
 @media(max-width:640px){.topbar{flex-wrap:wrap}}
 h1{margin:0}
 h1 .logo{display:block;height:128px;width:auto;margin:0 0 6px}
@@ -233,15 +233,6 @@ footer{margin-top:16px;font-size:11.5px;color:var(--muted);line-height:1.5}
 .sharebar button{border:1.5px solid var(--line);background:#fff;border-radius:7px;padding:6px 12px;font-weight:700;font-size:12px;letter-spacing:.05em;color:var(--ink)}
 .sharebar button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .toast{font-size:12px;color:var(--ok);font-weight:700;margin-top:6px;min-height:1.2em}
-.how{margin:0 0 12px;border:1px solid var(--line);border-radius:10px;background:#fff;padding:0}
-.how summary{cursor:pointer;padding:10px 12px;font-size:12.5px;font-weight:800;letter-spacing:.04em;color:var(--ink);list-style:none}
-.how summary::-webkit-details-marker{display:none}
-.how summary::before{content:'▸ ';color:var(--muted)}
-.how[open] summary::before{content:'▾ '}
-.how .howbody{padding:0 12px 12px;font-size:13px;color:var(--ink)}
-.how .howbody p{margin:0 0 8px}
-.how .howbody ul{margin:0 0 8px 18px}
-.how .howbody li{margin:0 0 4px}
 .stalewarn{background:#FFF6D9;border:1px solid #E8D48A;color:#8A6D00;border-radius:8px;padding:9px 12px;font-size:13px;margin-bottom:10px}
 .feedok{font-family:var(--mono);font-size:11.5px;color:var(--ok)}
 .offline{background:#FDECE5;border:1px solid #F3C4B4;color:#9C3315;border-radius:8px;padding:9px 12px;font-size:13px;margin-bottom:10px}
