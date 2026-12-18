@@ -36,15 +36,19 @@ describe("data integrity", () => {
   it("includes LAT, VLAT, scooper, lead/ASM, and air attack tails", () => {
     const counts = { lat: 0, vlat: 0, scooper: 0, lead: 0, aa: 0 };
     for (const f of F) counts[kindOf(f)]++;
-    expect(counts.lat).toBe(35);
+    expect(counts.lat).toBe(66);
     expect(counts.vlat).toBe(4);
     expect(counts.scooper).toBe(7);
     expect(counts.lead).toBe(33);
-    expect(counts.aa).toBe(28);
+    expect(counts.aa).toBe(45);
     expect(F.some((f) => f.id === "AA-1VS" && f.r === "N71VS" && f.h === "a97ba0")).toBe(true);
     expect(F.some((f) => f.id === "S-261" && f.r === "N392AC")).toBe(true);
     expect(F.some((f) => f.id === "L-12" && f.r === "N160HE")).toBe(true);
     expect(F.some((f) => f.id === "AA402" && f.r === "N711PB")).toBe(true);
+    expect(F.some((f) => f.id === "T-70" && f.r === "N427DF" && f.h === "a515f1" && f.o === "Cal Fire")).toBe(true);
+    expect(F.some((f) => f.id === "T-121" && f.r === "N460DF" && f.sil === "C130")).toBe(true);
+    expect(F.some((f) => f.id === "A-310" && f.r === "N429DF" && f.sil === "OV10")).toBe(true);
+    expect(F.some((f) => f.id === "CI-641" && f.r === "N461DF" && f.sil === "BE20")).toBe(true);
   });
 
   it("keeps COS as a VLAT / hot-load / fuel-and-load base", () => {
@@ -658,6 +662,7 @@ describe("aircraft silhouettes", () => {
     expect(keyFor("PC12")).toBe("PC12");
     expect(keyFor("PC6T")).toBe("PC12");
     expect(keyFor("PC24")).toBe("PC12");
+    expect(keyFor("A200CT")).toBe("BE20");
     expect(keyFor("AT-802 Fire Boss")).toBe("AT8F");
     expect(keyFor("AT8T", { floats: true })).toBe("AT8F");
     expect(keyFor("")).toBe("GENERIC");

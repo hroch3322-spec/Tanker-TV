@@ -52,7 +52,7 @@ const TEXT: [RegExp, string][] = [
   [/s-?2t?\b|tracker/i, 'S2T'],
   [/ov-?10|bronco/i, 'OV10'],
   [/king\s*air\s*350|\bb?350\b/i, 'B350'],
-  [/king\s*air\s*(b?200|250|260)|\bb200(gt)?\b/i, 'BE20'],
+  [/king\s*air\s*(b?200|250|260)|\ba200(ct|gt)?\b|\bb200(gt)?\b/i, 'BE20'],
   [/king\s*air\s*c?90|\bc90\b/i, 'BE9L'],
   [/commander\s*500|aero\s*commander\s*500/i, 'AC50'],
   [/commander\s*(680|690|695)|\b690\b|\b680\b/i, 'AC90'],

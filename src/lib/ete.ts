@@ -14,6 +14,14 @@ export const ETE_MODELS: EteModel[] = [
   { k: "rj85", n: "RJ85", match: /RJ85/, fire: 340, repo: 380 },
   { k: "c130", n: "C-130", match: /C-130/, fire: 300, repo: 360 },
   {
+    k: "s2t",
+    n: "S-2T",
+    match: /S-2T/,
+    fire: 210,
+    repo: 240,
+    note: "CAL FIRE Tracker speeds; not listed in the FS 2026 Standards table used for the jet tankers.",
+  },
+  {
     k: "b737",
     n: "B-737",
     match: /737/,

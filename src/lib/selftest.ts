@@ -3,13 +3,13 @@ import { ETE_MODELS } from "./ete";
 import { hasHex, isTanker, kindOf } from "./fleetFilter";
 
 export const EXPECT_BASES = 67;
-export const EXPECT_FLEET = 107;
+export const EXPECT_FLEET = 155;
 export const EXPECT_VLAT_BASES = 19;
 export const EXPECT_VLAT_FLEET = 4;
-export const EXPECT_LAT_FLEET = 35;
+export const EXPECT_LAT_FLEET = 66;
 export const EXPECT_SCOOPER = 7;
 export const EXPECT_LEAD = 33;
-export const EXPECT_AA = 28;
+export const EXPECT_AA = 45;
 
 export function selfTest(B: Base[], F: Tail[]): string[] {
   const fail: string[] = [];
@@ -69,7 +69,8 @@ export function selfTest(B: Base[], F: Tail[]): string[] {
     if (hasHex(f)) {
       if (seenHex[f.h]) fail.push(`duplicate hex ${f.h}`);
       seenHex[f.h] = 1;
-    } else if (isTanker(f) || f.r) {
+    } else if (f.r) {
+      // Pending tails with no N-number yet (e.g. CAL FIRE HC-130s) may omit hex.
       fail.push(`${id}: bad ICAO hex "${f.h}"`);
     }
     if (!isFinite(f.g)) fail.push(`${id}: non-numeric tank capacity`);
