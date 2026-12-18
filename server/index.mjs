@@ -7,7 +7,13 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { detailFile, faaPageFile, notamIdFromKey, parseTfrXml } from "./tfr.mjs";
-import { fetchAirplanesLive, loadAircraftSettings, redactSecret } from "./airplanes-live.mjs";
+import {
+  fetchAirplanesLive,
+  loadAircraftSettings,
+  normalizeHexList,
+  parseHexQuery,
+  redactSecret,
+} from "./airplanes-live.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
@@ -35,9 +41,21 @@ const SUGGEST_MAX = 2000;
 const PROD = process.env.ATV_PROD === "1" || process.env.NODE_ENV === "production";
 
 const fleet = JSON.parse(readFileSync(join(ROOT, "src/data/fleet.json"), "utf8"));
-const HEXES = fleet.map((f) => f.h).filter((h) => /^[0-9a-f]{6}$/i.test(h || ""));
-/** One request for the whole roster. Both hosts allow a comma list, and 89 is under the 1,000 cap. */
-const HEX_QUERY = HEXES.join(",");
+const HEXES = normalizeHexList(fleet.map((f) => f.h));
+/** Bundled roster plus any hexes the browser sent (editor adds). Grows for the life of the process. */
+let pollHexes = HEXES.slice();
+function hexQuery() {
+  return pollHexes.join(",");
+}
+/** Fold editor/local roster hexes into the live poll. Returns true when the set grew. */
+function includeHexes(extra) {
+  const next = normalizeHexList([...pollHexes, ...(extra || [])]);
+  if (next.length === pollHexes.length && next.every((h, i) => h === pollHexes[i])) return false;
+  const before = new Set(pollHexes);
+  const grew = next.some((h) => !before.has(h));
+  pollHexes = next;
+  return grew;
+}
 
 /** adsb.fi allows about one request a second. adsb.lol's free day is 500 requests, so it is the backup. */
 const ADSB_PROVIDERS = [
@@ -172,6 +190,7 @@ async function loadAircraft(force) {
   const settings = loadAircraftSettings();
   const now = Date.now();
   const errors = [];
+  const hexes = pollHexes.length ? pollHexes : HEXES;
 
   if (settings.configured) {
     const liveFresh =
@@ -183,7 +202,7 @@ async function loadAircraft(force) {
     if (force || now >= airplanesNextTry) {
       airplanesNextTry = now + settings.pollMs;
       try {
-        const j = await fetchAirplanesLive(HEXES, settings);
+        const j = await fetchAirplanesLive(hexes, settings);
         acState.at = Date.now();
         acState.payload = j;
         acState.source = "api.airplanes.live";
@@ -207,7 +226,7 @@ async function loadAircraft(force) {
       continue;
     }
     try {
-      const r = await fetchTO(base + HEX_QUERY, 8000);
+      const r = await fetchTO(base + hexQuery(), 8000);
       if (r.status === 429) {
         adsbSkipUntil.set(host, Date.now() + retryAfterMs(r));
         throw new Error("HTTP 429");
@@ -242,9 +261,13 @@ async function loadAircraft(force) {
   };
 }
 
-async function getAircraft(force) {
-  if (aircraftInflight) return aircraftInflight;
-  aircraftInflight = loadAircraft(force).finally(() => {
+async function getAircraft(force, extraHexes) {
+  const grew = includeHexes(extraHexes);
+  if (aircraftInflight) {
+    const body = await aircraftInflight;
+    if (!grew) return body;
+  }
+  aircraftInflight = loadAircraft(force || grew).finally(() => {
     aircraftInflight = null;
   });
   return aircraftInflight;
@@ -481,7 +504,7 @@ function health() {
   return {
     ok: true,
     version: "16.0.0",
-    fleet: HEXES.length,
+    fleet: pollHexes.length,
     aircraft: {
       ok: !!acState.payload,
       source: acState.source,
@@ -710,7 +733,8 @@ async function handleApi(req, res) {
     return true;
   }
   if (path === "/api/aircraft") {
-    const body = await getAircraft(force);
+    const extra = parseHexQuery(url.searchParams.get("hexes"));
+    const body = await getAircraft(force, extra);
     json(res, body.ok || body.stale ? 200 : 502, body);
     return true;
   }

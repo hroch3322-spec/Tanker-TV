@@ -560,11 +560,20 @@ function rememberIcao(hex: string, code: string): string {
   return next;
 }
 
+function rosterHexQuery(): string {
+  const hexes = [
+    ...new Set(
+      F.map((f) => (f.h || "").trim().toLowerCase()).filter((h) => /^[0-9a-f]{6}$/.test(h)),
+    ),
+  ];
+  return hexes.length ? "?hexes=" + encodeURIComponent(hexes.join(",")) : "";
+}
+
 async function pollAircraft() {
   try {
     const c = new AbortController();
     const to = setTimeout(() => c.abort(), 12000);
-    const r = await fetch("/api/aircraft", { cache: "no-store", signal: c.signal }).finally(() =>
+    const r = await fetch("/api/aircraft" + rosterHexQuery(), { cache: "no-store", signal: c.signal }).finally(() =>
       clearTimeout(to),
     );
     if (!r.ok) throw new Error("HTTP " + r.status);

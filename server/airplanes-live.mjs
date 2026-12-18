@@ -22,6 +22,27 @@ export function redactSecret(text, secret) {
   return raw.split(secret).join("[redacted]");
 }
 
+/** Keep only 6-char Mode S hexes, lowercased and unique, in first-seen order. */
+export function normalizeHexList(list) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of list || []) {
+    const h = String(raw ?? "")
+      .trim()
+      .toLowerCase();
+    if (!/^[0-9a-f]{6}$/.test(h) || seen.has(h)) continue;
+    seen.add(h);
+    out.push(h);
+  }
+  return out;
+}
+
+/** Parse a comma/space hex list from a query string. */
+export function parseHexQuery(raw) {
+  if (raw == null || raw === "") return [];
+  return normalizeHexList(String(raw).split(/[\s,]+/));
+}
+
 export function loadAircraftSettings(path = SETTINGS_PATH) {
   let raw = {};
   if (existsSync(path)) {

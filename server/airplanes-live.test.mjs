@@ -9,6 +9,8 @@ import {
   decodeAircraftBody,
   fetchAirplanesLive,
   loadAircraftSettings,
+  normalizeHexList,
+  parseHexQuery,
 } from "./airplanes-live.mjs";
 
 const SECRET = "test-key-do-not-log";
@@ -53,6 +55,17 @@ describe("airplanes.live settings", () => {
   it("rejects a key that contains a newline", () => {
     const s = loadAircraftSettings(settingsFile({ airplanesLiveKey: SECRET + "\n" }));
     expect(s.configured).toBe(false);
+  });
+});
+
+describe("hex list helpers", () => {
+  it("keeps valid unique hexes in first-seen order", () => {
+    expect(normalizeHexList(["A2C35B", "a2c35b", "zz", "abcdef", ""])).toEqual(["a2c35b", "abcdef"]);
+  });
+
+  it("parses a comma hex query from the browser", () => {
+    expect(parseHexQuery("a2c35b, ABCDEF ,nope")).toEqual(["a2c35b", "abcdef"]);
+    expect(parseHexQuery(null)).toEqual([]);
   });
 });
 
