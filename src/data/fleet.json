@@ -1771,11 +1771,12 @@
     "r": "N71VS",
     "h": "a97ba0",
     "t": "Pilatus PC-12",
+    "sil": "PC12",
     "o": "Air Attack",
     "g": 0,
     "v": false,
     "k": "aa",
-    "spd": 330
+    "spd": 285
   },
   {
     "id": "AA101",

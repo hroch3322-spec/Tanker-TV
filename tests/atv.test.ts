@@ -646,22 +646,25 @@ describe("aircraft silhouettes", () => {
       "CL-415": "CL2T",
       "CL-415EAF": "CL2T",
       "Twin Commander 690": "AC90",
+      "Pilatus PC-12": "PC12",
       Leadplane: "GENERIC",
       "Air Attack": "GENERIC",
     };
     for (const [type, key] of Object.entries(expectKey)) expect(keyFor(type)).toBe(key);
     expect(keyFor("King Air B200GT")).toBe("BE20");
     expect(keyFor("C560")).toBe("C550");
+    expect(keyFor("PC12")).toBe("PC12");
     expect(keyFor("AT-802 Fire Boss")).toBe("AT8F");
     expect(keyFor("AT8T", { floats: true })).toBe("AT8F");
     expect(keyFor("")).toBe("GENERIC");
-    const noNumber = ["A-4", "A-5", "AA-1VS", "AA305", "AA515", "C-6", "K-6", "L-43", "L-50", "L-55", "L-70", "L-71", "L-73", "L-75", "L-76", "L-77", "L-78", "L-79"];
+    const noNumber = ["A-4", "A-5", "AA305", "AA515", "C-6", "K-6", "L-43", "L-50", "L-55", "L-70", "L-71", "L-73", "L-75", "L-76", "L-77", "L-78", "L-79"];
     const open = F.filter((f) => shapeKey(f.t, "", f.sil) === "GENERIC").map((f) => f.id);
     expect(open.sort()).toEqual(noNumber);
     expect(F.find((f) => f.id === "K-5")?.sil).toBe("BE20");
     expect(F.find((f) => f.id === "AA201")?.sil).toBe("C550");
     expect(F.find((f) => f.id === "K-7")?.sil).toBe("BE20");
     expect(F.find((f) => f.id === "AA101")?.sil).toBe("C550");
+    expect(F.find((f) => f.id === "AA-1VS")?.sil).toBe("PC12");
     expect(F.find((f) => f.id === "T-161")?.sil).toBe("B46X");
     expect(F.find((f) => f.id === "T-01")?.t).toBe("BAe 146-200");
     expect(F.find((f) => f.id === "C-6")?.sil).toBeUndefined();
@@ -712,6 +715,7 @@ describe("aircraft silhouettes", () => {
   it("uses a typical cruise for known shapes and nothing for the rest", () => {
     expect(cruiseTas("C550")).toBe(370);
     expect(cruiseTas("BE20")).toBe(289);
+    expect(cruiseTas("PC12")).toBe(285);
     expect(cruiseTas("DC10")).toBeNull();
     expect(cruiseTas("")).toBeNull();
     expect(registryFill({ manufacturer: "Beechcraft", model: "King Air 200", icao: "BE20", hex: "a80c75" }).spd).toBe(289);

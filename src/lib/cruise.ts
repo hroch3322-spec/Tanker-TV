@@ -6,6 +6,7 @@ const CRUISE_TAS: Record<string, number> = {
   BE9L: 247,
   AC90: 280,
   OV10: 240,
+  PC12: 285,
 };
 
 /** Published cruise for this shape, or null when none is on file. */
