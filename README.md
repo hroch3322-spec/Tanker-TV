@@ -80,6 +80,8 @@ http://127.0.0.1:43147/?mode=fleet&ff=scooper
 
 `GET /api/health` shows which feed last succeeded.
 
+Map overlays (layer control, top-right): **Sunset / pumpkin** (live terminator; light gray after sunset, darker after pumpkin; refreshes about every 60 s while on), **Time zones** (CONUS, Alaska, Hawaii), plus GACC, Dispatch, and TFRs.
+
 Coverage gaps at low altitude and remote fields are real. A tanker can blink off receivers mid-mission. Aircraft that shut down on a ramp stay on the board only if this session (or this browser) saw them land.
 
 ## Update the roster

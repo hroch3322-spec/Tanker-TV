@@ -18,9 +18,11 @@ import { suggestError } from "../src/lib/suggest";
 import { registryFill } from "../src/lib/registry";
 import { keyFor, shapeKey, svg } from "../src/lib/silhouettes";
 import { fmtClock, solarTimes } from "../src/lib/solar";
+import { nightPolygonCoords, subsolarPoint, terminatorBands, terminatorCoords, terminatorLatAt } from "../src/lib/terminator";
 import { BASE_TZ, tzFor } from "../src/lib/tz";
 import bases from "../src/data/bases.json";
 import fleet from "../src/data/fleet.json";
+import usTimezones from "../src/data/us-timezones.json";
 import type { Base, Tail } from "../src/types";
 
 const B = bases as Base[];
@@ -189,6 +191,47 @@ describe("ETE", () => {
   it("formats hours and minutes", () => {
     expect(fmtETE(40)).toBe("40 min");
     expect(fmtETE(75)).toBe("1 h 15 m");
+  });
+});
+
+describe("terminator overlay", () => {
+  it("puts the June solstice terminator near the polar circles", () => {
+    const when = new Date(Date.UTC(2026, 5, 21, 12, 0, 0));
+    const sun = subsolarPoint(when);
+    expect(sun.lat).toBeGreaterThan(20);
+    const noonLat = terminatorLatAt(sun.lon, sun);
+    expect(noonLat).toBeLessThan(-60);
+    const line = terminatorCoords(when, 5);
+    expect(line.length).toBeGreaterThan(50);
+    expect(nightPolygonCoords(when, 5).length).toBeGreaterThan(line.length);
+  });
+
+  it("offsets pumpkin from sunset by about 7.5° of solar longitude", () => {
+    const when = new Date(Date.UTC(2026, 8, 16, 18, 0, 0));
+    const pumpkinWhen = new Date(when.getTime() - 30 * 60000);
+    const sunNow = subsolarPoint(when);
+    const sunPumpkin = subsolarPoint(pumpkinWhen);
+    let dLon = sunNow.lon - sunPumpkin.lon;
+    if (dLon > 180) dLon -= 360;
+    if (dLon < -180) dLon += 360;
+    // 30 minutes ≈ 7.5° of Earth rotation; pumpkin uses now−30m.
+    expect(Math.abs(dLon)).toBeGreaterThan(5);
+    expect(Math.abs(dLon)).toBeLessThan(12);
+    const bands = terminatorBands(when, 5);
+    const sunset = bands.sunsetLine.geometry as GeoJSON.LineString;
+    const pumpkin = bands.pumpkinLine.geometry as GeoJSON.LineString;
+    expect(sunset.coordinates.length).toBe(pumpkin.coordinates.length);
+    expect(bands.afterSunset.geometry.type).toBe("Polygon");
+    expect(bands.afterPumpkin.geometry.type).toBe("Polygon");
+  });
+});
+
+describe("us timezones overlay data", () => {
+  it("covers CONUS, Alaska, Hawaii, and Arizona", () => {
+    const feats = (usTimezones as GeoJSON.FeatureCollection).features;
+    const abbrs = new Set(feats.map((f) => String((f.properties as { abbr?: string }).abbr || "")));
+    for (const a of ["ET", "CT", "MT", "PT", "AZ", "AKT", "HT"]) expect(abbrs.has(a)).toBe(true);
+    expect(feats.every((f) => f.geometry && (f.geometry.type === "MultiPolygon" || f.geometry.type === "Polygon"))).toBe(true);
   });
 });
 

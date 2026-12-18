@@ -1,10 +1,12 @@
 import L from "leaflet";
 import basesJson from "./data/bases.json";
 import fleetJson from "./data/fleet.json";
+import usTimezonesJson from "./data/us-timezones.json";
 import type { Base, FleetFilter, RankedBase, Tail } from "./types";
 import { rankingBriefing, parseShareQuery, shareQuery } from "./lib/briefing";
 import { doiPayCodes, fsAssistLabel } from "./lib/paycodes";
 import { buildTacReport, formatTacReport, GACCS, typeCountText, type TacBaseRow, type TacShip } from "./lib/tac";
+import { terminatorCollection } from "./lib/terminator";
 import {
   ROSTER_KEY,
   baseError,
@@ -699,6 +701,20 @@ const boundsReady: Record<BoundKind, boolean> = { gacc: false, dispatch: false }
 const boundsNote: Record<BoundKind, string> = { gacc: "", dispatch: "" };
 let tfrNote = "";
 let tfrTimer = 0;
+let solarNote = "";
+let solarTimer = 0;
+let tzNote = "";
+let tzReady = false;
+
+const TZ_STYLE: Record<string, L.PathOptions> = {
+  ET: { color: "#1F4B7A", weight: 2.2, opacity: 1, fillColor: "#5B8FC7", fillOpacity: 0.12 },
+  CT: { color: "#2F6B3A", weight: 2.2, opacity: 1, fillColor: "#6FAF7A", fillOpacity: 0.12 },
+  MT: { color: "#8A5A1A", weight: 2.2, opacity: 1, fillColor: "#C49A5A", fillOpacity: 0.12 },
+  AZ: { color: "#A13B2A", weight: 2.2, opacity: 1, fillColor: "#D9897A", fillOpacity: 0.14 },
+  PT: { color: "#4A3A7A", weight: 2.2, opacity: 1, fillColor: "#9A8AC4", fillOpacity: 0.12 },
+  AKT: { color: "#1A6A6A", weight: 2.2, opacity: 1, fillColor: "#5AA8A8", fillOpacity: 0.14 },
+  HT: { color: "#6A1A5A", weight: 2.2, opacity: 1, fillColor: "#C47AAA", fillOpacity: 0.14 },
+};
 
 function boundLabel(kind: BoundKind, props: Record<string, unknown> | null | undefined): string {
   const p = props || {};
@@ -720,7 +736,7 @@ function boundLayer(kind: BoundKind, pane: string): L.GeoJSON {
 function appendBoundsNote() {
   const el = document.getElementById("mapnote");
   if (!el) return;
-  const text = [boundsNote.gacc, boundsNote.dispatch, tfrNote].filter(Boolean).join(" ");
+  const text = [boundsNote.gacc, boundsNote.dispatch, tfrNote, solarNote, tzNote].filter(Boolean).join(" ");
   let span = el.querySelector(".boundswarn");
   if (!text) {
     span?.remove();
@@ -731,6 +747,27 @@ function appendBoundsNote() {
     span = el.querySelector(".boundswarn");
   }
   if (span) span.textContent = text;
+}
+
+function paintSolarOverlay(layer: L.GeoJSON) {
+  const fc = terminatorCollection(new Date(), 2);
+  layer.clearLayers();
+  layer.addData(fc);
+  solarNote = "light = after sunset · dark = after pumpkin";
+  appendBoundsNote();
+}
+
+function loadTimezones(layer: L.GeoJSON) {
+  if (tzReady) return;
+  try {
+    layer.clearLayers();
+    layer.addData(usTimezonesJson as GeoJSON.FeatureCollection);
+    tzReady = true;
+    tzNote = "";
+  } catch {
+    tzNote = "Time zones did not load.";
+  }
+  appendBoundsNote();
 }
 
 async function loadTfrs(layer: L.GeoJSON) {
@@ -797,17 +834,46 @@ function initMap() {
     { maxZoom: 18, attribution: "Esri, Maxar" },
   );
   topo.addTo(map);
+  map.createPane("solarPane");
+  map.createPane("tzPane");
   map.createPane("gaccPane");
   map.createPane("dispPane");
   map.createPane("tfrPane");
+  const solarPane = map.getPane("solarPane");
+  const tzPane = map.getPane("tzPane");
   const gaccPane = map.getPane("gaccPane");
   const dispPane = map.getPane("dispPane");
   const tfrPane = map.getPane("tfrPane");
+  if (solarPane) solarPane.style.zIndex = "320";
+  if (tzPane) tzPane.style.zIndex = "330";
   if (dispPane) dispPane.style.zIndex = "340";
   if (gaccPane) gaccPane.style.zIndex = "360";
   if (tfrPane) tfrPane.style.zIndex = "380";
   const gaccLayer = boundLayer("gacc", "gaccPane");
   const dispLayer = boundLayer("dispatch", "dispPane");
+  const solarLayer = L.geoJSON(undefined, {
+    pane: "solarPane",
+    style(feature) {
+      const kind = String(feature?.properties?.kind || "");
+      if (kind === "afterSunset") return { color: "#000000", weight: 0, opacity: 0, fillColor: "#2A2A2A", fillOpacity: 0.18, interactive: false };
+      if (kind === "afterPumpkin") return { color: "#000000", weight: 0, opacity: 0, fillColor: "#101010", fillOpacity: 0.32, interactive: false };
+      if (kind === "sunset") return { color: "#6E6E6E", weight: 2, opacity: 0.9, fillOpacity: 0, interactive: false };
+      if (kind === "pumpkin") return { color: "#1A1A1A", weight: 2.5, opacity: 0.95, fillOpacity: 0, interactive: false };
+      return { color: "#666", weight: 1, fillOpacity: 0, interactive: false };
+    },
+  });
+  const tzLayer = L.geoJSON(undefined, {
+    pane: "tzPane",
+    style(feature) {
+      const abbr = String((feature?.properties as { abbr?: string } | null)?.abbr || "");
+      return TZ_STYLE[abbr] || { color: "#445566", weight: 2, opacity: 1, fillColor: "#8899AA", fillOpacity: 0.1 };
+    },
+    onEachFeature(feature, layer) {
+      const p = (feature.properties || {}) as { name?: string; abbr?: string; tz?: string };
+      const label = [p.name, p.abbr].filter(Boolean).join(" · ") || p.tz || "Time zone";
+      layer.bindTooltip(esc(label), { sticky: true });
+    },
+  });
   const tfrLayer = L.geoJSON(undefined, {
     pane: "tfrPane",
     style: () => ({ color: "#6B2D8B", weight: 2.5, opacity: 1, fillColor: "#C9A0DC", fillOpacity: 0.22 }),
@@ -826,12 +892,26 @@ function initMap() {
   });
   L.control.layers(
     { Terrain: topo, Streets: osm, Satellite: sat },
-    { "GACC areas": gaccLayer, "Dispatch areas": dispLayer, TFRs: tfrLayer },
+    {
+      "Sunset / pumpkin": solarLayer,
+      "Time zones": tzLayer,
+      "GACC areas": gaccLayer,
+      "Dispatch areas": dispLayer,
+      TFRs: tfrLayer,
+    },
     { position: "topright" },
   ).addTo(map);
   map.on("overlayadd", (e: L.LayersControlEvent) => {
     if (e.layer === gaccLayer) void loadBounds("gacc", gaccLayer);
     if (e.layer === dispLayer) void loadBounds("dispatch", dispLayer);
+    if (e.layer === tzLayer) loadTimezones(tzLayer);
+    if (e.layer === solarLayer) {
+      paintSolarOverlay(solarLayer);
+      window.clearInterval(solarTimer);
+      solarTimer = window.setInterval(() => {
+        if (map && map.hasLayer(solarLayer)) paintSolarOverlay(solarLayer);
+      }, 60 * 1000);
+    }
     if (e.layer === tfrLayer) {
       void loadTfrs(tfrLayer);
       window.clearInterval(tfrTimer);
@@ -842,6 +922,15 @@ function initMap() {
   });
   map.on("overlayremove", (e: L.LayersControlEvent) => {
     if (e.layer === tfrLayer) window.clearInterval(tfrTimer);
+    if (e.layer === solarLayer) {
+      window.clearInterval(solarTimer);
+      solarNote = "";
+      appendBoundsNote();
+    }
+    if (e.layer === tzLayer) {
+      tzNote = "";
+      appendBoundsNote();
+    }
   });
   gFires = L.layerGroup().addTo(map);
   gHl = L.layerGroup().addTo(map);
