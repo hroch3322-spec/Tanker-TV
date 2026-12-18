@@ -9,7 +9,7 @@ import { buildTacReport, formatTacReport, typeCountText, unknownGaccs, type TacB
 import { eteMinutes, ETE_MODELS } from "../src/lib/ete";
 import { angDiff, brg, distNM, inAlaskaCoords, nearest } from "../src/lib/geo";
 import { esc } from "../src/lib/html";
-import { fmtETE, parsePos } from "../src/lib/parse";
+import { fmtAge, fmtETE, parsePos, positionAgeSec } from "../src/lib/parse";
 import { selfTest } from "../src/lib/selftest";
 import { filterFleet, kindOf, parseFilter, parseIds } from "../src/lib/fleetFilter";
 import { baseHouseColor, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "../src/lib/mapdates";
@@ -195,6 +195,25 @@ describe("ETE", () => {
   it("formats hours and minutes", () => {
     expect(fmtETE(40)).toBe("40 min");
     expect(fmtETE(75)).toBe("1 h 15 m");
+  });
+});
+
+describe("position age", () => {
+  it("formats seconds, minutes, then hours", () => {
+    expect(fmtAge(45)).toBe("45 s");
+    expect(fmtAge(366)).toBe("6 min");
+    expect(fmtAge(6.1 * 3600)).toBe("6.1 h");
+  });
+
+  it("ages a lost signal from the last sample without compounding per poll", () => {
+    const received = 1_000_000;
+    const sample = { age: 5, ts: received };
+    // ~6.1 minutes later, still holding the same sample (as when a hex is missing from a poll)
+    expect(positionAgeSec(sample, received + 6.1 * 60 * 1000)).toBeCloseTo(5 + 6.1 * 60, 5);
+    expect(fmtAge(positionAgeSec(sample, received + 6.1 * 60 * 1000))).toBe("6 min");
+    // Re-reading on later polls must not add (now-ts) into sample.age
+    const later = received + 12 * 60 * 1000;
+    expect(fmtAge(positionAgeSec(sample, later))).toBe("12 min");
   });
 });
 

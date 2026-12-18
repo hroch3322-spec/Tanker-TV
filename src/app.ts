@@ -55,7 +55,7 @@ import { angDiff, brg, distNM, inAlaskaCoords, nearest } from "./lib/geo";
 import { matchFires, type FireQuery } from "./lib/fireSearch";
 import { tfrHover, tfrPopupHtml, type TfrProps } from "./lib/tfrCard";
 import { esc } from "./lib/html";
-import { fmtAge, fmtETE, fmtFireDate, parsePos, shortIrwin } from "./lib/parse";
+import { fmtAge, fmtETE, fmtFireDate, parsePos, positionAgeSec, shortIrwin } from "./lib/parse";
 import { selfTest } from "./lib/selftest";
 import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
@@ -478,7 +478,7 @@ function updateFireDwell() {
     const a = ac[fl.h],
       k = fl.h,
       ft = fireTrack[k];
-    if (!a || a.lat == null || a.lon == null || a.alt === "ground" || (now - a.ts) / 1000 + (a.age || 0) > STALE_S) {
+    if (!a || a.lat == null || a.lon == null || a.alt === "ground" || positionAgeSec(a, now) > STALE_S) {
       if (ft && now - ft.lastNear > WORK_GRACE_MS) delete fireTrack[k];
       continue;
     }
@@ -584,10 +584,8 @@ async function pollAircraft() {
     const j = await r.json();
     if (!j || !Array.isArray(j.ac)) throw new Error("bad payload");
     const now = Date.now();
-    const seenHex = new Set<string>();
     for (const rec of j.ac || []) {
       const h = (rec.hex || "").toLowerCase();
-      seenHex.add(h);
       ac[h] = {
         lat: rec.lat ?? null,
         lon: rec.lon ?? null,
@@ -602,9 +600,9 @@ async function pollAircraft() {
       };
       recSample(h, ac[h]);
     }
-    for (const h in ac) {
-      if (!seenHex.has(h)) ac[h].age = (now - ac[h].ts) / 1000 + (ac[h].age || 0);
-    }
+    // Missing hexes keep their last sample (age + ts). Current age is
+    // positionAgeSec at display time — do not accumulate here or each poll
+    // compounds and "6 min" becomes "6 h".
     const ageSec = typeof j.ageSec === "number" ? j.ageSec : 0;
     lastUpdate = j.stale ? now - ageSec * 1000 : now;
     acStale = !!j.stale;
@@ -1409,7 +1407,7 @@ function fleetStates(): FleetState[] {
   const now = Date.now();
   return F.map((fl) => {
     const raw = ac[fl.h];
-    let rec: AcRec | null = raw ? { ...raw, age: raw.age + (now - raw.ts) / 1000 } : null;
+    let rec: AcRec | null = raw ? { ...raw, age: positionAgeSec(raw, now) } : null;
     let c: Classif | null = null;
     if (rec && rec.age <= STALE_S) {
       c = classify(rec, fl.h);

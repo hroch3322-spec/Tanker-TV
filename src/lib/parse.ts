@@ -21,6 +21,11 @@ export function fmtAge(s: number): string {
   return (s / 3600).toFixed(1) + " h";
 }
 
+/** Seconds since the position, from age-at-receipt plus time since that sample. */
+export function positionAgeSec(sample: { age: number; ts: number }, now = Date.now()): number {
+  return sample.age + (now - sample.ts) / 1000;
+}
+
 export function fmtFireDate(v: number | string | null | undefined): string {
   const t = typeof v === "number" ? v : Date.parse(String(v));
   if (!t || isNaN(t)) return "";
