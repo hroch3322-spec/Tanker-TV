@@ -939,6 +939,7 @@ function initMap() {
   map.on("popupopen", (e: L.PopupEvent) => {
     window.clearTimeout(popupFitTimer);
     growMapForPopup(e.popup);
+    wireFirePopupActions(e.popup);
   });
   map.on("popupclose", () => {
     window.clearTimeout(popupFitTimer);
@@ -953,22 +954,6 @@ function initMap() {
   });
   map.on("moveend", updateFireLabels);
   map.getContainer().addEventListener("click", (e) => {
-    const exp = (e.target as HTMLElement).closest("[data-fpexpand]") as HTMLElement | null;
-    if (exp) {
-      e.stopPropagation();
-      const wrap = exp.closest(".fp");
-      const more = wrap?.querySelector(".fpmore") as HTMLElement | null;
-      if (!more) return;
-      const open = exp.getAttribute("aria-expanded") === "true";
-      exp.setAttribute("aria-expanded", String(!open));
-      more.hidden = open;
-      exp.textContent = open ? "More details" : "Less details";
-      if (firePopup) {
-        window.clearTimeout(popupFitTimer);
-        growMapForPopup(firePopup);
-      }
-      return;
-    }
     const btn = (e.target as HTMLElement).closest("[data-rankfire]") as HTMLElement | null;
     if (!btn) return;
     const fr = fires.find((f) => fireKey(f) === btn.dataset.rankfire);
@@ -1210,12 +1195,15 @@ function fireInfoHTML(fr: Fire) {
 let firePopup: L.Popup | null = null,
   firePopupKey: string | null = null,
   popupFitTimer = 0;
-function growMapForPopup(popup: L.Popup) {
+
+/** Grow/pan the map around an open popup. Skip Leaflet update() when the DOM already changed — update() rewrites content and would wipe expand state. */
+function fitMapAroundPopup(popup: L.Popup, rewriteContent: boolean) {
   if (!map) return;
   const el = popup.getElement();
   const mapEl = $("mapEl");
   const card = $("mapCard");
   if (!el) return;
+  if (rewriteContent) popup.update();
   const need = Math.ceil(el.offsetHeight + 48);
   if (mapEl.clientHeight < need) {
     mapEl.style.height = need + "px";
@@ -1224,7 +1212,6 @@ function growMapForPopup(popup: L.Popup) {
     card.style.position = "relative";
     map.invalidateSize(false);
   }
-  popup.update();
   const popRect = el.getBoundingClientRect();
   const mapRect = mapEl.getBoundingClientRect();
   let dy = 0;
@@ -1235,6 +1222,29 @@ function growMapForPopup(popup: L.Popup) {
   const pad = 12;
   if (r.bottom > window.innerHeight - pad) window.scrollBy(0, r.bottom - window.innerHeight + pad);
   else if (r.top < pad) window.scrollBy(0, r.top - pad);
+}
+function growMapForPopup(popup: L.Popup) {
+  fitMapAroundPopup(popup, true);
+}
+function wireFirePopupActions(popup: L.Popup) {
+  const root = popup.getElement();
+  if (!root || root.dataset.fpWired === "1") return;
+  root.dataset.fpWired = "1";
+  root.addEventListener("click", (e) => {
+    const exp = (e.target as HTMLElement).closest("[data-fpexpand]") as HTMLElement | null;
+    if (!exp || !root.contains(exp)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const wrap = exp.closest(".fp");
+    const more = wrap?.querySelector(".fpmore") as HTMLElement | null;
+    if (!more) return;
+    const open = exp.getAttribute("aria-expanded") === "true";
+    exp.setAttribute("aria-expanded", String(!open));
+    more.hidden = open;
+    exp.textContent = open ? "More details" : "Less details";
+    window.clearTimeout(popupFitTimer);
+    fitMapAroundPopup(popup, false);
+  });
 }
 function restoreMapAfterPopup() {
   if (!map || document.querySelector("#mapEl .leaflet-popup")) return;
