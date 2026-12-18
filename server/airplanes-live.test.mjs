@@ -67,6 +67,11 @@ describe("airplanes.live body", () => {
     const payload = { ac: [], msg: "No error" };
     expect(decodeAircraftBody(Buffer.from(JSON.stringify(payload)), "")).toEqual(payload);
   });
+
+  it("reads JSON when the gzip header is set but the body is already inflated", () => {
+    const payload = { ac: [], msg: "No error", total: 0 };
+    expect(decodeAircraftBody(Buffer.from(JSON.stringify(payload)), "gzip")).toEqual(payload);
+  });
 });
 
 describe("airplanes.live request", () => {

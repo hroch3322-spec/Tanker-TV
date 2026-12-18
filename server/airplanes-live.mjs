@@ -60,11 +60,14 @@ export function decodeAircraftBody(buf, encoding) {
   const enc = String(encoding || "").toLowerCase();
   const gzipMagic = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
   let raw = bytes;
-  if (enc.includes("gzip") || gzipMagic) {
+  if (gzipMagic) {
+    raw = gunzipSync(bytes);
+  } else if (enc.includes("gzip")) {
+    // Node fetch already inflates the body and can leave the gzip header in place.
     try {
       raw = gunzipSync(bytes);
-    } catch (e) {
-      if (gzipMagic || enc.includes("gzip")) throw e;
+    } catch {
+      raw = bytes;
     }
   }
   return JSON.parse(Buffer.from(raw).toString("utf8"));
