@@ -647,6 +647,8 @@ describe("aircraft silhouettes", () => {
       "CL-415EAF": "CL2T",
       "Twin Commander 690": "AC90",
       "Pilatus PC-12": "PC12",
+      "Pilatus PC-6": "PC12",
+      "Pilatus PC-24": "PC12",
       Leadplane: "GENERIC",
       "Air Attack": "GENERIC",
     };
@@ -654,6 +656,8 @@ describe("aircraft silhouettes", () => {
     expect(keyFor("King Air B200GT")).toBe("BE20");
     expect(keyFor("C560")).toBe("C550");
     expect(keyFor("PC12")).toBe("PC12");
+    expect(keyFor("PC6T")).toBe("PC12");
+    expect(keyFor("PC24")).toBe("PC12");
     expect(keyFor("AT-802 Fire Boss")).toBe("AT8F");
     expect(keyFor("AT8T", { floats: true })).toBe("AT8F");
     expect(keyFor("")).toBe("GENERIC");
