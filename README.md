@@ -74,7 +74,7 @@ http://127.0.0.1:43147/?mode=fleet&ff=scooper
 
 | Feed | Source | Notes |
 | --- | --- | --- |
-| Aircraft | Community ADS-B (`/api/aircraft`) | adsb.fi, then adsb.lol. One request for the whole roster, cached 30 s so a room of tablets shares it. A host that returns 429 is skipped until its Retry-After. Last good snapshot kept up to 15 min. |
+| Aircraft | airplanes.live when `server/local-settings.json` has a key (`/api/aircraft`), otherwise adsb.fi then adsb.lol | One `/v2/hex/` request for the whole roster. With a key, the poll defaults to 5 s (`aircraftPollSeconds`). The key stays in that file: it is not in the page, the browser, or git. Without a key, the public feeds are cached 30 s and a host that returns 429 is skipped until its Retry-After. Last good snapshot kept up to 15 min. |
 | Fires | NIFC WFIGS Current Incident Locations (`/api/fires`) | IRWIN is the system of record. Cached 5 min. |
 | History | tar1090 globe traces (`/api/trace`) | adsb.lol / adsb.fi / adsb.one |
 

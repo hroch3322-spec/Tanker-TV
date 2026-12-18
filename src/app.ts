@@ -409,6 +409,20 @@ let ac: Record<string, AcRec> = {},
   selHex: string | null = null,
   selBase: string | null = null,
   timer: ReturnType<typeof setInterval> | null = null;
+let fleetPollMs = 30000;
+
+function fleetTick() {
+  if (mode !== "editor" && !document.hidden) refresh();
+}
+
+function setFleetPollMs(ms: number) {
+  if (!Number.isFinite(ms) || ms < 1000 || ms === fleetPollMs) return;
+  fleetPollMs = ms;
+  if (timer) {
+    clearInterval(timer);
+    timer = setInterval(fleetTick, fleetPollMs);
+  }
+}
 let acStale = false,
   acSource = "",
   lastRanked: RankedBase[] = [];
@@ -582,9 +596,10 @@ async function pollAircraft() {
     lastUpdate = j.stale ? now - ageSec * 1000 : now;
     acStale = !!j.stale;
     acSource = j.source || "";
-    return { ok: true, stale: !!j.stale, count: (j.ac || []).length, ageSec };
+    if (typeof j.pollMs === "number") setFleetPollMs(j.pollMs);
+    return { ok: true, stale: !!j.stale, count: (j.ac || []).length, ageSec, live: !!j.live };
   } catch {
-    return { ok: false, stale: acStale, count: 0 };
+    return { ok: false, stale: acStale, count: 0, live: false };
   }
 }
 
@@ -635,8 +650,9 @@ async function refresh() {
   updateFireDwell();
   let msg = "";
   if (!a.ok && !lastUpdate)
-    msg +=
-      '<div class="err">Aircraft feed unreachable (adsb.fi / adsb.lol via this app’s proxy). Rankings still work. Try Refresh; if it stays down, ADS-B public APIs may be rate-limiting.</div>';
+    msg += a.live
+      ? '<div class="err">Aircraft feed unreachable (airplanes.live, then adsb.fi / adsb.lol). Rankings still work. Try Refresh.</div>'
+      : '<div class="err">Aircraft feed unreachable (adsb.fi / adsb.lol via this app’s proxy). Rankings still work. Try Refresh; if it stays down, ADS-B public APIs may be rate-limiting.</div>';
   else if (!a.ok && lastUpdate)
     msg +=
       `<div class="stalewarn">Aircraft feed missed this poll — holding last positions from ${new Date(lastUpdate).toLocaleTimeString()}. Board will recover on the next good cycle.</div>`;
@@ -2845,9 +2861,7 @@ function applyShare(search: string) {
 function startFleetPoll() {
   if (!timer) {
     refresh();
-    timer = setInterval(() => {
-      if (mode !== "editor" && !document.hidden) refresh();
-    }, 30000);
+    timer = setInterval(fleetTick, fleetPollMs);
   } else if (mode !== "editor") {
     refresh();
   }

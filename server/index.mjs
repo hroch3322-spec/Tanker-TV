@@ -7,6 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { detailFile, faaPageFile, notamIdFromKey, parseTfrXml } from "./tfr.mjs";
+import { fetchAirplanesLive, loadAircraftSettings, redactSecret } from "./airplanes-live.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
@@ -65,6 +66,8 @@ const acState = {
   source: null,
   lastError: null,
 };
+let aircraftInflight = null;
+let airplanesNextTry = 0;
 const fireState = {
   at: 0,
   payload: null,
@@ -136,19 +139,57 @@ function retryAfterMs(res) {
   return 60_000;
 }
 
-async function getAircraft(force) {
-  if (!force && acState.payload && Date.now() - acState.at < AC_FRESH_MS) {
-    return {
-      ok: true,
-      stale: false,
-      cached: true,
-      source: acState.source,
-      ageSec: Math.round((Date.now() - acState.at) / 1000),
-      ...acState.payload,
-    };
-  }
-  const errors = [];
+function aircraftMeta(settings) {
+  return {
+    live: !!settings.configured,
+    pollMs: settings.configured ? settings.pollMs : 30_000,
+  };
+}
+
+function packAircraft(settings, extra) {
+  return {
+    ok: true,
+    stale: false,
+    cached: true,
+    source: acState.source,
+    ageSec: acState.at ? Math.round((Date.now() - acState.at) / 1000) : null,
+    ...acState.payload,
+    ...aircraftMeta(settings),
+    ...extra,
+  };
+}
+
+async function loadAircraft(force) {
+  const settings = loadAircraftSettings();
   const now = Date.now();
+  const errors = [];
+
+  if (settings.configured) {
+    const liveFresh =
+      !force &&
+      acState.source === "api.airplanes.live" &&
+      acState.payload &&
+      now - acState.at < settings.pollMs;
+    if (liveFresh) return packAircraft(settings, { cached: true });
+    if (force || now >= airplanesNextTry) {
+      airplanesNextTry = now + settings.pollMs;
+      try {
+        const j = await fetchAirplanesLive(HEXES, settings);
+        acState.at = Date.now();
+        acState.payload = j;
+        acState.source = "api.airplanes.live";
+        acState.lastError = null;
+        return packAircraft(settings, { cached: false, ageSec: 0, stale: false });
+      } catch (e) {
+        errors.push(`api.airplanes.live: ${redactSecret(e.name === "AbortError" ? "timeout" : e.message, settings.key)}`);
+      }
+    }
+  }
+
+  if (!force && acState.payload && acState.source !== "api.airplanes.live" && now - acState.at < AC_FRESH_MS) {
+    return packAircraft(settings, { cached: true });
+  }
+
   for (const base of ADSB_PROVIDERS) {
     const host = new URL(base).hostname;
     const skip = adsbSkipUntil.get(host) || 0;
@@ -168,32 +209,36 @@ async function getAircraft(force) {
       acState.at = Date.now();
       acState.payload = j;
       acState.source = host;
-      acState.lastError = null;
-      return {
-        ...j,
-        ok: true,
-        stale: false,
-        cached: false,
-        source: host,
-        ageSec: 0,
-      };
+      acState.lastError = errors.length ? errors.join("; ") : null;
+      return packAircraft(settings, { cached: false, ageSec: 0, stale: false });
     } catch (e) {
       errors.push(`${host}: ${e.name === "AbortError" ? "timeout" : e.message}`);
     }
   }
   acState.lastError = errors.join("; ");
   if (acState.payload && Date.now() - acState.at < AC_STALE_MS) {
-    return {
-      ok: true,
+    return packAircraft(settings, {
       stale: true,
       cached: true,
-      source: acState.source,
-      ageSec: Math.round((Date.now() - acState.at) / 1000),
       lastError: acState.lastError,
-      ...acState.payload,
-    };
+    });
   }
-  return { ok: false, stale: false, ac: [], errors, lastError: acState.lastError };
+  return {
+    ok: false,
+    stale: false,
+    ac: [],
+    errors,
+    lastError: acState.lastError,
+    ...aircraftMeta(settings),
+  };
+}
+
+async function getAircraft(force) {
+  if (aircraftInflight) return aircraftInflight;
+  aircraftInflight = loadAircraft(force).finally(() => {
+    aircraftInflight = null;
+  });
+  return aircraftInflight;
 }
 
 async function getFires(force) {

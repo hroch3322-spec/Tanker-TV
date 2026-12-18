@@ -4,3 +4,4 @@ dist/
 *.local
 .env
 uploads/
+server/local-settings.json

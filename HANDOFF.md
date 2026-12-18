@@ -14,6 +14,10 @@ One running copy of Tanker TV that Justin can look at and edit: Base Finder, Fle
 
 Do not send Justin to `http://127.0.0.1:43147`. Cursor's port forward never attaches: the tab stays on "Starting remote server" and then `ERR_CONNECTION_REFUSED` (-102). The working view is this agent's **Desktop → Take control**. Reload after code changes.
 
+## Airplanes.live
+
+The roster poll is one `GET https://api.airplanes.live/v2/hex/` with every hex. Headers are the name in `airplanesLiveHeader` (default `auth`), `User-Agent: TankerTV`, and `Accept-Encoding: gzip`. The body is gunzipped before JSON.parse. The key lives only in `server/local-settings.json` (`airplanesLiveKey`). That file is gitignored. Do not put the key in the page, a response, a log, or a commit. `aircraftPollSeconds` defaults to 5. Public ADS-B stays the fallback: adsb.fi, then adsb.lol, one roster request, cached 30 seconds, and a 429 is skipped until Retry-After. Copy `server/local-settings.example.json` if the local file is missing.
+
 ## Done
 
 - Combined fleet types/MAP, Tac Report, and time/azimuth fixes onto this branch. Open/closed and day-off come from each base or ship's 2026 MAP (`onMap`, `isDayOff` in `src/lib/mapdates.ts`). No user open/closed switch.
