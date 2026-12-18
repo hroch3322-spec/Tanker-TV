@@ -3,13 +3,13 @@ import { ETE_MODELS } from "./ete";
 import { hasHex, isTanker, kindOf } from "./fleetFilter";
 
 export const EXPECT_BASES = 67;
-export const EXPECT_FLEET = 106;
+export const EXPECT_FLEET = 107;
 export const EXPECT_VLAT_BASES = 19;
 export const EXPECT_VLAT_FLEET = 4;
 export const EXPECT_LAT_FLEET = 35;
 export const EXPECT_SCOOPER = 7;
 export const EXPECT_LEAD = 33;
-export const EXPECT_AA = 27;
+export const EXPECT_AA = 28;
 
 export function selfTest(B: Base[], F: Tail[]): string[] {
   const fail: string[] = [];

@@ -38,7 +38,8 @@ describe("data integrity", () => {
     expect(counts.vlat).toBe(4);
     expect(counts.scooper).toBe(7);
     expect(counts.lead).toBe(33);
-    expect(counts.aa).toBe(27);
+    expect(counts.aa).toBe(28);
+    expect(F.some((f) => f.id === "AA-1VS" && f.r === "N71VS" && f.h === "a97ba0")).toBe(true);
     expect(F.some((f) => f.id === "S-261" && f.r === "N392AC")).toBe(true);
     expect(F.some((f) => f.id === "L-12" && f.r === "N160HE")).toBe(true);
     expect(F.some((f) => f.id === "AA402" && f.r === "N711PB")).toBe(true);
@@ -611,7 +612,7 @@ describe("aircraft silhouettes", () => {
     expect(keyFor("AT-802 Fire Boss")).toBe("AT8F");
     expect(keyFor("AT8T", { floats: true })).toBe("AT8F");
     expect(keyFor("")).toBe("GENERIC");
-    const noNumber = ["A-4", "A-5", "AA305", "AA515", "C-6", "K-6", "L-43", "L-50", "L-55", "L-70", "L-71", "L-73", "L-75", "L-76", "L-77", "L-78", "L-79"];
+    const noNumber = ["A-4", "A-5", "AA-1VS", "AA305", "AA515", "C-6", "K-6", "L-43", "L-50", "L-55", "L-70", "L-71", "L-73", "L-75", "L-76", "L-77", "L-78", "L-79"];
     const open = F.filter((f) => shapeKey(f.t, "", f.sil) === "GENERIC").map((f) => f.id);
     expect(open.sort()).toEqual(noNumber);
     expect(F.find((f) => f.id === "K-5")?.sil).toBe("BE20");

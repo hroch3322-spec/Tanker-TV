@@ -94,4 +94,4 @@ ETE speeds live in `src/lib/ete.ts`. Change the numbers there when the Standards
 npm test
 ```
 
-Locks the 67-base / 106-aircraft / 19 / 4 data baseline (LAT, VLAT, scooper, lead/ASM, air attack), DTF ranking from a Springs-area fire, coordinate paste (including west-without-minus), share-link round trip, fleet type/custom filters, and solar pumpkin offset.
+Locks the 67-base / 107-aircraft / 19 / 4 data baseline (LAT, VLAT, scooper, lead/ASM, air attack), DTF ranking from a Springs-area fire, coordinate paste (including west-without-minus), share-link round trip, fleet type/custom filters, and solar pumpkin offset.
