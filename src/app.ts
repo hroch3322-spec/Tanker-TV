@@ -412,7 +412,9 @@ let ac: Record<string, AcRec> = {},
 let fleetPollMs = 5000;
 
 function fleetTick() {
-  if (mode !== "editor" && !document.hidden) refresh();
+  // Tac Report freezes aircraft at open time so the list can be scrolled.
+  if (mode === "editor" || mode === "tac" || document.hidden) return;
+  refresh();
 }
 
 function setFleetPollMs(ms: number) {
@@ -2872,10 +2874,14 @@ function applyShare(search: string) {
 
 function startFleetPoll() {
   if (!timer) {
+    // Opening Tac still takes one snapshot; later ticks stay frozen in fleetTick.
     refresh();
     timer = setInterval(fleetTick, fleetPollMs);
-  } else if (mode !== "editor") {
+  } else if (mode !== "editor" && mode !== "tac") {
     refresh();
+  } else if (mode === "tac") {
+    // Keep the positions from this open; do not pull a fresh live cycle.
+    render();
   }
 }
 
@@ -3495,7 +3501,7 @@ function bind() {
   };
   $("tacRefresh").onclick = () => refresh();
   window.addEventListener("online", () => {
-    if (mode !== "editor") refresh();
+    if (mode !== "editor" && mode !== "tac") refresh();
   });
   let mapResizeTimer = 0;
   window.addEventListener("resize", () => {
