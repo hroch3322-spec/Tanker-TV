@@ -14,12 +14,21 @@ const ROOT = join(__dirname, "..");
 const PORT = Number(process.env.PORT || 43147);
 
 function editorPass() {
-  return process.env.EDITOR_PASS || "";
+  const fromEnv = process.env.EDITOR_PASS || "";
+  if (fromEnv.trim()) return fromEnv.trim();
+  try {
+    const raw = JSON.parse(readFileSync(join(ROOT, "server", "local-settings.json"), "utf8"));
+    const pass = typeof raw.editorPass === "string" ? raw.editorPass : "";
+    if (/[\r\n]/.test(pass)) return "";
+    return pass.trim();
+  } catch {
+    return "";
+  }
 }
 
 function passMatches(got) {
   const expected = editorPass();
-  return !!expected && typeof got === "string" && got === expected;
+  return !!expected && typeof got === "string" && got.trim().toLowerCase() === expected.toLowerCase();
 }
 const SUGGEST_FILE = join(ROOT, "uploads", "suggestions.jsonl");
 const SUGGEST_MAX = 2000;

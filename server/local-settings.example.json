@@ -1,5 +1,6 @@
 {
   "airplanesLiveKey": "",
   "airplanesLiveHeader": "auth",
-  "aircraftPollSeconds": 5
+  "aircraftPollSeconds": 5,
+  "editorPass": ""
 }
