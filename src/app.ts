@@ -409,7 +409,7 @@ let ac: Record<string, AcRec> = {},
   selHex: string | null = null,
   selBase: string | null = null,
   timer: ReturnType<typeof setInterval> | null = null;
-let fleetPollMs = 30000;
+let fleetPollMs = 5000;
 
 function fleetTick() {
   if (mode !== "editor" && !document.hidden) refresh();
@@ -1820,14 +1820,17 @@ function renderFleet() {
      <span class="cnt air"><b>${cts.air + cts.gndoff}</b> airborne/off-base</span>
      <span class="cnt base"><b>${cts.base}</b> at bases</span>
      <span class="cnt"><b>${cts.nosig}</b> no signal</span>`;
+  const pollSec = Math.max(1, Math.round(fleetPollMs / 1000));
   $("upd").textContent = lastUpdate
     ? "Updated " +
       new Date(lastUpdate).toLocaleTimeString() +
       " · fires " +
       (lastFireUpdate ? new Date(lastFireUpdate).toLocaleTimeString() : "—") +
       (acSource ? " · " + acSource : "") +
-      " · auto every 30 s"
-    : "Not yet updated — press Refresh or wait for auto-poll (30 s).";
+      " · auto every " +
+      pollSec +
+      " s"
+    : "Not yet updated — press Refresh or wait for auto-poll (" + pollSec + " s).";
   const order = [...states].sort((a, b) => {
     const p = PRI[a.c.code] - PRI[b.c.code];
     if (p) return p;
