@@ -953,6 +953,22 @@ function initMap() {
   });
   map.on("moveend", updateFireLabels);
   map.getContainer().addEventListener("click", (e) => {
+    const exp = (e.target as HTMLElement).closest("[data-fpexpand]") as HTMLElement | null;
+    if (exp) {
+      e.stopPropagation();
+      const wrap = exp.closest(".fp");
+      const more = wrap?.querySelector(".fpmore") as HTMLElement | null;
+      if (!more) return;
+      const open = exp.getAttribute("aria-expanded") === "true";
+      exp.setAttribute("aria-expanded", String(!open));
+      more.hidden = open;
+      exp.textContent = open ? "More details" : "Less details";
+      if (firePopup) {
+        window.clearTimeout(popupFitTimer);
+        growMapForPopup(firePopup);
+      }
+      return;
+    }
     const btn = (e.target as HTMLElement).closest("[data-rankfire]") as HTMLElement | null;
     if (!btn) return;
     const fr = fires.find((f) => fireKey(f) === btn.dataset.rankfire);
@@ -1179,14 +1195,16 @@ function fireInfoHTML(fr: Fire) {
   add("209 report", when(dt("ICS209ReportDateTime")));
   add("Last updated", when(dt("ModifiedOnDateTime_dt")));
   const pu = pk ? untilStr(pk) : "";
+  const more = `${v("IncidentShortDescription") ? `<div class="fpdesc">${esc(String(v("IncidentShortDescription")))}</div>` : ""}
+    <dl>${rows.join("")}</dl>
+    ${mode === "finder" ? `<div class="fpsub">Bases below are ranked from this fire.</div>` : `<button class="fpbtn" data-rankfire="${esc(fireKey(fr))}">Rank bases from this fire</button>`}`;
   return `<div class="fp">
     <div class="fptop"><h4>${esc(fr.n)}</h4><span class="nowtz" title="Current local time at the fire">${nowClock(fr.la, fr.lo)}</span></div>
     ${fireCodeHeadHTML(fr)}
     <div class="fpsub">${place || "Location details not reported"}${v("CpxName") ? ` · ${esc(String(v("CpxName")))}` : ""}</div>
     ${sun.sunset ? `<div class="fpsun">Sunset ${fmtClock(sun.sunset, tz, true)} · Pumpkin ${fmtClock(pk, tz, true)}${pu && pu !== "passed" ? ` <span>(${pu})</span>` : ""}</div>` : ""}
-    ${v("IncidentShortDescription") ? `<div class="fpdesc">${esc(String(v("IncidentShortDescription")))}</div>` : ""}
-    <dl>${rows.join("")}</dl>
-    ${mode === "finder" ? `<div class="fpsub">Bases below are ranked from this fire.</div>` : `<button class="fpbtn" data-rankfire="${esc(fireKey(fr))}">Rank bases from this fire</button>`}
+    <button type="button" class="fpexp" data-fpexpand aria-expanded="false">More details</button>
+    <div class="fpmore" hidden>${more}</div>
   </div>`;
 }
 let firePopup: L.Popup | null = null,
@@ -1266,7 +1284,7 @@ function drawMap(_finderResults: RankedBase[] | null) {
     });
     if (!L.Browser.mobile)
       fm.bindTooltip(
-        `${esc(fr.n)} · ${fr.ac != null ? Math.round(fr.ac).toLocaleString() + " ac" : "size not yet reported"}${fr.pc != null ? " · " + Math.round(fr.pc) + "% cont." : ""}${fr.st ? " · " + esc(fr.st) : ""}${fr.disc ? "<br>Discovered " + fmtFireDate(fr.disc) : ""}${solLine}${fireCodeHoverLine(fr)}<br><b>Click for full fire info</b>`,
+        `${esc(fr.n)} · ${fr.ac != null ? Math.round(fr.ac).toLocaleString() + " ac" : "size not yet reported"}${fr.pc != null ? " · " + Math.round(fr.pc) + "% cont." : ""}${fr.st ? " · " + esc(fr.st) : ""}${fr.disc ? "<br>Discovered " + fmtFireDate(fr.disc) : ""}${solLine}${fireCodeHoverLine(fr)}<br><b>Click for fire card</b>`,
       );
     fm.addTo(gFires);
     fm.on("click", (e) => {
