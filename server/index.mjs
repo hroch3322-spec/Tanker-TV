@@ -14,6 +14,7 @@ import {
   parseHexQuery,
   redactSecret,
 } from "./airplanes-live.mjs";
+import { isSettingsRequest, listenHost, viteFsDeny } from "./settings-guard.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
@@ -791,7 +792,7 @@ async function start() {
     const { createServer: createViteServer } = await import("vite");
     vite = await createViteServer({
       root: ROOT,
-      server: { middlewareMode: true, allowedHosts: true },
+      server: { middlewareMode: true, allowedHosts: true, fs: { deny: viteFsDeny() } },
       appType: "spa",
     });
   }
@@ -815,6 +816,11 @@ async function start() {
       if (!req.url) {
         res.writeHead(400);
         res.end("bad request");
+        return;
+      }
+      if (isSettingsRequest(req.url, ROOT)) {
+        res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+        res.end("forbidden");
         return;
       }
       if (req.url.startsWith("/api/")) {
@@ -853,8 +859,9 @@ async function start() {
     }
   });
 
-  server.listen(PORT, "0.0.0.0", () => {
-    console.log(`ATV listening on 0.0.0.0:${PORT} (${PROD ? "prod" : "dev"})`);
+  const host = listenHost(PROD);
+  server.listen(PORT, host, () => {
+    console.log(`ATV listening on ${host}:${PORT} (${PROD ? "prod" : "dev"})`);
   });
 }
 
