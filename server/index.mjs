@@ -60,9 +60,37 @@ function includeHexes(extra) {
 
 /** adsb.fi allows about one request a second. adsb.lol's free day is 500 requests, so it is the backup. */
 const ADSB_PROVIDERS = [
-  "https://opendata.adsb.fi/api/v2/hex/",
-  "https://api.adsb.lol/v2/hex/",
+  process.env.ATV_ADSB_FI || "https://opendata.adsb.fi/api/v2/hex/",
+  process.env.ATV_ADSB_LOL || "https://api.adsb.lol/v2/hex/",
 ];
+/** Hard floor between airplanes.live calls. A little over 1 second. */
+const AIRPLANES_MIN_GAP_MS = 1200;
+let airplanesLastStart = 0;
+let airplanesChain = Promise.resolve();
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function callAirplanesLive(hexes, settings) {
+  const run = airplanesChain.then(async () => {
+    // setTimeout can wake a few milliseconds early, so wait until the gap has actually passed.
+    while (airplanesLastStart) {
+      const wait = AIRPLANES_MIN_GAP_MS - (Date.now() - airplanesLastStart);
+      if (wait <= 0) break;
+      await sleep(wait);
+    }
+    airplanesLastStart = Date.now();
+    return fetchAirplanesLive(hexes, settings, {
+      hexBase: process.env.ATV_AIRPLANES_LIVE_HEX || undefined,
+    });
+  });
+  airplanesChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
 
 const TRACE_HOSTS = [
   "https://globe.adsb.lol",
@@ -187,7 +215,7 @@ function packAircraft(settings, extra) {
   };
 }
 
-async function loadAircraft(force) {
+async function loadAircraft() {
   const settings = loadAircraftSettings();
   const now = Date.now();
   const errors = [];
@@ -195,15 +223,14 @@ async function loadAircraft(force) {
 
   if (settings.configured) {
     const liveFresh =
-      !force &&
       acState.source === "api.airplanes.live" &&
       acState.payload &&
       now - acState.at < settings.pollMs;
     if (liveFresh) return packAircraft(settings, { cached: true });
-    if (force || now >= airplanesNextTry) {
+    if (now >= airplanesNextTry) {
       airplanesNextTry = now + settings.pollMs;
       try {
-        const j = await fetchAirplanesLive(hexes, settings);
+        const j = await callAirplanesLive(hexes, settings);
         acState.at = Date.now();
         acState.payload = j;
         acState.source = "api.airplanes.live";
@@ -212,10 +239,12 @@ async function loadAircraft(force) {
       } catch (e) {
         errors.push(`api.airplanes.live: ${redactSecret(e.name === "AbortError" ? "timeout" : e.message, settings.key)}`);
       }
+    } else if (acState.payload) {
+      return packAircraft(settings, { cached: true, stale: acState.source !== "api.airplanes.live" });
     }
   }
 
-  if (!force && acState.payload && acState.source !== "api.airplanes.live" && now - acState.at < AC_FRESH_MS) {
+  if (acState.payload && acState.source !== "api.airplanes.live" && now - acState.at < AC_FRESH_MS) {
     return packAircraft(settings, { cached: true });
   }
 
@@ -262,13 +291,11 @@ async function loadAircraft(force) {
   };
 }
 
-async function getAircraft(force, extraHexes) {
-  const grew = includeHexes(extraHexes);
-  if (aircraftInflight) {
-    const body = await aircraftInflight;
-    if (!grew) return body;
-  }
-  aircraftInflight = loadAircraft(force || grew).finally(() => {
+async function getAircraft(extraHexes) {
+  // Remember new hexes, but do not fetch just because the list grew.
+  includeHexes(extraHexes);
+  if (aircraftInflight) return aircraftInflight;
+  aircraftInflight = loadAircraft().finally(() => {
     aircraftInflight = null;
   });
   return aircraftInflight;
@@ -735,7 +762,8 @@ async function handleApi(req, res) {
   }
   if (path === "/api/aircraft") {
     const extra = parseHexQuery(url.searchParams.get("hexes"));
-    const body = await getAircraft(force, extra);
+    // force=1 is ignored for aircraft. It must not skip the poll wait or the public-feed cache.
+    const body = await getAircraft(extra);
     json(res, body.ok || body.stale ? 200 : 502, body);
     return true;
   }

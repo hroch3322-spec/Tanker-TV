@@ -100,7 +100,8 @@ export async function fetchAirplanesLive(hexes, settings, opts = {}) {
   const list = (hexes || []).map((h) => String(h).trim().toLowerCase()).filter((h) => /^[0-9a-f]{6}$/.test(h));
   if (!list.length) throw new Error("no hexes");
   if (!settings?.key) throw new Error("airplanes.live key is not set");
-  const url = AIRPLANES_LIVE_HEX + list.join(",");
+  const base = opts.hexBase || AIRPLANES_LIVE_HEX;
+  const url = base + list.join(",");
   if (url.includes("/reg/")) throw new Error("refusing a /reg/ request");
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
