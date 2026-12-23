@@ -20,32 +20,47 @@ export function viteFsDeny() {
   return [...VITE_DEFAULT_DENY, ...SETTINGS_DENY];
 }
 
-function decodePath(raw) {
+function decodeRepeated(raw) {
   let path = String(raw || "").split("#")[0];
   const q = path.indexOf("?");
   if (q >= 0) path = path.slice(0, q);
-  try {
-    path = decodeURIComponent(path);
-  } catch {
-    return null;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const next = decodeURIComponent(path);
+      if (next === path) break;
+      path = next;
+    } catch {
+      break;
+    }
   }
   return path.replace(/\\/g, "/");
 }
 
-/** True when this request is trying to read the settings file, including Vite ?raw, ?import, and /@fs/. */
-export function isSettingsRequest(reqUrl, root) {
-  const path = decodePath(reqUrl);
-  if (path == null) return false;
-  const trimmed = path.replace(/\/+$/, "");
-  const last = trimmed.split("/").pop() || "";
-  if (last === "local-settings.json") return true;
+function normalizePath(path) {
+  const parts = [];
+  for (const part of path.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (parts.length) parts.pop();
+      continue;
+    }
+    parts.push(part);
+  }
+  return "/" + parts.join("/");
+}
 
-  let fsPath = trimmed;
-  if (fsPath.startsWith("/@fs/")) fsPath = fsPath.slice("/@fs".length);
-  if (!fsPath.startsWith("/")) return false;
+/** True when this request is trying to read the settings file, including disguised addresses. */
+export function isSettingsRequest(reqUrl, root) {
+  const decoded = decodeRepeated(reqUrl);
+  if (!decoded) return false;
+  const path = normalizePath(decoded.startsWith("/@fs/") ? decoded.slice("/@fs".length) : decoded);
+  const last = (path.split("/").pop() || "").toLowerCase();
+  if (last === "local-settings.json") return true;
+  if (!decoded.startsWith("/@fs/") && !path.startsWith("/")) return false;
   const settings = resolve(root, "server", "local-settings.json");
   try {
-    return resolve(fsPath) === settings;
+    const candidate = path.startsWith("/") && decoded.startsWith("/@fs/") ? resolve(path) : resolve(root, "." + path);
+    return candidate.toLowerCase() === settings.toLowerCase();
   } catch {
     return false;
   }
