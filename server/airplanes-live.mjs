@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-export const SETTINGS_PATH = join(ROOT, "server", "local-settings.json");
+export const SETTINGS_PATH = process.env.ATV_SETTINGS_FILE || join(ROOT, "server", "local-settings.json");
 export const AIRPLANES_LIVE_HEX = "https://api.airplanes.live/v2/hex/";
 export const AIRPLANES_LIVE_UA = "TankerTV";
 

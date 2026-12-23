@@ -20,11 +20,24 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
 const PORT = Number(process.env.PORT || 43147);
 
+/** Tests can advance this file. Production leaves it unset and uses the real clock. */
+function nowMs() {
+  const file = process.env.ATV_CLOCK_FILE;
+  if (!file) return Date.now();
+  try {
+    const n = Number(readFileSync(file, "utf8"));
+    if (Number.isFinite(n)) return n;
+  } catch {
+    // Fall back to the real clock if the test file is missing.
+  }
+  return Date.now();
+}
+
 function editorPass() {
   const fromEnv = process.env.EDITOR_PASS || "";
   if (fromEnv.trim()) return fromEnv.trim();
   try {
-    const raw = JSON.parse(readFileSync(join(ROOT, "server", "local-settings.json"), "utf8"));
+    const raw = JSON.parse(readFileSync(process.env.ATV_SETTINGS_FILE || join(ROOT, "server", "local-settings.json"), "utf8"));
     const pass = typeof raw.editorPass === "string" ? raw.editorPass : "";
     if (/[\r\n]/.test(pass)) return "";
     return pass.trim();
@@ -121,6 +134,8 @@ const acState = {
   payload: null,
   source: null,
   lastError: null,
+  /** True after a feed request fails, until a later request succeeds. */
+  feedFailed: false,
 };
 let aircraftInflight = null;
 let airplanesNextTry = 0;
@@ -208,44 +223,63 @@ function packAircraft(settings, extra) {
     stale: false,
     cached: true,
     source: acState.source,
-    ageSec: acState.at ? Math.round((Date.now() - acState.at) / 1000) : null,
+    ageSec: acState.at ? Math.round((nowMs() - acState.at) / 1000) : null,
     ...acState.payload,
     ...aircraftMeta(settings),
     ...extra,
   };
 }
 
+function heldAircraft(settings) {
+  if (!acState.payload) return null;
+  if (nowMs() - acState.at >= AC_STALE_MS) return null;
+  return packAircraft(settings, {
+    cached: true,
+    stale: acState.feedFailed,
+    lastError: acState.feedFailed ? acState.lastError : undefined,
+  });
+}
+
 async function loadAircraft() {
   const settings = loadAircraftSettings();
-  const now = Date.now();
+  const now = nowMs();
   const errors = [];
   const hexes = pollHexes.length ? pollHexes : HEXES;
 
   if (settings.configured) {
     const liveFresh =
+      !acState.feedFailed &&
       acState.source === "api.airplanes.live" &&
       acState.payload &&
       now - acState.at < settings.pollMs;
-    if (liveFresh) return packAircraft(settings, { cached: true });
+    if (liveFresh) return packAircraft(settings, { cached: true, stale: false });
     if (now >= airplanesNextTry) {
       airplanesNextTry = now + settings.pollMs;
       try {
         const j = await callAirplanesLive(hexes, settings);
-        acState.at = Date.now();
+        acState.at = nowMs();
         acState.payload = j;
         acState.source = "api.airplanes.live";
         acState.lastError = null;
+        acState.feedFailed = false;
         return packAircraft(settings, { cached: false, ageSec: 0, stale: false });
       } catch (e) {
+        acState.feedFailed = true;
         errors.push(`api.airplanes.live: ${redactSecret(e.name === "AbortError" ? "timeout" : e.message, settings.key)}`);
       }
-    } else if (acState.payload) {
-      return packAircraft(settings, { cached: true, stale: acState.source !== "api.airplanes.live" });
+    } else {
+      const held = heldAircraft(settings);
+      if (held) return held;
     }
   }
 
-  if (acState.payload && acState.source !== "api.airplanes.live" && now - acState.at < AC_FRESH_MS) {
-    return packAircraft(settings, { cached: true });
+  if (
+    !acState.feedFailed &&
+    acState.payload &&
+    acState.source !== "api.airplanes.live" &&
+    now - acState.at < AC_FRESH_MS
+  ) {
+    return packAircraft(settings, { cached: true, stale: false });
   }
 
   for (const base of ADSB_PROVIDERS) {
@@ -264,23 +298,20 @@ async function loadAircraft() {
       if (!r.ok) throw new Error("HTTP " + r.status);
       const j = await r.json();
       if (!j || !Array.isArray(j.ac)) throw new Error("bad payload");
-      acState.at = Date.now();
+      acState.at = nowMs();
       acState.payload = j;
       acState.source = host;
       acState.lastError = errors.length ? errors.join("; ") : null;
+      acState.feedFailed = false;
       return packAircraft(settings, { cached: false, ageSec: 0, stale: false });
     } catch (e) {
       errors.push(`${host}: ${e.name === "AbortError" ? "timeout" : e.message}`);
     }
   }
+  acState.feedFailed = true;
   acState.lastError = errors.join("; ");
-  if (acState.payload && Date.now() - acState.at < AC_STALE_MS) {
-    return packAircraft(settings, {
-      stale: true,
-      cached: true,
-      lastError: acState.lastError,
-    });
-  }
+  const held = heldAircraft(settings);
+  if (held) return held;
   return {
     ok: false,
     stale: false,

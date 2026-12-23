@@ -1,13 +1,19 @@
 import { spawn } from "node:child_process";
-import { existsSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const SETTINGS = join(ROOT, "server", "local-settings.json");
 const FAKE_KEY = "fake-key-gate-do-not-use";
+
+function tempSettings(body) {
+  const path = join(mkdtempSync(join(tmpdir(), "atv-gate-")), "local-settings.json");
+  writeFileSync(path, JSON.stringify(body));
+  return path;
+}
 
 function listen(server) {
   return new Promise((resolve) => {
@@ -116,17 +122,15 @@ function gapsMs(times) {
 describe("aircraft feed gate", () => {
   const children = [];
   const servers = [];
-  let wroteSettings = false;
+  const settingsFiles = [];
 
   afterEach(async () => {
     while (children.length) await stopApp(children.pop());
     while (servers.length) await closeServer(servers.pop());
-    if (wroteSettings && existsSync(SETTINGS)) unlinkSync(SETTINGS);
-    wroteSettings = false;
+    while (settingsFiles.length) unlinkSync(settingsFiles.pop());
   });
 
   it("keeps force=1 and new hexes on the normal airplanes.live poll", async () => {
-    if (existsSync(SETTINGS)) throw new Error("refusing to overwrite server/local-settings.json");
 
     const liveTimes = [];
     let liveNow = 0;
@@ -152,15 +156,13 @@ describe("aircraft feed gate", () => {
     const livePort = await listen(live);
     const publicPort = await listen(pub);
 
-    writeFileSync(
-      SETTINGS,
-      JSON.stringify({ airplanesLiveKey: FAKE_KEY, aircraftPollSeconds: 5 }),
-    );
-    wroteSettings = true;
+    const settings = tempSettings({ airplanesLiveKey: FAKE_KEY, aircraftPollSeconds: 5 });
+    settingsFiles.push(settings);
 
     const port = await freePort();
     const child = startApp({
       PORT: String(port),
+      ATV_SETTINGS_FILE: settings,
       ATV_AIRPLANES_LIVE_HEX: `http://127.0.0.1:${livePort}/v2/hex/`,
       ATV_ADSB_FI: `http://127.0.0.1:${publicPort}/fi/`,
       ATV_ADSB_LOL: `http://127.0.0.1:${publicPort}/lol/`,
@@ -190,7 +192,6 @@ describe("aircraft feed gate", () => {
   }, 30000);
 
   it("keeps airplanes.live requests a little more than 1 second apart when the poll is 1 second", async () => {
-    if (existsSync(SETTINGS)) throw new Error("refusing to overwrite server/local-settings.json");
 
     const liveTimes = [];
     let liveNow = 0;
@@ -210,15 +211,13 @@ describe("aircraft feed gate", () => {
     const livePort = await listen(live);
     const publicPort = await listen(pub);
 
-    writeFileSync(
-      SETTINGS,
-      JSON.stringify({ airplanesLiveKey: FAKE_KEY, aircraftPollSeconds: 1 }),
-    );
-    wroteSettings = true;
+    const settings = tempSettings({ airplanesLiveKey: FAKE_KEY, aircraftPollSeconds: 1 });
+    settingsFiles.push(settings);
 
     const port = await freePort();
     const child = startApp({
       PORT: String(port),
+      ATV_SETTINGS_FILE: settings,
       ATV_AIRPLANES_LIVE_HEX: `http://127.0.0.1:${livePort}/v2/hex/`,
       ATV_ADSB_FI: `http://127.0.0.1:${publicPort}/fi/`,
       ATV_ADSB_LOL: `http://127.0.0.1:${publicPort}/lol/`,
@@ -240,7 +239,6 @@ describe("aircraft feed gate", () => {
   }, 30000);
 
   it("does not let force=1 or new hexes skip the 30-second public-feed cache", async () => {
-    if (existsSync(SETTINGS)) throw new Error("refusing to overwrite server/local-settings.json");
 
     const publicHits = [];
     const pub = jsonServer((req) => {
