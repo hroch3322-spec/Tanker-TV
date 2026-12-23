@@ -573,13 +573,28 @@ function rosterHexQuery(): string {
   return hexes.length ? "?hexes=" + encodeURIComponent(hexes.join(",")) : "";
 }
 
+function editorHeaders(): Record<string, string> {
+  const pass = storedEditorPass();
+  if (!editorUnlocked() || !pass) return {};
+  return { "X-Editor-Pass": pass };
+}
+
+function trackingWarning(reason: string | undefined, count: number): string {
+  if (!reason || !count) return "";
+  if (reason === "cap")
+    return `<div class="stalewarn">${count} Editor aircraft ${count === 1 ? "is" : "are"} not tracked because the extra-aircraft limit is full.</div>`;
+  return `<div class="stalewarn">${count} Editor aircraft ${count === 1 ? "is" : "are"} not tracked because the editor password was missing or not accepted.</div>`;
+}
+
 async function pollAircraft() {
   try {
     const c = new AbortController();
     const to = setTimeout(() => c.abort(), 12000);
-    const r = await fetch("/api/aircraft" + rosterHexQuery(), { cache: "no-store", signal: c.signal }).finally(() =>
-      clearTimeout(to),
-    );
+    const r = await fetch("/api/aircraft" + rosterHexQuery(), {
+      cache: "no-store",
+      signal: c.signal,
+      headers: editorHeaders(),
+    }).finally(() => clearTimeout(to));
     if (!r.ok) throw new Error("HTTP " + r.status);
     const j = await r.json();
     if (!j || !Array.isArray(j.ac)) throw new Error("bad payload");
@@ -608,9 +623,17 @@ async function pollAircraft() {
     acStale = !!j.stale;
     acSource = j.source || "";
     if (typeof j.pollMs === "number") setFleetPollMs(j.pollMs);
-    return { ok: true, stale: !!j.stale, count: (j.ac || []).length, ageSec, live: !!j.live };
+    return {
+      ok: true,
+      stale: !!j.stale,
+      count: (j.ac || []).length,
+      ageSec,
+      live: !!j.live,
+      untrackedReason: typeof j.untrackedReason === "string" ? j.untrackedReason : "",
+      untrackedCount: typeof j.untrackedCount === "number" ? j.untrackedCount : 0,
+    };
   } catch {
-    return { ok: false, stale: acStale, count: 0, live: false };
+    return { ok: false, stale: acStale, count: 0, live: false, untrackedReason: "", untrackedCount: 0 };
   }
 }
 
@@ -670,6 +693,8 @@ async function refresh() {
   else if (a.ok && a.stale)
     msg +=
       `<div class="stalewarn">ADS-B providers are failing; showing last good snapshot${acSource ? " from " + esc(acSource) : ""} (${fmtAge(a.ageSec)} old). Treat positions as delayed.</div>`;
+  const track = $("trackWarn");
+  if (track) track.innerHTML = a.ok ? trackingWarning(a.untrackedReason, a.untrackedCount) : "";
   if (!f.ok && !fires.length)
     msg +=
       '<div class="err">NIFC fire feed unreachable — fire attachment can’t be inferred until it loads. Base ranking from a pasted coordinate still works.</div>';

@@ -56,19 +56,81 @@ const PROD = process.env.ATV_PROD === "1" || process.env.NODE_ENV === "productio
 
 const fleet = JSON.parse(readFileSync(join(ROOT, "src/data/fleet.json"), "utf8"));
 const HEXES = normalizeHexList(fleet.map((f) => f.h));
-/** Bundled roster plus any hexes the browser sent (editor adds). Grows for the life of the process. */
+const BUILTIN_HEXES = new Set(HEXES);
+const EXTRA_HEX_MAX = 50;
+const TOTAL_HEX_MAX = 400;
+const EXTRA_HEX_TTL_MS = 30 * 60 * 1000;
+/** Extra hex -> last time an approved editor asked for it. */
+const extraAsked = new Map();
+/** Bundled roster plus approved extras. Built-in hexes are never dropped. */
 let pollHexes = HEXES.slice();
+
 function hexQuery() {
   return pollHexes.join(",");
 }
-/** Fold editor/local roster hexes into the live poll. Returns true when the set grew. */
-function includeHexes(extra) {
-  const next = normalizeHexList([...pollHexes, ...(extra || [])]);
-  if (next.length === pollHexes.length && next.every((h, i) => h === pollHexes[i])) return false;
-  const before = new Set(pollHexes);
-  const grew = next.some((h) => !before.has(h));
-  pollHexes = next;
-  return grew;
+
+function rebuildPollHexes() {
+  pollHexes = normalizeHexList([...HEXES, ...extraAsked.keys()]);
+}
+
+function pruneExtras(now) {
+  let changed = false;
+  for (const [hex, at] of extraAsked) {
+    if (now - at > EXTRA_HEX_TTL_MS) {
+      extraAsked.delete(hex);
+      changed = true;
+    }
+  }
+  if (changed) rebuildPollHexes();
+}
+
+/** Accept extras only from an approved editor, and only within the cap. */
+function considerExtras(extra, approved, now) {
+  pruneExtras(now);
+  const wanted = normalizeHexList(extra).filter((hex) => !BUILTIN_HEXES.has(hex));
+  if (!wanted.length) return null;
+  if (!approved) return { reason: "password", count: wanted.length };
+  let capped = 0;
+  let changed = false;
+  for (const hex of wanted) {
+    if (extraAsked.has(hex)) {
+      extraAsked.set(hex, now);
+      continue;
+    }
+    if (extraAsked.size >= EXTRA_HEX_MAX || HEXES.length + extraAsked.size >= TOTAL_HEX_MAX) {
+      capped += 1;
+      continue;
+    }
+    extraAsked.set(hex, now);
+    changed = true;
+  }
+  if (changed) rebuildPollHexes();
+  if (capped) return { reason: "cap", count: capped };
+  return null;
+}
+
+const WRONG_PASS_LIMIT = 5;
+const WRONG_PASS_LOCK_MS = 60_000;
+const wrongPasswords = new Map();
+
+/** Password comes from a header, never the address. A bad password does not block positions. */
+function editorApproved(req) {
+  const raw = req.headers["x-editor-pass"];
+  if (typeof raw !== "string" || !raw.trim()) return false;
+  const ip = req.socket.remoteAddress || "";
+  const now = nowMs();
+  const state = wrongPasswords.get(ip);
+  if (state && state.lockedUntil > now) return false;
+  if (passMatches(raw)) {
+    wrongPasswords.delete(ip);
+    return true;
+  }
+  const count = (state?.count || 0) + 1;
+  wrongPasswords.set(ip, {
+    count,
+    lockedUntil: count >= WRONG_PASS_LIMIT ? now + WRONG_PASS_LOCK_MS : 0,
+  });
+  return false;
 }
 
 /** adsb.fi allows about one request a second. adsb.lol's free day is 500 requests, so it is the backup. */
@@ -322,9 +384,8 @@ async function loadAircraft() {
   };
 }
 
-async function getAircraft(extraHexes) {
-  // Remember new hexes, but do not fetch just because the list grew.
-  includeHexes(extraHexes);
+async function getAircraft() {
+  // New hexes are remembered by the caller and wait for the next normal poll.
   if (aircraftInflight) return aircraftInflight;
   aircraftInflight = loadAircraft().finally(() => {
     aircraftInflight = null;
@@ -794,7 +855,12 @@ async function handleApi(req, res) {
   if (path === "/api/aircraft") {
     const extra = parseHexQuery(url.searchParams.get("hexes"));
     // force=1 is ignored for aircraft. It must not skip the poll wait or the public-feed cache.
-    const body = await getAircraft(extra);
+    const rejected = considerExtras(extra, editorApproved(req), nowMs());
+    const body = { ...(await getAircraft()) };
+    if (rejected) {
+      body.untrackedReason = rejected.reason;
+      body.untrackedCount = rejected.count;
+    }
     json(res, body.ok || body.stale ? 200 : 502, body);
     return true;
   }
@@ -870,7 +936,8 @@ async function start() {
     ".map": "application/json",
   };
 
-  const server = createServer(async (req, res) => {
+  // A long hex list must still reach the handler so extras can be ignored and positions returned.
+  const server = createServer({ maxHeaderSize: 128 * 1024 }, async (req, res) => {
     try {
       if (!req.url) {
         res.writeHead(400);

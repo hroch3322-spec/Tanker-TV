@@ -89,9 +89,9 @@ function stopApp(child) {
   });
 }
 
-async function aircraft(port, hex) {
+async function aircraft(port, hex, pass) {
   const url = `http://127.0.0.1:${port}/api/aircraft?force=1&hexes=${hex}`;
-  const r = await fetch(url);
+  const r = await fetch(url, { headers: pass ? { "X-Editor-Pass": pass } : {} });
   return r.json();
 }
 
@@ -163,6 +163,7 @@ describe("aircraft feed gate", () => {
     const child = startApp({
       PORT: String(port),
       ATV_SETTINGS_FILE: settings,
+      EDITOR_PASS: "fake-editor-pass-do-not-use",
       ATV_AIRPLANES_LIVE_HEX: `http://127.0.0.1:${livePort}/v2/hex/`,
       ATV_ADSB_FI: `http://127.0.0.1:${publicPort}/fi/`,
       ATV_ADSB_LOL: `http://127.0.0.1:${publicPort}/lol/`,
@@ -183,10 +184,9 @@ describe("aircraft feed gate", () => {
     expect(publicHits.length).toBe(0);
 
     await new Promise((resolve) => setTimeout(resolve, 5200));
-    await aircraft(port, "abcdee");
+    await aircraft(port, "abcdee", "fake-editor-pass-do-not-use");
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(liveTimes.length).toBe(2);
-    expect(livePaths[1]).toContain("a10000");
     expect(livePaths[1]).toContain("abcdee");
     expect(liveTimes[1] - liveTimes[0]).toBeGreaterThanOrEqual(1100);
   }, 30000);
