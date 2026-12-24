@@ -384,6 +384,8 @@ let boardMode: "finder" | "fleet" | "tac" = "finder";
 let askEditor = false;
 let editorOk = false;
 let editorTokenMem = "";
+let editorLockShown = false;
+let lastUntrackedHtml = "";
 let sugKind: SuggestKind = "broken";
 const EDITOR_KEY = "atv_editor";
 const EDITOR_TOKEN_KEY = "atv_editor_token";
@@ -417,9 +419,24 @@ let ac: Record<string, AcRec> = {},
   timer: ReturnType<typeof setInterval> | null = null;
 let fleetPollMs = 5000;
 
+async function checkEditorSession() {
+  if (!editorUnlocked()) return;
+  try {
+    const r = await fetch("/api/suggest", { headers: editorHeaders(), cache: "no-store" });
+    if (r.status === 401) lockEditorSession();
+  } catch {
+    /* a missed check leaves the current editor screen alone */
+  }
+}
+
 function fleetTick() {
   // Tac Report freezes aircraft at open time so the list can be scrolled.
-  if (mode === "editor" || mode === "tac" || document.hidden) return;
+  if (document.hidden) return;
+  if (mode === "editor") {
+    checkEditorSession();
+    return;
+  }
+  if (mode === "tac") return;
   refresh();
 }
 
@@ -606,9 +623,26 @@ function editorHeaders(): Record<string, string> {
   return { "X-Editor-Token": token };
 }
 
+function renderTrackWarn() {
+  const track = $("trackWarn");
+  if (!track) return;
+  const lock = editorLockShown
+    ? `<div class="stalewarn" id="editorLockNote">${EDITOR_LOCK_MSG} <button type="button" id="editorLockDismiss">Dismiss</button></div>`
+    : "";
+  track.innerHTML = lock + lastUntrackedHtml;
+  const dismiss = document.getElementById("editorLockDismiss");
+  if (dismiss) {
+    dismiss.onclick = () => {
+      editorLockShown = false;
+      renderTrackWarn();
+    };
+  }
+}
+
 function lockEditorSession() {
   editorOk = false;
   editorTokenMem = "";
+  editorLockShown = true;
   try {
     sessionStorage.removeItem(EDITOR_KEY);
     sessionStorage.removeItem(EDITOR_TOKEN_KEY);
@@ -616,8 +650,8 @@ function lockEditorSession() {
   } catch {
     /* the lock still applies for this view */
   }
-  const warn = $("trackWarn");
-  if (warn) warn.innerHTML = `<div class="stalewarn">${EDITOR_LOCK_MSG}</div>`;
+  renderTrackWarn();
+  if (mode === "editor") showEditorGate();
 }
 
 function trackingWarning(reason: string | undefined, count: number): string {
@@ -739,8 +773,8 @@ async function refresh() {
   else if (a.ok && a.stale)
     msg +=
       `<div class="stalewarn">ADS-B providers are failing; showing last good snapshot${acSource ? " from " + esc(acSource) : ""} (${fmtAge(a.ageSec)} old). Treat positions as delayed.</div>`;
-  const track = $("trackWarn");
-  if (track) track.innerHTML = a.ok ? trackingWarning(a.untrackedReason, a.untrackedCount) : "";
+  lastUntrackedHtml = a.ok ? trackingWarning(a.untrackedReason, a.untrackedCount) : "";
+  renderTrackWarn();
   if (!f.ok && !fires.length)
     msg +=
       '<div class="err">NIFC fire feed unreachable — fire attachment can’t be inferred until it loads. Base ranking from a pasted coordinate still works.</div>';
@@ -2935,6 +2969,7 @@ function enterEditor() {
   setModeUI();
   if (map) map.closePopup();
   render();
+  startFleetPoll();
 }
 
 function setSuggestKind(kind: SuggestKind) {
@@ -3333,6 +3368,8 @@ function bind() {
       return;
     }
     editorOk = true;
+    editorLockShown = false;
+    renderTrackWarn();
     try {
       sessionStorage.setItem(EDITOR_KEY, "1");
       sessionStorage.setItem(EDITOR_TOKEN_KEY, editorTokenMem);
