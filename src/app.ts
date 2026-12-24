@@ -30,6 +30,7 @@ import {
   aktpClears,
   assessLeadMatch,
   leadDuty,
+  tankerAvailableForEte,
   typicalLeadSpeed,
   leadOnSceneNow,
   leadTimingTone,
@@ -1838,8 +1839,7 @@ function supervisionWhere(st: FleetState): { lat: number; lon: number; where: st
 function tankerListedAsAvailable(fl: Tail): boolean {
   const st = fleetStates().find((row) => row.fl.id === fl.id);
   const tz = st ? leadTimeZone(st) : null;
-  if (!tz) return leadDuty(fl, new Date(), tz) !== "off";
-  return leadDuty(fl, new Date(), tz) !== "off";
+  return tankerAvailableForEte(fl, new Date(), tz);
 }
 
 function supervisionFixes(): SupFix[] {

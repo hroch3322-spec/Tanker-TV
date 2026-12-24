@@ -115,6 +115,29 @@ export function leadLeftOutOfMatching(fl: Pick<Tail, "leadMatch">): boolean {
   return fl.leadMatch === false;
 }
 
+const DUTY_ZONES = [
+  "America/New_York",
+  "America/Chicago",
+  "America/Denver",
+  "America/Phoenix",
+  "America/Los_Angeles",
+  "America/Anchorage",
+  "Pacific/Honolulu",
+];
+
+/**
+ * True only when the tanker is not known to be on a day off or off MAP.
+ * With no time zone, hide the tanker if any US zone used by this tool would call it off.
+ */
+export function tankerAvailableForEte(
+  fl: Pick<Tail, "mp" | "do" | "staff7">,
+  when: Date,
+  tz: string | null | undefined,
+): boolean {
+  if (tz) return leadDuty(fl, when, tz) !== "off";
+  return !DUTY_ZONES.some((zone) => leadDuty(fl, when, zone) === "off");
+}
+
 export function leadCanBeTracked(fl: Pick<Tail, "r" | "h">): boolean {
   return !!(fl.r || "").trim() && /^[0-9a-f]{6}$/i.test(fl.h || "");
 }

@@ -10,6 +10,7 @@ import {
   leadOnSceneNow,
   leadTimingTone,
   rankLeadAsm,
+  tankerAvailableForEte,
   typicalLeadSpeed,
   type LeadFix,
   type LeadSight,
@@ -140,6 +141,14 @@ describe("lead timing", () => {
     expect(leadOnSceneNow({ lat: 40.05, lon: -105, airborne: false, ageSec: 60 }, fireLa, fireLo, false)).toBe(false);
     expect(leadOnSceneNow({ lat: 40.05, lon: -105, airborne: true, ageSec: 60 }, fireLa, fireLo, true)).toBe(false);
     expect(leadOnSceneNow({ lat: 40.4, lon: -105, airborne: true, ageSec: 60 }, fireLa, fireLo, false)).toBe(false);
+  });
+});
+
+describe("ETE availability", () => {
+  it("does not list a tanker that is off MAP in every zone when its own zone is unknown", () => {
+    const tanker = { mp: [["2026-06-01", "2026-06-30"]] as [string, string][], do: ["2026-07-16"] };
+    expect(tankerAvailableForEte(tanker, when, null)).toBe(false);
+    expect(tankerAvailableForEte({ mp: [["2026-06-01", "2026-10-01"]], do: [] }, when, "America/Denver")).toBe(true);
   });
 });
 
