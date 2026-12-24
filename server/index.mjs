@@ -196,8 +196,10 @@ const acState = {
   payload: null,
   source: null,
   lastError: null,
-  /** True after a feed request fails, until a later request succeeds. */
-  feedFailed: false,
+  /** airplanes.live failed and has not succeeded since. */
+  liveFailed: false,
+  /** Both public feeds failed and neither has succeeded since. */
+  publicFailed: false,
 };
 let aircraftInflight = null;
 let airplanesNextTry = 0;
@@ -292,13 +294,28 @@ function packAircraft(settings, extra) {
   };
 }
 
+function publicAnswerFresh(now) {
+  return (
+    !!acState.payload &&
+    acState.source !== "api.airplanes.live" &&
+    !acState.publicFailed &&
+    now - acState.at < AC_FRESH_MS
+  );
+}
+
 function heldAircraft(settings) {
   if (!acState.payload) return null;
-  if (nowMs() - acState.at >= AC_STALE_MS) return null;
+  const now = nowMs();
+  if (now - acState.at >= AC_STALE_MS) return null;
+  const fresh = publicAnswerFresh(now) || (
+    !acState.liveFailed &&
+    acState.source === "api.airplanes.live" &&
+    now - acState.at < settings.pollMs
+  );
   return packAircraft(settings, {
     cached: true,
-    stale: acState.feedFailed,
-    lastError: acState.feedFailed ? acState.lastError : undefined,
+    stale: !fresh,
+    lastError: fresh ? undefined : acState.lastError,
   });
 }
 
@@ -310,7 +327,7 @@ async function loadAircraft() {
 
   if (settings.configured) {
     const liveFresh =
-      !acState.feedFailed &&
+      !acState.liveFailed &&
       acState.source === "api.airplanes.live" &&
       acState.payload &&
       now - acState.at < settings.pollMs;
@@ -323,38 +340,38 @@ async function loadAircraft() {
         acState.payload = j;
         acState.source = "api.airplanes.live";
         acState.lastError = null;
-        acState.feedFailed = false;
+        acState.liveFailed = false;
+        acState.publicFailed = false;
         return packAircraft(settings, { cached: false, ageSec: 0, stale: false });
       } catch (e) {
-        acState.feedFailed = true;
+        acState.liveFailed = true;
         errors.push(`api.airplanes.live: ${redactSecret(e.name === "AbortError" ? "timeout" : e.message, settings.key)}`);
       }
-    } else {
-      const held = heldAircraft(settings);
-      if (held) return held;
+    } else if (publicAnswerFresh(now)) {
+      // airplanes.live can be down while a public answer is still inside its 30-second cache.
+      return packAircraft(settings, { cached: true, stale: false });
     }
   }
 
-  if (
-    !acState.feedFailed &&
-    acState.payload &&
-    acState.source !== "api.airplanes.live" &&
-    now - acState.at < AC_FRESH_MS
-  ) {
+  if (publicAnswerFresh(now)) {
     return packAircraft(settings, { cached: true, stale: false });
   }
 
+  let publicAttempted = false;
   for (const base of ADSB_PROVIDERS) {
     const host = new URL(base).hostname;
-    const skip = adsbSkipUntil.get(host) || 0;
+    // Key the wait by the feed address. Two test feeds can share one hostname.
+    const skip = adsbSkipUntil.get(base) || 0;
     if (now < skip) {
-      errors.push(`${host}: rate limited`);
+      errors.push(`${host}: waiting to retry`);
       continue;
     }
+    publicAttempted = true;
     try {
       const r = await fetchTO(base + hexQuery(), 8000);
       if (r.status === 429) {
-        adsbSkipUntil.set(host, Date.now() + retryAfterMs(r));
+        const wait = Math.max(AC_FRESH_MS, retryAfterMs(r));
+        adsbSkipUntil.set(base, nowMs() + wait);
         throw new Error("HTTP 429");
       }
       if (!r.ok) throw new Error("HTTP " + r.status);
@@ -364,13 +381,14 @@ async function loadAircraft() {
       acState.payload = j;
       acState.source = host;
       acState.lastError = errors.length ? errors.join("; ") : null;
-      acState.feedFailed = false;
+      acState.publicFailed = false;
       return packAircraft(settings, { cached: false, ageSec: 0, stale: false });
     } catch (e) {
+      adsbSkipUntil.set(base, nowMs() + AC_FRESH_MS);
       errors.push(`${host}: ${e.name === "AbortError" ? "timeout" : e.message}`);
     }
   }
-  acState.feedFailed = true;
+  if (publicAttempted) acState.publicFailed = true;
   acState.lastError = errors.join("; ");
   const held = heldAircraft(settings);
   if (held) return held;
