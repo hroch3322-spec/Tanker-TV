@@ -1,5 +1,5 @@
 import type { Base, Tail } from "../types";
-import { ETE_MODELS } from "./ete";
+import { eteModelFor } from "./ete";
 import { hasHex, isTanker, kindOf } from "./fleetFilter";
 import { hexForNNumber } from "./nnumberHex";
 
@@ -82,7 +82,7 @@ export function selfTest(B: Base[], F: Tail[]): string[] {
     }
     if (!isFinite(f.g)) fail.push(`${id}: non-numeric tank capacity`);
     if (isTanker(f) && !(f.g > 0)) fail.push(`${id}: tanker missing tank capacity`);
-    if (isTanker(f) && !ETE_MODELS.some((m) => m.match && m.match.test(f.t)))
+    if (isTanker(f) && !eteModelFor(f.t))
       fail.push(`${id}: type "${f.t}" has no ETE speed entry`);
     if (f.mp) {
       for (const pair of f.mp) {

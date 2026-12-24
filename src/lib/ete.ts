@@ -4,19 +4,21 @@ export const ETE_MODELS: EteModel[] = [
   {
     k: "md87",
     n: "MD-87",
-    match: /MD-87/,
+    // FAA lists this airplane as DC-9-87. The lookup feed writes DC-9 87.
+    match: /MD-?87|DC-?9[\s-]*87/i,
     fire: 370,
     repo: 420,
     sym: "‡",
     note: "Loaded speed set to 370 kt by the user; the 2026 Standards list around 320 kt.",
   },
-  { k: "bae", n: "BAe-146", match: /BAe ?146/, fire: 340, repo: 380 },
-  { k: "rj85", n: "RJ85", match: /RJ85/, fire: 340, repo: 380 },
-  { k: "c130", n: "C-130", match: /C-130/, fire: 300, repo: 360 },
+  // 146-200 / SERIES 200, but not an RJ85, which the FAA writes as 146-RJ85.
+  { k: "bae", n: "BAe-146", match: /(?<!RJ)(?:BAE\s*146|146[\s-]*(?:SERIES[\s-]*)?200)/i, fire: 340, repo: 380 },
+  { k: "rj85", n: "RJ85", match: /RJ-?85/i, fire: 340, repo: 380 },
+  { k: "c130", n: "C-130", match: /(?:HC|EC|C)-?130/i, fire: 300, repo: 360 },
   {
     k: "s2t",
     n: "S-2T",
-    match: /S-2T/,
+    match: /S-?2(?:[A-Z0-9]+)?|TRACKER/i,
     fire: 210,
     repo: 240,
     note: "CAL FIRE Tracker speeds; not listed in the FS 2026 Standards table used for the jet tankers.",
@@ -33,13 +35,13 @@ export const ETE_MODELS: EteModel[] = [
   {
     k: "q400",
     n: "Q-400AT",
-    match: /DHC-8-400/,
+    match: /DHC-?8[\s-]*40\d|Q-?400/i,
     fire: 300,
     repo: 340,
     sym: "§",
     note: "Loaded 300 kt and unloaded 340 kt set by the user; the 2026 Standards list around 365 kt (single value).",
   },
-  { k: "dc10", n: "DC-10", match: /DC-10/, fire: 380, repo: 480, needs: "v" },
+  { k: "dc10", n: "DC-10", match: /DC-?10/i, fire: 380, repo: 480, needs: "v" },
   {
     k: "maffs",
     n: "C-130 MAFFS",
@@ -54,6 +56,17 @@ export const ETE_MODELS: EteModel[] = [
 
 export const ETE_SRC = "FS Standards for Airtanker Operations, 2026";
 export const ETE_ALLOW_MIN = 10;
+
+/** True when this make-and-model string belongs on that ETE row. */
+export function eteModelMatches(model: EteModel, type: string | null | undefined): boolean {
+  if (!model.match) return false;
+  return model.match.test(String(type || ""));
+}
+
+/** ETE row for this make and model, including FAA and lookup names. */
+export function eteModelFor(type: string | null | undefined): EteModel | undefined {
+  return ETE_MODELS.find((model) => eteModelMatches(model, type));
+}
 
 /** Blank or an old startup of 0 means the standard 10 minutes. Any other saved number is kept. */
 export function delayMinutes(fl: { delay?: number; su?: number }): number {

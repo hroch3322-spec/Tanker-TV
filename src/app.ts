@@ -22,7 +22,7 @@ import {
   westLon,
 } from "./lib/roster";
 import { arrivesInSunsetSupervision, closestSupervision, SUNSET_SUPERVISION_MSG, supervisionEtaMin, supervisionKind, type SupFix } from "./lib/aerial";
-import { delayIsStandard, delayMinutes, ETE_ALLOW_MIN, ETE_MODELS, ETE_SRC } from "./lib/ete";
+import { delayIsStandard, delayMinutes, eteModelFor, eteModelMatches, ETE_ALLOW_MIN, ETE_MODELS, ETE_SRC } from "./lib/ete";
 import {
   HOLD_TEXT,
   LEAD_LABEL,
@@ -1720,9 +1720,9 @@ function eteHTML(b: Base, d: number) {
   const rows = ETE_MODELS.map((m) => {
     const spd = repo ? (m.repo ?? m.fire) : m.fire;
     const min = (d / spd) * 60 + ETE_ALLOW_MIN;
-    const ships = m.match ? F.filter((f) => m.match!.test(f.t) && tankerListedAsAvailable(f)) : [];
+    const ships = m.match ? F.filter((f) => eteModelMatches(m, f.t) && tankerListedAsAvailable(f)) : [];
     const gal = m.gal || (ships.length ? Math.max(...ships.map((f) => f.g)) : 0);
-    const here = m.match ? ramp.filter((s) => m.match!.test(s.fl.t)).map((s) => s.fl.id) : [];
+    const here = m.match ? ramp.filter((s) => eteModelMatches(m, s.fl.t)).map((s) => s.fl.id) : [];
     let na = "";
     if (m.needs === "v" && !b.v) na = "Base not VLAT-rated";
     if (m.needs === "m" && !b.m) na = "Not a MAFFS base";
@@ -3009,7 +3009,7 @@ function paintCruiseNote() {
   if (!note) return;
   const typed = fieldVal("spd").trim();
   const typical = typicalCruiseKt(fieldVal("t")) ?? cruiseTas(shapeNow());
-  const ete = ETE_MODELS.find((model) => model.match && model.match.test(fieldVal("t")));
+  const ete = eteModelFor(fieldVal("t"));
   if (typed && typical != null && typed === String(typical)) note.textContent = "typical";
   else if (typed) note.textContent = "entered by editor";
   else if (typical != null) note.textContent = "typical";
@@ -3066,7 +3066,7 @@ async function lookupReg() {
     }
     const spdEl = document.querySelector('#edForm [data-f="spd"]') as HTMLInputElement | null;
     if (fill.spd == null) {
-      const ete = ETE_MODELS.find((model) => model.match && (model.match.test(fill.label) || model.match.test(fieldVal("t"))));
+      const ete = eteModelFor(fill.label) || eteModelFor(fieldVal("t"));
       const miss = ete ? `Uses ${ete.fire} loaded / ${ete.repo == null ? "no unloaded speed" : ete.repo + " unloaded"}` : "Model not recognized. Speed left blank.";
       note = note ? note + " " + miss : miss;
     }
