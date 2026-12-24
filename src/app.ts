@@ -1947,7 +1947,9 @@ function sunsetSupervisionHTML(boxKey: string): string {
     })
     .sort((a, b) => (a.eta ?? Number.POSITIVE_INFINITY) - (b.eta ?? Number.POSITIVE_INFINITY) || a.dist - b.dist);
   const open = supervisionListOpen.has(boxKey);
-  const shown = open ? scored : scored.filter((row) => row.eta != null).slice(0, 5);
+  const usable = scored.filter((row) => row.eta != null);
+  const shown = open ? usable : usable.slice(0, 5);
+  const shownIds = new Set(shown.map((row) => row.fix.id));
   const rows = shown
     .map((r) => {
       const delay = r.fix.airborne ? "no delay" : r.fix.launchMin == null ? "delay unknown" : r.fix.launchMin + " min delay";
@@ -1957,6 +1959,7 @@ function sunsetSupervisionHTML(boxKey: string): string {
     .join("");
   const unused = open
     ? supervisionUnused()
+        .filter((line) => !shownIds.has(line.split(":")[0]))
         .map((line) => `<div class="leadamber">${esc(line)}</div>`)
         .join("")
     : "";
@@ -2114,17 +2117,9 @@ function leadRowPanel(modelKey: string, ships: Tail[], distanceNm: number, model
 }
 
 function leadTimingResult(need: LeadNeed, tankerMin: number, ranked: { fix: LeadFix; eta: number }[]): string {
-  if (!ranked.length) {
-    const reasons = leadMatchNotes();
-    const list = reasons.length ? reasons : ["no lead has a usable time"];
-    return `<div class="leadamber">${esc(LEAD_UNKNOWN_TEXT)}</div>${list.map((line) => `<div class="leadamber">${esc(line)}</div>`).join("")}`;
-  }
+  if (!ranked.length) return `<div class="leadamber">${esc(LEAD_UNKNOWN_TEXT)}</div>`;
   const best = earliestQualifiedLead(ranked);
-  if (!best) {
-    const reasons = leadMatchNotes();
-    const list = reasons.length ? reasons : ["no lead has a usable time"];
-    return `<div class="leadamber">${esc(LEAD_UNKNOWN_TEXT)}</div>${list.map((line) => `<div class="leadamber">${esc(line)}</div>`).join("")}`;
-  }
+  if (!best) return `<div class="leadamber">${esc(LEAD_UNKNOWN_TEXT)}</div>`;
   const tone = leadTimingTone(best.eta, tankerMin);
   if (tone === "hold") {
     const gap = best.eta - tankerMin;
@@ -2133,8 +2128,7 @@ function leadTimingResult(need: LeadNeed, tankerMin: number, ranked: { fix: Lead
   }
   if (tone === "amber" || best.fix.canGreen === false || acStale) {
     if (tone === "amber" && best.fix.canGreen !== false && !acStale) return `<div class="leadamber">${esc(LEAD_AMBER_TEXT)}</div>`;
-    const reasons = leadMatchNotes();
-    return `<div class="leadamber">${esc(LEAD_UNKNOWN_TEXT)}</div>${reasons.map((line) => `<div class="leadamber">${esc(line)}</div>`).join("")}`;
+    return `<div class="leadamber">${esc(LEAD_UNKNOWN_TEXT)}</div>`;
   }
   return `<div class="leadok">${esc(LEAD_GREEN_TEXT)}</div>`;
 }
@@ -2167,9 +2161,11 @@ function leadAsmPanel(need: LeadNeed, tankerMin: number, boxKey: string, legs: {
     : leadTimingResult(need, tankerMin, ranked);
   const best = earliestQualifiedLead(ranked);
   const open = leadListOpen.has(boxKey);
-  const soonest = ranked.filter((row) => row.eta != null).slice(0, 5);
-  const shown = [...soonest];
-  if (best && !shown.some((row) => row.fix.id === best.fix.id)) shown.push(best);
+  const usable = ranked.filter((row) => row.eta != null);
+  const soonest = usable.slice(0, 5);
+  const shown = open ? usable : [...soonest];
+  if (!open && best && !shown.some((row) => row.fix.id === best.fix.id)) shown.push(best);
+  const shownIds = new Set(shown.map((row) => row.fix.id));
   const rows = shown
     .map((r) => {
       const delay = r.fix.airborne ? "no delay" : (r.fix.launchMin ?? 0) + " min delay";
@@ -2178,6 +2174,7 @@ function leadAsmPanel(need: LeadNeed, tankerMin: number, boxKey: string, legs: {
     .join("");
   const unused = open
     ? leadMatchNotes()
+        .filter((line) => !shownIds.has(line.split(":")[0]))
         .map((line) => `<div class="leadamber">${esc(line)}</div>`)
         .join("")
     : "";
