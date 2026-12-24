@@ -56,6 +56,29 @@ describe("airplanes.live settings", () => {
     const s = loadAircraftSettings(settingsFile({ airplanesLiveKey: SECRET + "\n" }));
     expect(s.configured).toBe(false);
   });
+
+  it("prefers environment variables and keeps the local file as backup", () => {
+    const path = settingsFile({
+      airplanesLiveKey: "file-key-do-not-log",
+      airplanesLiveHeader: "auth",
+      aircraftPollSeconds: 8,
+    });
+    const fromEnv = loadAircraftSettings(path, {
+      AIRPLANES_LIVE_KEY: SECRET,
+      AIRPLANES_LIVE_HEADER: "X-API-Key",
+      AIRCRAFT_POLL_SECONDS: "5",
+    });
+    expect(fromEnv.key).toBe(SECRET);
+    expect(fromEnv.header).toBe("X-API-Key");
+    expect(fromEnv.pollMs).toBe(5000);
+
+    const fromFile = loadAircraftSettings(path, {});
+    expect(fromFile.key).toBe("file-key-do-not-log");
+    expect(fromFile.pollMs).toBe(8000);
+
+    const tooFast = loadAircraftSettings(path, { AIRCRAFT_POLL_SECONDS: "0" });
+    expect(tooFast.pollMs).toBe(1000);
+  });
 });
 
 describe("hex list helpers", () => {

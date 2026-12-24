@@ -43,7 +43,23 @@ export function parseHexQuery(raw) {
   return normalizeHexList(String(raw).split(/[\s,]+/));
 }
 
-export function loadAircraftSettings(path = SETTINGS_PATH) {
+function cleanKey(value) {
+  if (typeof value !== "string" || /[\r\n]/.test(value)) return "";
+  return value.trim();
+}
+
+function cleanHeader(value) {
+  const headerIn = typeof value === "string" ? value.trim() : "";
+  return HEADER_NAME.test(headerIn) ? headerIn : "";
+}
+
+function pollSeconds(value, fallback) {
+  const seconds = Number(value);
+  if (!Number.isFinite(seconds)) return fallback;
+  return Math.min(300, Math.max(1, Math.round(seconds)));
+}
+
+export function loadAircraftSettings(path = SETTINGS_PATH, env = process.env) {
   let raw = {};
   if (existsSync(path)) {
     try {
@@ -52,13 +68,14 @@ export function loadAircraftSettings(path = SETTINGS_PATH) {
       raw = {};
     }
   }
-  const headerIn = typeof raw.airplanesLiveHeader === "string" ? raw.airplanesLiveHeader.trim() : "";
-  const header = HEADER_NAME.test(headerIn) ? headerIn : "auth";
-  let seconds = Number(raw.aircraftPollSeconds);
-  if (!Number.isFinite(seconds)) seconds = 5;
-  seconds = Math.min(300, Math.max(1, Math.round(seconds)));
-  const keyIn = typeof raw.airplanesLiveKey === "string" ? raw.airplanesLiveKey : "";
-  const key = /[\r\n]/.test(keyIn) ? "" : keyIn.trim();
+  const fileKey = cleanKey(raw.airplanesLiveKey);
+  const envKey = cleanKey(env.AIRPLANES_LIVE_KEY);
+  const key = envKey || fileKey;
+  const header = cleanHeader(env.AIRPLANES_LIVE_HEADER) || cleanHeader(raw.airplanesLiveHeader) || "auth";
+  const fileSeconds = pollSeconds(raw.aircraftPollSeconds, 5);
+  const seconds = env.AIRCRAFT_POLL_SECONDS == null || env.AIRCRAFT_POLL_SECONDS === ""
+    ? fileSeconds
+    : pollSeconds(env.AIRCRAFT_POLL_SECONDS, fileSeconds);
   return {
     key,
     header,
