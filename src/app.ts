@@ -61,8 +61,8 @@ import { advanceDwell, positionAgeWithSnapshot, positionIsNewer, positionTimeMs 
 import { selfTest } from "./lib/selftest";
 import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
-import { HOUSE_CLOSED, HOUSE_OPEN, baseHouseColor, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote } from "./lib/mapdates";
-import { cleanDaysOff, daysOffOutsideMap, daysOffToSave, patternDaysOff, sameDaysOff } from "./lib/daysOff";
+import { HOUSE_CLOSED, HOUSE_OPEN, baseHouseColor, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "./lib/mapdates";
+import { cleanDaysOff, daysOffOutsideMap, daysOffToSave, likelyOldDaysOffDamage, patternDaysOff, sameDaysOff } from "./lib/daysOff";
 import { cruiseTas } from "./lib/cruise";
 import { registryFill } from "./lib/registry";
 import { keyFor, shapeChoices, shapeKey, svg } from "./lib/silhouettes";
@@ -2419,7 +2419,31 @@ function readBase(keepEmpty = false): { base: Base } | { error: string } {
 let edOffDates = new Set<string>();
 let edStaff7 = false;
 let edCalMonth = "2026-06";
-const daysOffChoiceKept = new Set<string>();
+const DAYS_OFF_KEPT_KEY = "atv_days_off_kept";
+const daysOffChoiceKept = new Set<string>(readDaysOffKept());
+let daysOffReviewOpen = false;
+let daysOffUndo: { id: string; do?: string[]; staff7?: boolean } | null = null;
+
+function readDaysOffKept(): string[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DAYS_OFF_KEPT_KEY) || "[]") as unknown;
+    return Array.isArray(raw) ? raw.filter((id) => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberDaysOffKept() {
+  localStorage.setItem(DAYS_OFF_KEPT_KEY, JSON.stringify([...daysOffChoiceKept]));
+}
+
+function damagedDaysOff() {
+  return F.filter((tail) => {
+    const bundled = BUNDLED_F.find((item) => item.id === tail.id);
+    if (!bundled || daysOffChoiceKept.has(tail.id)) return false;
+    return likelyOldDaysOffDamage(tail, bundled, daysOffFromWeekdays, weekdaysIn);
+  });
+}
 
 function paintDaysOffWarn() {
   const warn = document.getElementById("edOffWarn");
@@ -2436,26 +2460,43 @@ function paintDaysOffWarn() {
 }
 
 function daysOffReviewHTML(): string {
-  return F.flatMap((tail) => {
-    const bundled = BUNDLED_F.find((item) => item.id === tail.id);
-    if (!bundled || daysOffChoiceKept.has(tail.id) || sameDaysOff(tail, bundled)) return [];
-    const savedLabel = tail.staff7 ? "7 day staffing" : cleanDaysOff(tail.do).join(", ") || "Days off not entered";
-    const mainLabel = bundled.staff7 ? "7 day staffing" : cleanDaysOff(bundled.do).join(", ") || "Days off not entered";
-    return [`<div class="stalewarn">${esc(tail.id)} saved days off differ from the main roster.
-      <button type="button" data-days-id="${esc(tail.id)}" data-days-choice="saved">Keep saved</button>
-      <button type="button" data-days-id="${esc(tail.id)}" data-days-choice="main">Use main roster</button>
-      <div class="ednote">Saved: ${esc(savedLabel)}</div>
-      <div class="ednote">Main roster: ${esc(mainLabel)}</div>
-    </div>`];
-  }).join("");
+  if (mode !== "editor") return "";
+  const damaged = damagedDaysOff();
+  const undo = daysOffUndo
+    ? `<div class="stalewarn">Main roster days off were applied to ${esc(daysOffUndo.id)}. <button type="button" data-days-undo>Undo</button></div>`
+    : "";
+  if (!damaged.length) return undo;
+  const line = `<div class="stalewarn"><button type="button" data-days-review>${damaged.length} aircraft may have damaged days off. Review.</button></div>`;
+  if (!daysOffReviewOpen) return undo + line;
+  const list = damaged
+    .map((tail) => {
+      const bundled = BUNDLED_F.find((item) => item.id === tail.id);
+      const savedLabel = cleanDaysOff(tail.do).join(", ") || "Days off not entered";
+      const mainLabel = bundled?.staff7 ? "7 day staffing" : cleanDaysOff(bundled?.do).join(", ") || "Days off not entered";
+      return `<div class="stalewarn">${esc(tail.id)}
+        <button type="button" data-days-id="${esc(tail.id)}" data-days-choice="saved">Keep saved</button>
+        <button type="button" data-days-id="${esc(tail.id)}" data-days-choice="main">Use main roster</button>
+        <div class="ednote">Saved: ${esc(savedLabel)}</div>
+        <div class="ednote">Main roster: ${esc(mainLabel)}</div>
+      </div>`;
+    })
+    .join("");
+  return undo + line + list;
 }
 
 function applyDaysOffChoice(id: string, choice: string) {
   const tail = F.find((item) => item.id === id);
   const bundled = BUNDLED_F.find((item) => item.id === id);
   if (!tail || !bundled) return;
-  if (choice === "saved") daysOffChoiceKept.add(id);
+  if (choice === "saved") {
+    daysOffChoiceKept.add(id);
+    rememberDaysOffKept();
+  }
   if (choice === "main") {
+    const lost = cleanDaysOff(tail.do).filter((day) => !cleanDaysOff(bundled.do).includes(day));
+    const lostText = lost.length ? lost.join(", ") : "the saved days-off choice";
+    if (!window.confirm(`Use the main roster for ${id}? This replaces the saved days off. Lost: ${lostText}`)) return;
+    daysOffUndo = { id, do: tail.do ? [...tail.do] : undefined, staff7: tail.staff7 };
     if (bundled.do) tail.do = [...bundled.do];
     else delete tail.do;
     if (bundled.staff7) tail.staff7 = true;
@@ -2463,6 +2504,20 @@ function applyDaysOffChoice(id: string, choice: string) {
     persistRoster();
   }
   if (edDraft && (edDraft as Tail).id === id) loadDaysOffEditor(tail);
+  render();
+}
+
+function undoDaysOffChoice() {
+  if (!daysOffUndo) return;
+  const tail = F.find((item) => item.id === daysOffUndo?.id);
+  if (!tail) return;
+  if (daysOffUndo.do) tail.do = [...daysOffUndo.do];
+  else delete tail.do;
+  if (daysOffUndo.staff7) tail.staff7 = true;
+  else delete tail.staff7;
+  daysOffUndo = null;
+  persistRoster();
+  if (edDraft && (edDraft as Tail).id === tail.id) loadDaysOffEditor(tail);
   render();
 }
 
@@ -3571,7 +3626,17 @@ function bind() {
     render();
   };
   $("daysOffReview").addEventListener("click", (e) => {
-    const choice = (e.target as HTMLElement).closest("[data-days-choice]") as HTMLElement | null;
+    const target = e.target as HTMLElement;
+    if (target.closest("[data-days-review]")) {
+      daysOffReviewOpen = !daysOffReviewOpen;
+      render();
+      return;
+    }
+    if (target.closest("[data-days-undo]")) {
+      undoDaysOffChoice();
+      return;
+    }
+    const choice = target.closest("[data-days-choice]") as HTMLElement | null;
     if (choice?.dataset.daysId && choice.dataset.daysChoice) applyDaysOffChoice(choice.dataset.daysId, choice.dataset.daysChoice);
   });
   $("edQ").addEventListener("input", () => {

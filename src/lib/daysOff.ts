@@ -43,3 +43,21 @@ export function sameDaysOff(a: { do?: string[]; staff7?: boolean }, b: { do?: st
   if (!!a.staff7 !== !!b.staff7) return false;
   return cleanDaysOff(a.do).join(",") === cleanDaysOff(b.do).join(",");
 }
+
+/**
+ * Old weekday editor saved every matching weekday inside the MAP.
+ * A later calendar edit is not treated as that damage.
+ */
+export function likelyOldDaysOffDamage(
+  saved: { do?: string[]; staff7?: boolean },
+  bundled: { do?: string[]; mp?: [string, string][] },
+  expand: (weekdays: number[], ranges: [string, string][]) => string[],
+  weekdaysOf: (dates: string[]) => number[],
+): boolean {
+  if (saved.staff7 || sameDaysOff(saved, bundled)) return false;
+  const savedDates = cleanDaysOff(saved.do);
+  if (!savedDates.length) return false;
+  const expanded = cleanDaysOff(expand(weekdaysOf(bundled.do || []), bundled.mp || []));
+  if (!expanded.length || expanded.join(",") === cleanDaysOff(bundled.do).join(",")) return false;
+  return savedDates.join(",") === expanded.join(",");
+}
