@@ -1768,7 +1768,7 @@ function eteHTML(b: Base, d: number) {
       <div class="tm">${fmtETE(r.min)}<small>${tmSmall}</small></div>
       ${legLine}
       <div class="sub2">${r.gal ? r.gal.toLocaleString() + " gal · " : ""}${who}${r.na ? ` · <span class="eteflag">${r.na}</span>` : r.light ? " · " + r.light : ""}${r.na ? "" : customDelayHTML(r.ships, d, r.spd)}</div>
-      ${r.na ? "" : leadRowPanel(r.m.k, r.ships, r.min, b.c + ":" + r.m.k)}
+      ${r.na ? "" : leadRowPanel(r.m.k, r.ships, d, r.spd, b.c + ":" + r.m.k)}
       ${r.sunset ? supHTML : ""}
     </div>`;
   }
@@ -2094,16 +2094,23 @@ function leadMatchNotes(): string[] {
   return lines;
 }
 
-function leadRowPanel(modelKey: string, ships: Tail[], tankerMin: number, boxKey: string): string {
-  if (modelKey === "dc10") return leadAsmPanel("vlat", tankerMin, boxKey);
-  if (modelKey === "maffs") return leadAsmPanel("maffs", tankerMin, boxKey);
+function tankerLegMin(tail: Tail, distanceNm: number, modelSpd: number): number {
+  const spd = tail.spd != null && tail.spd > 0 ? tail.spd : modelSpd;
+  return (distanceNm / spd) * 60 + delayMinutes(tail);
+}
+
+function leadRowPanel(modelKey: string, ships: Tail[], distanceNm: number, modelSpd: number, boxKey: string): string {
+  const legs = ships.map((tail) => ({ id: tail.id, min: tankerLegMin(tail, distanceNm, modelSpd) }));
+  const earliest = legs.length ? Math.min(...legs.map((leg) => leg.min)) : (distanceNm / modelSpd) * 60 + ETE_ALLOW_MIN;
+  if (modelKey === "dc10") return leadAsmPanel("vlat", earliest, boxKey, legs);
+  if (modelKey === "maffs") return leadAsmPanel("maffs", earliest, boxKey, legs);
   const needs = ships.map(leadNeed).filter((n): n is LeadNeed => n != null);
   if (!needs.length) {
     if (ships.some(aktpClears)) return `<div class="leadnote">Non-IA PIC with AKTP on board — Lead/ASM not required</div>`;
     return "";
   }
   const need = needs.includes("vlat") ? "vlat" : needs.includes("maffs") ? "maffs" : "nia";
-  return leadAsmPanel(need, tankerMin, boxKey);
+  return leadAsmPanel(need, earliest, boxKey, legs);
 }
 
 function leadTimingResult(need: LeadNeed, tankerMin: number, ranked: { fix: LeadFix; eta: number }[]): string {
@@ -2150,11 +2157,14 @@ function leadTypeLabel(id: string): string {
   return tail && leadRole(tail) === "asm" ? "ASM" : "Lead";
 }
 
-function leadAsmPanel(need: LeadNeed, tankerMin: number, boxKey: string): string {
+function leadAsmPanel(need: LeadNeed, tankerMin: number, boxKey: string, legs: { id: string; min: number }[] = []): string {
   if (!fire) return "";
   const fixes = leadFixes();
   const { ranked } = rankLeadAsm(fixes, fire[0], fire[1]);
-  const result = leadTimingResult(need, tankerMin, ranked);
+  const differ = legs.some((leg) => Math.abs(leg.min - legs[0].min) > 0.05);
+  const result = differ
+    ? legs.map((leg) => `<div class="leadrow">${esc(leg.id)}</div>${leadTimingResult(need, leg.min, ranked)}`).join("")
+    : leadTimingResult(need, tankerMin, ranked);
   const best = earliestQualifiedLead(ranked);
   const open = leadListOpen.has(boxKey);
   const soonest = ranked.filter((row) => row.eta != null).slice(0, 5);
