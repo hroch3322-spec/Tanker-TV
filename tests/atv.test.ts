@@ -433,6 +433,7 @@ describe("lead / ASM requirement", () => {
     expect(leadEtaMin(100, leads[0])).toBeCloseTo(30, 5);
     expect(leadEtaMin(100, { ...leads[1], airborne: false, launchMin: 12 })).toBeCloseTo(100 / 180 * 60 + 12, 5);
     expect(leadEtaMin(100, { ...leads[1], airborne: true, launchMin: 12 })).toBeCloseTo(100 / 180 * 60, 5);
+    expect(leadEtaMin(100, { ...leads[1], airborne: false, launchMin: null })).toBeNull();
     expect(fmtHM(12)).toBe("0:12");
     expect(fmtHM(72)).toBe("1:12");
     expect(ranked[0].eta < ranked[1].eta).toBe(true);

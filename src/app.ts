@@ -30,6 +30,7 @@ import {
   LEAD_TIP,
   aktpClears,
   assessLeadMatch,
+  typicalLeadSpeed,
   fmtHM,
   leadNeed,
   leadRole,
@@ -1912,17 +1913,23 @@ function leadFixes(): LeadFix[] {
       { feedStale: acStale, selectedFire },
     );
     if (!match.kept || !match.usePosition || lat == null || lon == null) continue;
+    const speed = typicalLeadSpeed(st.fl);
+    const launchKnown = st.fl.su != null && Number.isFinite(st.fl.su);
+    const reasons = [...match.reasons];
+    if (!airborne && !launchKnown) reasons.push("startup time not entered");
+    if (speed?.typical) match.notes.push("typical speed");
     out.push({
       id: st.fl.id,
       base: base || "—",
       lat,
       lon,
-      spd: st.fl.spd != null && st.fl.spd > 0 ? st.fl.spd : null,
-      launchMin: st.fl.su ?? 0,
+      spd: speed ? speed.spd : null,
+      launchMin: airborne ? 0 : launchKnown ? st.fl.su! : null,
       airborne,
-      canGreen: match.canGreen,
+      canGreen: match.canGreen && (airborne || launchKnown) && !!speed,
+      speedTypical: !!speed?.typical,
       notes: match.notes,
-      reasons: match.reasons,
+      reasons,
     });
   }
   return out;
@@ -1961,6 +1968,11 @@ function leadMatchNotes(): string[] {
     );
     if (!match.listed) continue;
     const bits = [...match.notes, ...match.reasons.filter((r) => !match.notes.includes(r))];
+    const speed = typicalLeadSpeed(st.fl);
+    if (speed?.typical) bits.push("typical speed");
+    if (!speed) bits.push("speed unknown");
+    const onGround = !(st.a && st.a.alt !== "ground" && st.c.code !== "base" && st.c.code !== "gndoff");
+    if (onGround && (st.fl.su == null || !Number.isFinite(st.fl.su))) bits.push("startup time not entered");
     if (bits.length) lines.push(`${st.fl.id}: ${bits.join("; ")}`);
   }
   return lines;
@@ -1984,7 +1996,7 @@ function leadAsmPanel(need: LeadNeed, tankerMin: number): string {
   const rows = ranked
     .map(
       (r) =>
-        `<div class="leadrow"><span class="mono">${esc(r.fix.id)}</span> (${esc(r.fix.base)}) — ETA ${fmtHM(r.eta)}</div>`,
+        `<div class="leadrow"><span class="mono">${esc(r.fix.id)}</span> (${esc(r.fix.base)}) — ETA ${fmtHM(r.eta)}${r.fix.speedTypical ? " · typical speed" : ""}</div>`,
     )
     .join("");
   const amber = noSpeed
@@ -2454,7 +2466,8 @@ function readTail(keepEmpty = false): { tail: Tail } | { error: string } {
     const role = fieldVal("role");
     tail.role = role === "asm" ? "asm" : "leadplane";
     tail.spd = Number(fieldVal("spd"));
-    tail.su = Number(fieldVal("su") || "0");
+    const suRaw = fieldVal("su").trim();
+    if (suRaw) tail.su = Number(suRaw);
     if (!fieldOn("leadMatch")) tail.leadMatch = false;
   }
   if (maps.ranges.length) tail.mp = maps.ranges;
@@ -2738,7 +2751,7 @@ function edFormHTML(): string {
       <div id="edLead" class="edgrid" style="margin-top:8px"${t.k === "lead" ? "" : " hidden"}>
         <label>Type<br><select data-f="role"><option value="leadplane"${leadRole(t) !== "asm" ? " selected" : ""}>Leadplane</option><option value="asm"${t.role === "asm" ? " selected" : ""}>ASM</option></select></label>
         <label class="edcheck"><input type="checkbox" data-f="leadMatch"${t.leadMatch === false ? "" : " checked"}> Use in Lead/ASM matching</label>
-        ${input("su", "Startup/launch time (min)", String(t.su ?? 0), note("Optional. Added when this ship is still on the ground."))}
+        ${input("su", "Startup/launch time (min)", t.su != null ? String(t.su) : "", note("Leave blank if the startup time is not entered. Added when this ship is still on the ground."))}
       </div>
       </div>
       </div>

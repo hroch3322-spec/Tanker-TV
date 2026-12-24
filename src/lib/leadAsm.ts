@@ -1,8 +1,10 @@
 import type { Tail } from "../types";
 import { kindOf } from "./fleetFilter";
 import { distNM } from "./geo";
+import { cruiseTas } from "./cruise";
 import { isDayOff, onMap } from "./mapdates";
 import { fmtAge } from "./parse";
+import { keyFor } from "./silhouettes";
 
 /** Why a tanker needs a Leadplane or ASM on scene first. VLAT outranks MAFFS, which outranks Non-IA. */
 export type LeadNeed = "vlat" | "maffs" | "nia";
@@ -70,12 +72,23 @@ export type LeadFix = {
   lat: number;
   lon: number;
   spd: number | null;
-  launchMin: number;
+  launchMin: number | null;
   airborne: boolean;
   canGreen?: boolean;
+  speedTypical?: boolean;
   notes?: string[];
   reasons?: string[];
 };
+
+/** Typical cruise only when the roster type or silhouette is a known shape. */
+export function typicalLeadSpeed(fl: Pick<Tail, "spd" | "sil" | "t">): { spd: number; typical: boolean } | null {
+  if (fl.spd != null && fl.spd > 0) return { spd: fl.spd, typical: false };
+  const shape = fl.sil && cruiseTas(fl.sil) != null ? fl.sil : keyFor(fl.t);
+  if (!shape || shape === "GENERIC") return null;
+  const typical = cruiseTas(shape);
+  if (typical == null) return null;
+  return { spd: typical, typical: true };
+}
 
 /** Airborne position older than this is not used. */
 export const LEAD_AIRBORNE_MAX_AGE_S = 600;
@@ -187,6 +200,7 @@ export function assessLeadMatch(
 
 export function leadEtaMin(distanceNm: number, fix: LeadFix): number | null {
   if (fix.spd == null || !(fix.spd > 0) || !(distanceNm >= 0)) return null;
+  if (!fix.airborne && (fix.launchMin == null || !Number.isFinite(fix.launchMin))) return null;
   const launch = fix.airborne ? 0 : Math.max(0, fix.launchMin || 0);
   return (distanceNm / fix.spd) * 60 + launch;
 }
