@@ -332,9 +332,17 @@ function retryAfterMs(res) {
 }
 
 function aircraftMeta(settings) {
+  const source = acState.source;
+  let feedWarning = "";
+  if (!settings.configured) feedWarning = "No airplanes.live key is set. Using a backup feed.";
+  else if (acState.liveFailed && source && source !== "api.airplanes.live") {
+    feedWarning = "airplanes.live is failing. Using a backup feed.";
+  }
   return {
     live: !!settings.configured,
     pollMs: settings.configured ? settings.pollMs : 30_000,
+    feed: source,
+    feedWarning,
   };
 }
 

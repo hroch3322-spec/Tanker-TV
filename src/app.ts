@@ -433,6 +433,7 @@ function setFleetPollMs(ms: number) {
 }
 let acStale = false,
   acSource = "",
+  acFeedWarning = "",
   lastRanked: RankedBase[] = [];
 let lastFeedMsg = "";
 
@@ -663,7 +664,8 @@ async function pollAircraft() {
     // compounds and "6 min" becomes "6 h".
     lastUpdate = j.stale ? now - ageSec * 1000 : now;
     acStale = !!j.stale;
-    acSource = j.source || "";
+    acSource = (typeof j.feed === "string" && j.feed) || j.source || "";
+    acFeedWarning = typeof j.feedWarning === "string" ? j.feedWarning : "";
     if (typeof j.pollMs === "number") setFleetPollMs(j.pollMs);
     return {
       ok: true,
@@ -673,9 +675,10 @@ async function pollAircraft() {
       live: !!j.live,
       untrackedReason: typeof j.untrackedReason === "string" ? j.untrackedReason : "",
       untrackedCount: typeof j.untrackedCount === "number" ? j.untrackedCount : 0,
+      feedWarning: acFeedWarning,
     };
   } catch {
-    return { ok: false, stale: acStale, count: 0, live: false, untrackedReason: "", untrackedCount: 0 };
+    return { ok: false, stale: acStale, count: 0, live: false, untrackedReason: "", untrackedCount: 0, feedWarning: acFeedWarning };
   }
 }
 
@@ -2014,6 +2017,10 @@ function renderFleet() {
      <span class="cnt base"><b>${cts.base}</b> at bases</span>
      <span class="cnt"><b>${cts.nosig}</b> no signal</span>`;
   const pollSec = Math.max(1, Math.round(fleetPollMs / 1000));
+  const feedEl = $("fleetFeed");
+  if (feedEl) feedEl.textContent = acSource ? "Feed: " + acSource : "";
+  const feedWarn = $("fleetFeedWarn");
+  if (feedWarn) feedWarn.innerHTML = acFeedWarning ? `<div class="stalewarn">${esc(acFeedWarning)}</div>` : "";
   $("upd").textContent = lastUpdate
     ? "Updated " +
       new Date(lastUpdate).toLocaleTimeString() +
