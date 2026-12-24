@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fleet from "../data/fleet.json";
 import type { Tail } from "../types";
-import { eteModelFor } from "./ete";
+import { ETE_MODELS, eteModelFor } from "./ete";
 import { isTanker } from "./fleetFilter";
 import { registryFill } from "./registry";
 import { keyFor } from "./silhouettes";
@@ -56,6 +56,15 @@ describe("ETE model matching", () => {
     expect(eteModelFor("AVRO 146 RJ85")?.k).toBe("rj85");
     expect(eteModelFor("BAE SYSTEMS PLC AVRO 146-RJ85A")?.k).toBe("rj85");
     expect(eteModelFor("BAe 146 200")?.k).toBe("bae");
+  });
+
+  it("matches names like BAE 146-RJ85A only to the RJ85 row", () => {
+    for (const name of ["BAE 146-RJ85A", "BAe 146-RJ85A", "BAE 146-RJ85", "BAE 146 RJ85A"]) {
+      expect(eteModelFor(name)?.k, name).toBe("rj85");
+      expect(ETE_MODELS.filter((m) => m.match && m.match.test(name)).map((m) => m.k), name).toEqual(["rj85"]);
+    }
+    expect(eteModelFor("BAe 146-200")?.k).toBe("bae");
+    expect(eteModelFor("BAE 146 SERIES 200")?.k).toBe("bae");
   });
 
   it("keeps T-101 on the MD-87 row after a registry lookup fill", () => {

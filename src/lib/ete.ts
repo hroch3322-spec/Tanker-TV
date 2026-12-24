@@ -11,8 +11,9 @@ export const ETE_MODELS: EteModel[] = [
     sym: "‡",
     note: "Loaded speed set to 370 kt by the user; the 2026 Standards list around 320 kt.",
   },
-  // 146-200 / SERIES 200, but not an RJ85, which the FAA writes as 146-RJ85.
-  { k: "bae", n: "BAe-146", match: /(?<!RJ)(?:BAE\s*146|146[\s-]*(?:SERIES[\s-]*)?200)/i, fire: 340, repo: 380 },
+  // 146-200 / SERIES 200, but not an RJ85. FAA and lookup names write RJ85 as
+  // BAE 146-RJ85A, which also contains "BAE 146".
+  { k: "bae", n: "BAe-146", match: /(?<!RJ)(?:BAE\s*146(?![\s-]*RJ-?85)|146[\s-]*(?:SERIES[\s-]*)?200)/i, fire: 340, repo: 380 },
   { k: "rj85", n: "RJ85", match: /RJ-?85/i, fire: 340, repo: 380 },
   { k: "c130", n: "C-130", match: /(?:HC|EC|C)-?130/i, fire: 300, repo: 360 },
   {
