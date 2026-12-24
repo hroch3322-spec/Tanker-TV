@@ -56,7 +56,7 @@ import { matchFires, type FireQuery } from "./lib/fireSearch";
 import { tfrHover, tfrPopupHtml, type TfrProps } from "./lib/tfrCard";
 import { esc } from "./lib/html";
 import { fmtAge, fmtETE, fmtFireDate, parsePos, positionAgeSec, shortIrwin } from "./lib/parse";
-import { positionAgeWithSnapshot, repeatedFireSample } from "./lib/fireDwell";
+import { advanceDwell, positionAgeWithSnapshot, positionIsNewer, positionTimeMs } from "./lib/fireDwell";
 import { selfTest } from "./lib/selftest";
 import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
@@ -480,9 +480,7 @@ const fireTrack: Record<
     lastTrk: number | null;
     lastNear: number;
     lastPoll: number;
-    lastLat: number;
-    lastLon: number;
-    lastSeen: number;
+    lastPosTime: number | null;
   }
 > = {};
 
@@ -497,16 +495,9 @@ function updateFireDwell() {
       continue;
     }
     if (ft && ft.lastPoll === a.ts) continue;
-    if (
-      ft &&
-      a.lat != null &&
-      a.lon != null &&
-      repeatedFireSample(
-        { lat: ft.lastLat, lon: ft.lastLon, seen: ft.lastSeen },
-        { lat: a.lat, lon: a.lon, seen: a.seen },
-      )
-    ) {
-      // The same held position is not new time near the fire.
+    const posTime = positionTimeMs(now, positionAgeSec(a, now));
+    if (ft && ft.lastPosTime != null && !positionIsNewer(ft.lastPosTime, posTime)) {
+      // Same position time, within rounding. Not new time near the fire.
       ft.lastPoll = a.ts;
       continue;
     }
@@ -528,20 +519,21 @@ function updateFireDwell() {
           lastTrk: typeof a.track === "number" ? a.track : null,
           lastNear: now,
           lastPoll: a.ts,
-          lastLat: a.lat,
-          lastLon: a.lon,
-          lastSeen: a.seen,
+          lastPosTime: posTime,
         };
       } else {
-        ft.min += Math.min(Math.max((a.ts - ft.lastPoll) / 60000, 0), 1.5);
+        const next = advanceDwell(
+          { min: ft.min, lastPosTime: ft.lastPosTime, lastPoll: ft.lastPoll },
+          a.ts,
+          positionAgeSec(a, now),
+        );
+        ft.min = next.min;
         if (typeof a.track === "number" && ft.lastTrk != null)
           ft.turn += Math.min(angDiff(a.track, ft.lastTrk), 40);
         if (typeof a.track === "number") ft.lastTrk = a.track;
         ft.lastNear = now;
-        ft.lastPoll = a.ts;
-        ft.lastLat = a.lat;
-        ft.lastLon = a.lon;
-        ft.lastSeen = a.seen;
+        ft.lastPoll = next.lastPoll ?? a.ts;
+        ft.lastPosTime = next.lastPosTime;
       }
     } else if (ft) {
       if (now - ft.lastNear > WORK_GRACE_MS) delete fireTrack[k];

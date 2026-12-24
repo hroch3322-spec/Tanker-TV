@@ -6,14 +6,34 @@ describe("held aircraft positions", () => {
     expect(positionAgeWithSnapshot(4, 90)).toBe(94);
   });
 
-  it("does not turn a 15-minute outage into working time near a fire", () => {
+  it("does not count a frozen snapshot as new time near a fire", () => {
     const start = 1_700_000_000_000;
     const samples = [];
     for (let sec = 0; sec <= 15 * 60; sec += 5) {
-      samples.push({ lat: 39.5, lon: -120.1, seen: 3, ts: start + sec * 1000 });
+      samples.push({ answerTime: start + sec * 1000, totalAgeSec: 3 + sec });
+    }
+    expect(dwellMinutesForSamples(samples)).toBe(0);
+  });
+
+  it("does not count the same position when only the age climbs", () => {
+    const start = 1_700_000_000_000;
+    const samples = [];
+    for (let sec = 0; sec <= 15 * 60; sec += 5) {
+      samples.push({ answerTime: start + sec * 1000, totalAgeSec: sec });
     }
     const minutes = dwellMinutesForSamples(samples);
     expect(minutes).toBe(0);
     expect(minutes).toBeLessThan(6);
+  });
+
+  it("still marks a real moving ship working at about 6 minutes", () => {
+    const start = 1_700_000_000_000;
+    const samples = [];
+    for (let sec = 0; sec <= 6 * 60 + 5; sec += 5) {
+      samples.push({ answerTime: start + sec * 1000, totalAgeSec: 1 });
+    }
+    const minutes = dwellMinutesForSamples(samples);
+    expect(minutes).toBeGreaterThanOrEqual(6);
+    expect(minutes).toBeLessThan(6.3);
   });
 });
