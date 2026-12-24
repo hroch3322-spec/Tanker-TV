@@ -2448,8 +2448,8 @@ function damagedDaysOff() {
 function paintDaysOffWarn() {
   const warn = document.getElementById("edOffWarn");
   if (!warn) return;
-  const draft = edDraft as Tail | null;
-  const outside = daysOffOutsideMap([...edOffDates], draft?.mp);
+  const typed = readMapRanges(true);
+  const outside = daysOffOutsideMap([...edOffDates], "error" in typed ? [] : typed.ranges);
   warn.textContent = outside.length
     ? "Outside the MAP: " + outside.join(", ")
     : edStaff7
@@ -2528,12 +2528,17 @@ function loadDaysOffEditor(t: Tail) {
   edCalMonth = first.slice(0, 7);
 }
 
+function calMonthLabel(month: string): string {
+  const [y, m] = month.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, 1, 12)).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+}
+
 function daysOffEditorHTML(t: Tail): string {
   const outside = daysOffOutsideMap([...edOffDates], t.mp);
   return `<div class="ednote">Click each day off. A day outside the MAP is allowed and is marked. 7 day staffing is saved only when you choose it.</div>
     <div class="sharebar">
       <button type="button" data-cal="-1">Previous month</button>
-      <b id="edCalLabel">${esc(edCalMonth)}</b>
+      <b id="edCalLabel">${esc(calMonthLabel(edCalMonth))}</b>
       <button type="button" data-cal="1">Next month</button>
       <button type="button" class="chip${edStaff7 ? " on" : ""}" data-staff7 aria-pressed="${edStaff7}">7 day staffing</button>
     </div>
@@ -3701,6 +3706,7 @@ function bind() {
   $("editorUI").addEventListener("input", (e) => {
     const t = e.target as HTMLElement;
     if (t instanceof HTMLInputElement && t.dataset.f === "t") paintSilPreview();
+    if (t instanceof HTMLInputElement && (t.hasAttribute("data-mpfrom") || t.hasAttribute("data-mpto"))) paintDaysOffWarn();
   });
   $("editorUI").addEventListener("keydown", (e) => {
     if (!(e instanceof KeyboardEvent) || e.key !== "Enter") return;
@@ -3722,7 +3728,7 @@ function bind() {
       const cal = document.getElementById("edCal");
       const label = document.getElementById("edCalLabel");
       if (cal) cal.innerHTML = monthCalendarHTML();
-      if (label) label.textContent = edCalMonth;
+      if (label) label.textContent = calMonthLabel(edCalMonth);
       return;
     }
     const dayBtn = t.closest("[data-day]") as HTMLElement | null;
@@ -3743,6 +3749,14 @@ function bind() {
     }
     const sevenBtn = t.closest("[data-staff7]") as HTMLElement | null;
     if (sevenBtn) {
+      if (edStaff7) {
+        edStaff7 = false;
+        sevenBtn.classList.remove("on");
+        sevenBtn.setAttribute("aria-pressed", "false");
+        paintDaysOffWarn();
+        return;
+      }
+      if (edOffDates.size && !window.confirm("Clear every day off and use 7 day staffing?")) return;
       edStaff7 = true;
       edOffDates.clear();
       sevenBtn.classList.add("on");
