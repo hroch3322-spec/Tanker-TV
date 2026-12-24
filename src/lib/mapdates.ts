@@ -4,6 +4,7 @@ export type MapRange = [string, string];
 export type MapCal = {
   mp?: MapRange[];
   do?: string[];
+  staff7?: boolean;
 };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -99,16 +100,17 @@ export function mapDatesLabel(h: MapCal): string | null {
   return `${open} – ${close}`;
 }
 
-/** Weekday names only, in the order those days first occur. Stored dates stay in `do`. */
+/** Board label. Empty dates are not 7 day staffing unless that choice was saved. */
 export function daysOffLabel(h: MapCal): string | null {
-  if (h.do == null) return null;
+  if (h.staff7) return "7 day staffing";
+  if (h.do == null) return "Days off not entered";
   if (!h.do.length) return "no days off listed";
   const seen: string[] = [];
   for (const d of [...h.do].sort()) {
     const wd = weekdayName(d);
     if (wd && !seen.includes(wd)) seen.push(wd);
   }
-  return seen.length ? seen.join(", ") : "no days off listed";
+  return seen.length ? seen.join(", ") : "Days off not entered";
 }
 
 export function mapClosedNote(h: MapCal, when: Date = new Date(), tz?: string): string | null {

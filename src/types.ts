@@ -52,8 +52,10 @@ export type Tail = {
   su?: number;
   /** 2026 MAP window from the Fixed Wing Daily Report Airtanker/Scooper Status (YYYY-MM-DD). */
   mp?: [string, string][];
-  /** Scheduled days off (DO) on that MAP, YYYY-MM-DD. */
+  /** Scheduled days off (DO), YYYY-MM-DD. A date may fall outside the MAP. */
   do?: string[];
+  /** True only when someone chose 7 day staffing. Missing means days off were not entered. */
+  staff7?: boolean;
 };
 
 export type EteModel = {

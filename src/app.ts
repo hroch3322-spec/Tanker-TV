@@ -61,7 +61,8 @@ import { advanceDwell, positionAgeWithSnapshot, positionIsNewer, positionTimeMs 
 import { selfTest } from "./lib/selftest";
 import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
-import { DOW_SHORT, HOUSE_CLOSED, HOUSE_OPEN, baseHouseColor, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "./lib/mapdates";
+import { HOUSE_CLOSED, HOUSE_OPEN, baseHouseColor, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote } from "./lib/mapdates";
+import { cleanDaysOff, daysOffOutsideMap, daysOffToSave, patternDaysOff, sameDaysOff } from "./lib/daysOff";
 import { cruiseTas } from "./lib/cruise";
 import { registryFill } from "./lib/registry";
 import { keyFor, shapeChoices, shapeKey, svg } from "./lib/silhouettes";
@@ -2347,10 +2348,7 @@ function fieldOn(name: string): boolean {
 function readTail(keepEmpty = false): { tail: Tail } | { error: string } {
   const maps = readMapRanges(keepEmpty);
   if ("error" in maps) return maps;
-  const staff7 = document.querySelector("#edForm [data-staff7]")?.classList.contains("on");
-  const picked = staff7
-    ? []
-    : [...document.querySelectorAll<HTMLElement>("#edForm [data-dow].on")].map((el) => Number(el.dataset.dow));
+  const staff7 = edStaff7;
   const g = Number(fieldVal("g"));
   const k = fieldVal("k") as Tail["k"];
   const tail: Tail = {
@@ -2382,7 +2380,9 @@ function readTail(keepEmpty = false): { tail: Tail } | { error: string } {
     tail.su = Number(fieldVal("su") || "0");
   }
   if (maps.ranges.length) tail.mp = maps.ranges;
-  if (picked.length) tail.do = daysOffFromWeekdays(picked, maps.ranges.filter((r) => r[0] && r[1]));
+  const days = daysOffToSave([...edOffDates], staff7);
+  if (days.do) tail.do = days.do;
+  if (days.staff7) tail.staff7 = true;
   return { tail };
 }
 
@@ -2416,14 +2416,103 @@ function readBase(keepEmpty = false): { base: Base } | { error: string } {
   return { base };
 }
 
-function dowChips(t: Tail): string {
-  const days = weekdaysIn(t.do ?? []);
-  const staff = days.length === 0;
-  const dow = DOW_SHORT.map(
-    (label, i) =>
-      `<button type="button" class="chip${days.includes(i) ? " on" : ""}" data-dow="${i}" aria-pressed="${days.includes(i)}">${label}</button>`,
-  ).join("");
-  return `${dow}<button type="button" class="chip${staff ? " on" : ""}" data-staff7 aria-pressed="${staff}">7 day staffing</button>`;
+let edOffDates = new Set<string>();
+let edStaff7 = false;
+let edCalMonth = "2026-06";
+const daysOffChoiceKept = new Set<string>();
+
+function paintDaysOffWarn() {
+  const warn = document.getElementById("edOffWarn");
+  if (!warn) return;
+  const draft = edDraft as Tail | null;
+  const outside = daysOffOutsideMap([...edOffDates], draft?.mp);
+  warn.textContent = outside.length
+    ? "Outside the MAP: " + outside.join(", ")
+    : edStaff7
+      ? "7 day staffing"
+      : edOffDates.size
+        ? edOffDates.size + " days off"
+        : "Days off not entered";
+}
+
+function daysOffReviewHTML(): string {
+  return F.flatMap((tail) => {
+    const bundled = BUNDLED_F.find((item) => item.id === tail.id);
+    if (!bundled || daysOffChoiceKept.has(tail.id) || sameDaysOff(tail, bundled)) return [];
+    const savedLabel = tail.staff7 ? "7 day staffing" : cleanDaysOff(tail.do).join(", ") || "Days off not entered";
+    const mainLabel = bundled.staff7 ? "7 day staffing" : cleanDaysOff(bundled.do).join(", ") || "Days off not entered";
+    return [`<div class="stalewarn">${esc(tail.id)} saved days off differ from the main roster.
+      <button type="button" data-days-id="${esc(tail.id)}" data-days-choice="saved">Keep saved</button>
+      <button type="button" data-days-id="${esc(tail.id)}" data-days-choice="main">Use main roster</button>
+      <div class="ednote">Saved: ${esc(savedLabel)}</div>
+      <div class="ednote">Main roster: ${esc(mainLabel)}</div>
+    </div>`];
+  }).join("");
+}
+
+function applyDaysOffChoice(id: string, choice: string) {
+  const tail = F.find((item) => item.id === id);
+  const bundled = BUNDLED_F.find((item) => item.id === id);
+  if (!tail || !bundled) return;
+  if (choice === "saved") daysOffChoiceKept.add(id);
+  if (choice === "main") {
+    if (bundled.do) tail.do = [...bundled.do];
+    else delete tail.do;
+    if (bundled.staff7) tail.staff7 = true;
+    else delete tail.staff7;
+    persistRoster();
+  }
+  if (edDraft && (edDraft as Tail).id === id) loadDaysOffEditor(tail);
+  render();
+}
+
+function loadDaysOffEditor(t: Tail) {
+  edOffDates = new Set(cleanDaysOff(t.do));
+  edStaff7 = !!t.staff7;
+  const first = t.do?.[0] || t.mp?.[0]?.[0] || "2026-06-01";
+  edCalMonth = first.slice(0, 7);
+}
+
+function daysOffEditorHTML(t: Tail): string {
+  const outside = daysOffOutsideMap([...edOffDates], t.mp);
+  return `<div class="ednote">Click each day off. A day outside the MAP is allowed and is marked. 7 day staffing is saved only when you choose it.</div>
+    <div class="sharebar">
+      <button type="button" data-cal="-1">Previous month</button>
+      <b id="edCalLabel">${esc(edCalMonth)}</b>
+      <button type="button" data-cal="1">Next month</button>
+      <button type="button" class="chip${edStaff7 ? " on" : ""}" data-staff7 aria-pressed="${edStaff7}">7 day staffing</button>
+    </div>
+    <div class="cal" id="edCal">${monthCalendarHTML()}</div>
+    <div class="ednote" id="edOffWarn">${outside.length ? "Outside the MAP: " + outside.join(", ") : edStaff7 ? "7 day staffing" : edOffDates.size ? edOffDates.size + " days off" : "Days off not entered"}</div>
+    <div class="edgrid" style="margin-top:8px">
+      <label>Pattern start<br><input id="edPatStart" type="date" value="${esc(edCalMonth)}-01"></label>
+      <label>Pattern end<br><input id="edPatEnd" type="date" value="${esc(edCalMonth)}-28"></label>
+      <label>Days on<br><input id="edPatOn" inputmode="numeric" value="12"></label>
+      <label>Days off<br><input id="edPatOff" inputmode="numeric" value="2"></label>
+    </div>
+    <div class="sharebar"><button type="button" id="edPatPreview">Show pattern dates</button><button type="button" id="edPatApply">Use these dates</button></div>
+    <div class="ednote" id="edPatOut">A repeating pattern is optional. Show the dates before saving.</div>`;
+}
+
+function monthCalendarHTML(): string {
+  const [y, m] = edCalMonth.split("-").map(Number);
+  const first = new Date(Date.UTC(y, m - 1, 1, 12));
+  const startPad = first.getUTCDay();
+  const last = new Date(Date.UTC(y, m, 0, 12)).getUTCDate();
+  const cells = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => `<span class="calh">${d}</span>`);
+  for (let i = 0; i < startPad; i++) cells.push("<span></span>");
+  for (let d = 1; d <= last; d++) {
+    const iso = `${edCalMonth}-${String(d).padStart(2, "0")}`;
+    const on = edOffDates.has(iso);
+    cells.push(`<button type="button" class="calday${on ? " on" : ""}" data-day="${iso}" aria-pressed="${on}">${d}</button>`);
+  }
+  return cells.join("");
+}
+
+function shiftCalMonth(delta: number) {
+  const [y, m] = edCalMonth.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1 + delta, 1, 12));
+  edCalMonth = dt.toISOString().slice(0, 7);
 }
 
 function input(name: string, label: string, value: string, extra = "", wide = false): string {
@@ -2494,11 +2583,11 @@ function edFormHTML(): string {
         ${input("g", "Gallons", String(t.g), note("Used on ETE and the ramp line."))}
       </div></div>
       <div class="edsec"><h3>MAP and days off</h3>
-        <div class="ednote">MAP windows decide On MAP and Off MAP. Days off are the weekdays you pick, inside that MAP. 7 day staffing means no days off.</div>
+        <div class="ednote">MAP windows decide On MAP and Off MAP.</div>
         <div id="edMaps">${mapRows(t.mp)}</div>
         <button type="button" data-mpadd>Add MAP window</button>
         <div class="ednote" style="margin-top:8px">Days off</div>
-        <div class="chips" id="edDow">${dowChips(t)}</div>
+        ${daysOffEditorHTML(t)}
       </div>
       <div class="sharebar"><button type="button" id="edSave">Save</button>${edNew ? "" : `<button type="button" id="edRemove">Remove</button>`}</div>
     </form>`;
@@ -2696,6 +2785,8 @@ function saveEditor() {
 }
 
 function render() {
+  const review = document.getElementById("daysOffReview");
+  if (review) review.innerHTML = daysOffReviewHTML();
   $("deckPanel").innerHTML = deckHTML();
   if (mode === "finder") renderFinder();
   else if (mode === "fleet") renderFleet();
@@ -2978,6 +3069,14 @@ function keepEditorTyping() {
       draft[name] = Number.isFinite(n) ? n : el.value;
     } else draft[name] = el.value;
   });
+  if (edDraft && "g" in edDraft) {
+    const days = daysOffToSave([...edOffDates], edStaff7);
+    const tail = edDraft as Tail;
+    if (days.do) tail.do = days.do;
+    else delete tail.do;
+    if (days.staff7) tail.staff7 = true;
+    else delete tail.staff7;
+  }
 }
 
 function enterEditor() {
@@ -3471,6 +3570,10 @@ function bind() {
     edDraft = null;
     render();
   };
+  $("daysOffReview").addEventListener("click", (e) => {
+    const choice = (e.target as HTMLElement).closest("[data-days-choice]") as HTMLElement | null;
+    if (choice?.dataset.daysId && choice.dataset.daysChoice) applyDaysOffChoice(choice.dataset.daysId, choice.dataset.daysChoice);
+  });
   $("edQ").addEventListener("input", () => {
     edQuery = ($("edQ") as HTMLInputElement).value;
     render();
@@ -3479,6 +3582,7 @@ function bind() {
     edNew = true;
     edKey = null;
     edDraft = edKind === "fleet" ? blankTail() : blankBase();
+    if (edKind === "fleet") loadDaysOffEditor(edDraft as Tail);
     render();
     const first = document.querySelector("#edForm [data-f]") as HTMLElement | null;
     if (first) first.focus();
@@ -3538,27 +3642,62 @@ function bind() {
       void lookupReg();
       return;
     }
-    const dow = t.closest("[data-dow]") as HTMLElement | null;
-    if (dow) {
-      dow.classList.toggle("on");
-      dow.setAttribute("aria-pressed", String(dow.classList.contains("on")));
+    const calShift = t.closest("[data-cal]") as HTMLElement | null;
+    if (calShift) {
+      shiftCalMonth(Number(calShift.dataset.cal || "0"));
+      const cal = document.getElementById("edCal");
+      const label = document.getElementById("edCalLabel");
+      if (cal) cal.innerHTML = monthCalendarHTML();
+      if (label) label.textContent = edCalMonth;
+      return;
+    }
+    const dayBtn = t.closest("[data-day]") as HTMLElement | null;
+    if (dayBtn?.dataset.day) {
+      const day = dayBtn.dataset.day;
+      if (edOffDates.has(day)) edOffDates.delete(day);
+      else edOffDates.add(day);
+      edStaff7 = false;
+      dayBtn.classList.toggle("on", edOffDates.has(day));
+      dayBtn.setAttribute("aria-pressed", String(edOffDates.has(day)));
       const seven = document.querySelector<HTMLElement>("#edForm [data-staff7]");
-      const any = document.querySelector("#edForm [data-dow].on");
       if (seven) {
-        const on = !any;
-        seven.classList.toggle("on", on);
-        seven.setAttribute("aria-pressed", String(on));
+        seven.classList.remove("on");
+        seven.setAttribute("aria-pressed", "false");
       }
+      paintDaysOffWarn();
       return;
     }
     const sevenBtn = t.closest("[data-staff7]") as HTMLElement | null;
     if (sevenBtn) {
+      edStaff7 = true;
+      edOffDates.clear();
       sevenBtn.classList.add("on");
       sevenBtn.setAttribute("aria-pressed", "true");
-      document.querySelectorAll<HTMLElement>("#edForm [data-dow]").forEach((el) => {
-        el.classList.remove("on");
-        el.setAttribute("aria-pressed", "false");
-      });
+      const cal = document.getElementById("edCal");
+      if (cal) cal.innerHTML = monthCalendarHTML();
+      paintDaysOffWarn();
+      return;
+    }
+    if (t.closest("#edPatPreview") || t.closest("#edPatApply")) {
+      const start = (document.getElementById("edPatStart") as HTMLInputElement | null)?.value || "";
+      const end = (document.getElementById("edPatEnd") as HTMLInputElement | null)?.value || "";
+      const onDays = Number((document.getElementById("edPatOn") as HTMLInputElement | null)?.value || "0");
+      const offDays = Number((document.getElementById("edPatOff") as HTMLInputElement | null)?.value || "0");
+      const dates = patternDaysOff(start, end, onDays, offDays);
+      const out = document.getElementById("edPatOut");
+      if (out) out.textContent = dates.length ? dates.join(", ") : "No pattern dates. Check the start, end, and day counts.";
+      if (t.closest("#edPatApply") && dates.length) {
+        edStaff7 = false;
+        for (const day of dates) edOffDates.add(day);
+        const cal = document.getElementById("edCal");
+        if (cal) cal.innerHTML = monthCalendarHTML();
+        paintDaysOffWarn();
+      }
+      return;
+    }
+    const choice = t.closest("[data-days-choice]") as HTMLElement | null;
+    if (choice?.dataset.daysId && choice.dataset.daysChoice) {
+      applyDaysOffChoice(choice.dataset.daysId, choice.dataset.daysChoice);
       return;
     }
     const row = t.closest("[data-edkey]") as HTMLElement | null;
@@ -3568,6 +3707,7 @@ function bind() {
       if (edKind === "fleet") {
         const found = F.find((x) => x.id === edKey);
         edDraft = found ? structuredClone(found) : null;
+        if (found) loadDaysOffEditor(found);
       } else {
         const found = B.find((x) => x.c === edKey);
         edDraft = found ? structuredClone(found) : null;
