@@ -1556,9 +1556,12 @@ function saveLG() {
   }
 }
 
+let fleetStateCache: FleetState[] | null = null;
+
 function fleetStates(): FleetState[] {
+  if (fleetStateCache) return fleetStateCache;
   const now = Date.now();
-  return F.map((fl) => {
+  fleetStateCache = F.map((fl) => {
     const raw = ac[fl.h];
     let rec: AcRec | null = raw ? { ...raw, age: positionAgeSec(raw, now) } : null;
     let c: Classif | null = null;
@@ -1599,6 +1602,7 @@ function fleetStates(): FleetState[] {
     if (!c) c = classify(rec, fl.h);
     return { fl, a: rec, c };
   });
+  return fleetStateCache;
 }
 
 function roster(): Tail[] {
@@ -3138,6 +3142,7 @@ function saveEditor() {
 }
 
 function render() {
+  fleetStateCache = null;
   const review = document.getElementById("daysOffReview");
   if (review) review.innerHTML = daysOffReviewHTML();
   $("deckPanel").innerHTML = deckHTML();
