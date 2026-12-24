@@ -2632,7 +2632,7 @@ function readTail(keepEmpty = false): { tail: Tail } | { error: string } {
   if (k === "lead") {
     const role = fieldVal("role");
     tail.role = role === "asm" ? "asm" : "leadplane";
-    if (!fieldOn("leadMatch")) tail.leadMatch = false;
+    tail.leadMatch = fieldOn("leadMatch");
   }
   if (maps.ranges.length) tail.mp = maps.ranges;
   const days = daysOffToSave([...edOffDates], staff7);
