@@ -50,6 +50,7 @@ export function mergeBundledShapes(saved: Tail[], bundled: Tail[]): Tail[] {
     const next = { ...t };
     if (!next.sil && b.sil) next.sil = b.sil;
     if ((next.t === "Leadplane" || next.t === "Air Attack") && b.t && b.t !== next.t) next.t = b.t;
+    if (next.leadMatch == null && b.leadMatch === false) next.leadMatch = false;
     return next;
   });
 }

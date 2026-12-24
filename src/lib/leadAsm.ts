@@ -1,6 +1,8 @@
 import type { Tail } from "../types";
 import { kindOf } from "./fleetFilter";
 import { distNM } from "./geo";
+import { isDayOff, onMap } from "./mapdates";
+import { fmtAge } from "./parse";
 
 /** Why a tanker needs a Leadplane or ASM on scene first. VLAT outranks MAFFS, which outranks Non-IA. */
 export type LeadNeed = "vlat" | "maffs" | "nia";
@@ -70,7 +72,118 @@ export type LeadFix = {
   spd: number | null;
   launchMin: number;
   airborne: boolean;
+  canGreen?: boolean;
+  notes?: string[];
+  reasons?: string[];
 };
+
+/** Airborne position older than this is not used. */
+export const LEAD_AIRBORNE_MAX_AGE_S = 600;
+/** A lead held on a ramp and last seen longer ago than this cannot produce green. */
+export const LEAD_RAMP_GREEN_MAX_AGE_S = 3600;
+
+export type LeadDuty = "on" | "off" | "unknown";
+
+/** Duty uses the lead's own time zone. Missing MAP, missing days off, or a missing time zone stay unknown. */
+export function leadDuty(
+  fl: Pick<Tail, "mp" | "do" | "staff7">,
+  when: Date,
+  tz: string | null | undefined,
+): LeadDuty {
+  if (!tz) return "unknown";
+  if (fl.mp == null) return "unknown";
+  if (!fl.staff7 && fl.do == null) return "unknown";
+  if (isDayOff(fl, when, tz)) return "off";
+  if (onMap(fl, when, tz) === false) return "off";
+  return "on";
+}
+
+export function leadLeftOutOfMatching(fl: Pick<Tail, "leadMatch">): boolean {
+  return fl.leadMatch === false;
+}
+
+export function leadCanBeTracked(fl: Pick<Tail, "r" | "h">): boolean {
+  return !!(fl.r || "").trim() && /^[0-9a-f]{6}$/i.test(fl.h || "");
+}
+
+export type LeadSight = {
+  id: string;
+  leadMatch?: boolean;
+  r: string;
+  h: string;
+  mp?: [string, string][];
+  do?: string[];
+  staff7?: boolean;
+  lat: number | null;
+  lon: number | null;
+  ageSec: number | null;
+  airborne: boolean;
+  onRamp: boolean;
+  tz: string | null;
+  workingFire: string | null;
+};
+
+export type LeadMatch = {
+  id: string;
+  kept: boolean;
+  listed: boolean;
+  usePosition: boolean;
+  canGreen: boolean;
+  reasons: string[];
+  notes: string[];
+};
+
+/**
+ * Who can be matched. Day off and off MAP are left out.
+ * Unknown duty, a stale feed, another fire, an old ramp sighting, and a missing track stay listed and cannot produce green.
+ */
+export function assessLeadMatch(
+  sight: LeadSight,
+  when: Date,
+  opts: { feedStale: boolean; selectedFire: string | null },
+): LeadMatch {
+  const reasons: string[] = [];
+  const notes: string[] = [];
+  if (leadLeftOutOfMatching(sight)) {
+    return { id: sight.id, kept: false, listed: false, usePosition: false, canGreen: false, reasons: ["left out of matching"], notes };
+  }
+  const duty = leadDuty(sight, when, sight.tz);
+  if (duty === "off") {
+    return { id: sight.id, kept: false, listed: false, usePosition: false, canGreen: false, reasons: ["day off or off MAP"], notes };
+  }
+  if (!leadCanBeTracked(sight)) {
+    reasons.push("can't be tracked");
+    return { id: sight.id, kept: true, listed: true, usePosition: false, canGreen: false, reasons, notes };
+  }
+  if (duty === "unknown") {
+    notes.push("duty status unknown");
+    reasons.push("duty status unknown");
+  }
+  const age = sight.ageSec;
+  if (sight.airborne && (age == null || age > LEAD_AIRBORNE_MAX_AGE_S)) {
+    reasons.push("airborne position over 10 minutes old");
+    return { id: sight.id, kept: true, listed: true, usePosition: false, canGreen: false, reasons, notes };
+  }
+  if (sight.onRamp) {
+    if (age == null) {
+      reasons.push("last seen time unknown");
+    } else {
+      notes.push("last seen " + fmtAge(age) + " ago");
+      if (age > LEAD_RAMP_GREEN_MAX_AGE_S) reasons.push("last seen over 60 minutes ago");
+    }
+  }
+  if (sight.lat == null || sight.lon == null || !Number.isFinite(sight.lat) || !Number.isFinite(sight.lon)) {
+    reasons.push("no position");
+  }
+  if (sight.workingFire && opts.selectedFire && sight.workingFire !== opts.selectedFire) {
+    notes.push("working a different fire");
+    reasons.push("working a different fire");
+  }
+  if (opts.feedStale) reasons.push("feed is stale");
+  const usePosition = sight.lat != null && sight.lon != null && Number.isFinite(sight.lat) && Number.isFinite(sight.lon) && !(sight.airborne && (age == null || age > LEAD_AIRBORNE_MAX_AGE_S));
+  const canGreen = reasons.length === 0 && usePosition;
+  return { id: sight.id, kept: true, listed: true, usePosition, canGreen, reasons, notes };
+}
 
 export function leadEtaMin(distanceNm: number, fix: LeadFix): number | null {
   if (fix.spd == null || !(fix.spd > 0) || !(distanceNm >= 0)) return null;

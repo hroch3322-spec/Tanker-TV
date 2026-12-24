@@ -29,6 +29,7 @@ import {
   LEAD_LABEL,
   LEAD_TIP,
   aktpClears,
+  assessLeadMatch,
   fmtHM,
   leadNeed,
   leadRole,
@@ -1862,13 +1863,21 @@ function sunsetSupervisionHTML(): string {
   return `<div class="leadbox"><h4>Closest aerial supervision</h4>${rows}${empty}</div>`;
 }
 
+function leadTimeZone(st: FleetState): string | null {
+  if (st.a && st.a.lat != null && st.a.lon != null) return zone(st.a.lat, st.a.lon);
+  if (st.c.base) return zone(st.c.base.la, st.c.base.lo);
+  return null;
+}
+
 function leadFixes(): LeadFix[] {
   const out: LeadFix[] = [];
+  const selectedFire = fireName;
   for (const st of fleetStates()) {
     if (kindOf(st.fl) !== "lead") continue;
     const atBase = st.c.code === "base" && st.c.base ? st.c.base : null;
     const live = st.a && st.a.lat != null && st.a.lon != null;
-    const airborne = !!(live && st.a!.alt !== "ground" && !atBase);
+    const onRamp = !!(atBase || st.c.code === "gndoff" || st.a?.alt === "ground");
+    const airborne = !!(live && st.a!.alt !== "ground" && !atBase && st.c.code !== "gndoff");
     let lat: number | null = null;
     let lon: number | null = null;
     let base = "";
@@ -1881,7 +1890,28 @@ function leadFixes(): LeadFix[] {
       lon = st.a!.lon;
       base = st.c.nb?.item.c || "";
     }
-    if (lat == null || lon == null) continue;
+    const workingFire = st.c.code === "fire" && st.c.fire ? st.c.fire.n : null;
+    const match = assessLeadMatch(
+      {
+        id: st.fl.id,
+        leadMatch: st.fl.leadMatch,
+        r: st.fl.r,
+        h: st.fl.h,
+        mp: st.fl.mp,
+        do: st.fl.do,
+        staff7: st.fl.staff7,
+        lat,
+        lon,
+        ageSec: st.a ? st.a.age : null,
+        airborne,
+        onRamp,
+        tz: leadTimeZone(st),
+        workingFire,
+      },
+      new Date(),
+      { feedStale: acStale, selectedFire },
+    );
+    if (!match.kept || !match.usePosition || lat == null || lon == null) continue;
     out.push({
       id: st.fl.id,
       base: base || "—",
@@ -1890,9 +1920,50 @@ function leadFixes(): LeadFix[] {
       spd: st.fl.spd != null && st.fl.spd > 0 ? st.fl.spd : null,
       launchMin: st.fl.su ?? 0,
       airborne,
+      canGreen: match.canGreen,
+      notes: match.notes,
+      reasons: match.reasons,
     });
   }
   return out;
+}
+
+function leadMatchNotes(): string[] {
+  const lines: string[] = [];
+  const selectedFire = fireName;
+  for (const st of fleetStates()) {
+    if (kindOf(st.fl) !== "lead") continue;
+    const atBase = st.c.code === "base" && st.c.base ? st.c.base : null;
+    const live = st.a && st.a.lat != null && st.a.lon != null;
+    const onRamp = !!(atBase || st.c.code === "gndoff" || st.a?.alt === "ground");
+    const airborne = !!(live && st.a!.alt !== "ground" && !atBase && st.c.code !== "gndoff");
+    const lat = atBase ? atBase.la : live ? st.a!.lat : null;
+    const lon = atBase ? atBase.lo : live ? st.a!.lon : null;
+    const match = assessLeadMatch(
+      {
+        id: st.fl.id,
+        leadMatch: st.fl.leadMatch,
+        r: st.fl.r,
+        h: st.fl.h,
+        mp: st.fl.mp,
+        do: st.fl.do,
+        staff7: st.fl.staff7,
+        lat,
+        lon,
+        ageSec: st.a ? st.a.age : null,
+        airborne,
+        onRamp,
+        tz: leadTimeZone(st),
+        workingFire: st.c.code === "fire" && st.c.fire ? st.c.fire.n : null,
+      },
+      new Date(),
+      { feedStale: acStale, selectedFire },
+    );
+    if (!match.listed) continue;
+    const bits = [...match.notes, ...match.reasons.filter((r) => !match.notes.includes(r))];
+    if (bits.length) lines.push(`${st.fl.id}: ${bits.join("; ")}`);
+  }
+  return lines;
 }
 
 function leadRowPanel(modelKey: string, ships: Tail[], tankerMin: number): string {
@@ -1923,14 +1994,20 @@ function leadAsmPanel(need: LeadNeed, tankerMin: number): string {
   let cmp = "";
   if (ranked.length) {
     const gap = ranked[0].eta - tankerMin;
+    const greenOk = ranked[0].fix.canGreen !== false && gap < 0;
     cmp =
       gap > 0
         ? `<div class="leadhold">${esc(HOLD_TEXT[need])}<div>Lead/ASM arrives ${fmtHM(gap)} after airtanker</div></div>`
-        : `<div class="leadok">Lead/ASM on scene before airtanker</div>`;
+        : greenOk
+          ? `<div class="leadok">Lead/ASM on scene before airtanker</div>`
+          : `<div class="leadamber">Lead/ASM timing unknown, confirm with dispatch</div>`;
   } else {
     cmp = `<div class="leadhold">NO LEAD/ASM AVAILABLE — ${esc(CANNOT_DROP[need])} CANNOT DROP</div>`;
   }
-  return `<div class="leadbox"><h4>Closest Lead/ASM</h4>${rows || ""}${amber}${cmp}</div>`;
+  const notes = leadMatchNotes()
+    .map((line) => `<div class="leadamber">${esc(line)}</div>`)
+    .join("");
+  return `<div class="leadbox"><h4>Closest Lead/ASM</h4>${rows || ""}${amber}${notes}${cmp}</div>`;
 }
 
 function renderFleetKindBar() {
@@ -2378,6 +2455,7 @@ function readTail(keepEmpty = false): { tail: Tail } | { error: string } {
     tail.role = role === "asm" ? "asm" : "leadplane";
     tail.spd = Number(fieldVal("spd"));
     tail.su = Number(fieldVal("su") || "0");
+    if (!fieldOn("leadMatch")) tail.leadMatch = false;
   }
   if (maps.ranges.length) tail.mp = maps.ranges;
   const days = daysOffToSave([...edOffDates], staff7);
@@ -2659,6 +2737,7 @@ function edFormHTML(): string {
       </div>
       <div id="edLead" class="edgrid" style="margin-top:8px"${t.k === "lead" ? "" : " hidden"}>
         <label>Type<br><select data-f="role"><option value="leadplane"${leadRole(t) !== "asm" ? " selected" : ""}>Leadplane</option><option value="asm"${t.role === "asm" ? " selected" : ""}>ASM</option></select></label>
+        <label class="edcheck"><input type="checkbox" data-f="leadMatch"${t.leadMatch === false ? "" : " checked"}> Use in Lead/ASM matching</label>
         ${input("su", "Startup/launch time (min)", String(t.su ?? 0), note("Optional. Added when this ship is still on the ground."))}
       </div>
       </div>

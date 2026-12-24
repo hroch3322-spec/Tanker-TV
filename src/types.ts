@@ -56,6 +56,8 @@ export type Tail = {
   do?: string[];
   /** True only when someone chose 7 day staffing. Missing means days off were not entered. */
   staff7?: boolean;
+  /** False leaves this lead out of Lead/ASM matching. Missing means it may be matched. */
+  leadMatch?: boolean;
 };
 
 export type EteModel = {
