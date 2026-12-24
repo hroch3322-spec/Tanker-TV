@@ -17,34 +17,35 @@ export function positionIsNewer(prevTimeMs: number, nextTimeMs: number): boolean
   return nextTimeMs - prevTimeMs > FIRE_TIME_SLACK_MS;
 }
 
-export function dwellAddMinutes(prevPollMs: number, nextPollMs: number): number {
-  return Math.min(Math.max((nextPollMs - prevPollMs) / 60000, 0), 1.5);
+/** Minutes between two real position times, capped at 1.5 minutes for one step. */
+export function dwellAddMinutes(prevPosTimeMs: number, nextPosTimeMs: number): number {
+  return Math.min(Math.max((nextPosTimeMs - prevPosTimeMs) / 60000, 0), 1.5);
 }
 
 export type DwellClock = {
   min: number;
   lastPosTime: number | null;
-  lastPoll: number | null;
 };
 
-/** Add near-fire time only when the position itself is newer. */
+/** Add near-fire time only when the position itself is newer. A held position leaves the last counted time unchanged. */
 export function advanceDwell(state: DwellClock, answerTime: number, totalAgeSec: number): DwellClock {
   const posTime = positionTimeMs(answerTime, totalAgeSec);
-  if (state.lastPosTime != null && !positionIsNewer(state.lastPosTime, posTime)) {
-    return { min: state.min, lastPosTime: state.lastPosTime, lastPoll: answerTime };
+  if (state.lastPosTime == null) {
+    return { min: state.min, lastPosTime: posTime };
   }
-  if (state.lastPosTime == null || state.lastPoll == null) {
-    return { min: state.min, lastPosTime: posTime, lastPoll: answerTime };
+  if (!positionIsNewer(state.lastPosTime, posTime)) {
+    return state;
   }
+  const prevMs = Math.round(state.min * 60000);
+  const addMs = Math.round(dwellAddMinutes(state.lastPosTime, posTime) * 60000);
   return {
-    min: state.min + dwellAddMinutes(state.lastPoll, answerTime),
+    min: (prevMs + addMs) / 60000,
     lastPosTime: posTime,
-    lastPoll: answerTime,
   };
 }
 
 export function dwellMinutesForSamples(samples: { answerTime: number; totalAgeSec: number }[]): number {
-  let state: DwellClock = { min: 0, lastPosTime: null, lastPoll: null };
+  let state: DwellClock = { min: 0, lastPosTime: null };
   for (const sample of samples) state = advanceDwell(state, sample.answerTime, sample.totalAgeSec);
   return state.min;
 }

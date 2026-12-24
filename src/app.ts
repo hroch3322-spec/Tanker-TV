@@ -498,8 +498,9 @@ function updateFireDwell() {
     if (ft && ft.lastPoll === a.ts) continue;
     const posTime = positionTimeMs(now, positionAgeSec(a, now));
     if (ft && ft.lastPosTime != null && !positionIsNewer(ft.lastPosTime, posTime)) {
-      // Same position time, within rounding. Not new time near the fire.
+      // Held position. Leave the last counted position time unchanged.
       ft.lastPoll = a.ts;
+      ft.lastNear = now;
       continue;
     }
     if (rampParked(a, k)) {
@@ -524,7 +525,7 @@ function updateFireDwell() {
         };
       } else {
         const next = advanceDwell(
-          { min: ft.min, lastPosTime: ft.lastPosTime, lastPoll: ft.lastPoll },
+          { min: ft.min, lastPosTime: ft.lastPosTime },
           a.ts,
           positionAgeSec(a, now),
         );
@@ -533,7 +534,7 @@ function updateFireDwell() {
           ft.turn += Math.min(angDiff(a.track, ft.lastTrk), 40);
         if (typeof a.track === "number") ft.lastTrk = a.track;
         ft.lastNear = now;
-        ft.lastPoll = next.lastPoll ?? a.ts;
+        ft.lastPoll = a.ts;
         ft.lastPosTime = next.lastPosTime;
       }
     } else if (ft) {

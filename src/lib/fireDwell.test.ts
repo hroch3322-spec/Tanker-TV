@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { dwellMinutesForSamples, positionAgeWithSnapshot } from "./fireDwell";
 
+function movingSamples(stepSec: number, untilSec: number) {
+  const start = 1_700_000_000_000;
+  const samples = [];
+  for (let sec = 0; sec <= untilSec; sec += stepSec) {
+    samples.push({ answerTime: start + sec * 1000, totalAgeSec: 1 });
+  }
+  return samples;
+}
+
 describe("held aircraft positions", () => {
   it("adds the server snapshot age so an old position does not look new", () => {
     expect(positionAgeWithSnapshot(4, 90)).toBe(94);
@@ -21,19 +30,16 @@ describe("held aircraft positions", () => {
     for (let sec = 0; sec <= 15 * 60; sec += 5) {
       samples.push({ answerTime: start + sec * 1000, totalAgeSec: sec });
     }
-    const minutes = dwellMinutesForSamples(samples);
-    expect(minutes).toBe(0);
-    expect(minutes).toBeLessThan(6);
+    expect(dwellMinutesForSamples(samples)).toBe(0);
   });
 
-  it("still marks a real moving ship working at about 6 minutes", () => {
-    const start = 1_700_000_000_000;
-    const samples = [];
-    for (let sec = 0; sec <= 6 * 60 + 5; sec += 5) {
-      samples.push({ answerTime: start + sec * 1000, totalAgeSec: 1 });
-    }
-    const minutes = dwellMinutesForSamples(samples);
-    expect(minutes).toBeGreaterThanOrEqual(6);
-    expect(minutes).toBeLessThan(6.3);
-  });
+  for (const step of [1, 5, 10, 20, 30]) {
+    it(`marks a real ship working at about 6 minutes with positions every ${step} seconds`, () => {
+      const before = dwellMinutesForSamples(movingSamples(step, 6 * 60 - step));
+      const atSix = dwellMinutesForSamples(movingSamples(step, 6 * 60));
+      expect(before).toBeLessThan(6);
+      expect(atSix).toBeGreaterThanOrEqual(6);
+      expect(atSix).toBeLessThan(6 + step / 60 + 0.05);
+    });
+  }
 });
