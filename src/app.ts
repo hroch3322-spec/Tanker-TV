@@ -21,7 +21,7 @@ import {
   tailError,
   westLon,
 } from "./lib/roster";
-import { arrivesInSunsetSupervision, closestSupervision, SUNSET_SUPERVISION_MSG, supervisionKind, type SupFix } from "./lib/aerial";
+import { arrivesInSunsetSupervision, closestSupervision, SUNSET_SUPERVISION_MSG, supervisionEtaMin, supervisionKind, type SupFix } from "./lib/aerial";
 import { delayIsStandard, delayMinutes, ETE_ALLOW_MIN, ETE_MODELS, ETE_SRC } from "./lib/ete";
 import {
   HOLD_TEXT,
@@ -75,7 +75,7 @@ import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
 import { HOUSE_CLOSED, HOUSE_OPEN, baseHouseColor, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "./lib/mapdates";
 import { cleanDaysOff, daysOffOutsideMap, daysOffToSave, likelyOldDaysOffDamage, patternDaysOff, sameDaysOff } from "./lib/daysOff";
-import { cruiseTas } from "./lib/cruise";
+import { cruiseTas, typicalCruiseKt } from "./lib/cruise";
 import { registryFill } from "./lib/registry";
 import { keyFor, shapeChoices, shapeKey, svg } from "./lib/silhouettes";
 import { suggestError, type SuggestKind } from "./lib/suggest";
@@ -413,6 +413,8 @@ let tacScope = "national";
 const tacExpanded = new Set<string>();
 let eteOpen = new Set<string>(),
   eteProfile: "fire" | "repo" = "fire";
+const leadListOpen = new Set<string>();
+const supervisionListOpen = new Set<string>();
 let fire: [number, number] | null = null,
   fireName: string | null = null,
   fireRef: { id: string | null; name: string | null; lat: number; lon: number } | null = null,
@@ -1670,13 +1672,28 @@ function inAlaska(la: number, lo: number) {
   if (hit === "no") return false;
   return nearest(la, lo, B, (x) => x.la, (x) => x.lo)?.item.g === "AKCC";
 }
+function rampHereLabel(id: string): string {
+  const tail = F.find((item) => item.id === id);
+  if (!tail) return id + " here";
+  const st = fleetStates().find((row) => row.fl.id === id);
+  const tz = st ? leadTimeZone(st) : null;
+  const duty = leadDuty(tail, new Date(), tz);
+  if (duty === "off") {
+    if (tz && isDayOff(tail, new Date(), tz)) return id + " here · day off";
+    return id + " here · off MAP";
+  }
+  return id + " here";
+}
+
 function customDelayHTML(ships: Tail[], distanceNm: number, spd: number): string {
   const bits = ships
-    .filter((tail) => !delayIsStandard(tail))
+    .filter((tail) => !delayIsStandard(tail) || (tail.spd != null && tail.spd > 0 && tail.spd !== spd))
     .map((tail) => {
       const delay = delayMinutes(tail);
-      const min = (distanceNm / spd) * 60 + delay;
-      return `${esc(tail.id)}: ${delay} min delay, ETE ${fmtETE(min)}`;
+      const tailSpd = tail.spd != null && tail.spd > 0 ? tail.spd : spd;
+      const min = (distanceNm / tailSpd) * 60 + delay;
+      const speedBit = tail.spd != null && tail.spd > 0 && tail.spd !== spd ? `, ${tail.spd} kt entered by editor` : "";
+      return `${esc(tail.id)}: ${delay} min delay, ETE ${fmtETE(min)}${speedBit}`;
     });
   return bits.length ? `<div class="etedelay">${bits.join("<br>")}</div>` : "";
 }
@@ -1732,7 +1749,7 @@ function eteHTML(b: Base, d: number) {
     ${repo ? "" : `<div class="etesun">At the ${fireName ? "fire" : "point"}: <b>Sunset ${fmtClock(sun.sunset, tz, true)}</b> · <b>Pumpkin ${fmtClock(dayEnd, tz, true)}</b>${untilStr(dayEnd) && untilStr(dayEnd) !== "passed" ? ` <span>(${untilStr(dayEnd)})</span>` : ""}</div>`}
     ${crossTz ? `<div class="etetz">${b.c} is on a different clock than the ${fireName ? "fire" : "point"} — legs below show <b>departure in ${b.c} time</b> and <b>arrival in ${fireName ? "fire" : "point"} time</b>.</div>` : ""}`;
   const dest = fireName ? esc(fireName) : "point";
-  const supHTML = sunsetSupervisionHTML();
+  const supHTML = sunsetSupervisionHTML(b.c);
   for (const r of rows) {
     const who = r.m.mil
       ? "Military (MAFFS wings)"
@@ -1746,12 +1763,12 @@ function eteHTML(b: Base, d: number) {
         ? `<div class="eteleg">Depart <b>${b.c}</b> ${fmtClock(departNow, baseTz, true)} → ${repo ? "arrive" : "over"} <b>${dest}</b> ${fmtClock(r.arr, tz, true)} <span>· ${fmtETE(r.min)} en route</span></div>`
         : "";
     h += `<div class="eterow${r.na ? " na" : ""}">
-      <div class="mdl">${r.m.n}${r.here.map((t) => `<span class="ramp">${t} here</span>`).join("")}</div>
-      <div class="spd">${r.spd} kt${r.estSpd ? "*" : ""}${r.m.sym || ""}<small>${Math.round(r.spd * 1.150779)} mph</small></div>
+      <div class="mdl">${r.m.n}${r.here.map((id) => `<span class="ramp">${esc(rampHereLabel(id))}</span>`).join("")}</div>
+      <div class="spd">${r.m.fire} kt loaded${r.m.repo == null ? " · no unloaded speed" : " · " + r.m.repo + " kt unloaded"}${r.m.sym || ""}<small>${r.spd} kt${r.estSpd ? "*" : ""} in this view</small></div>
       <div class="tm">${fmtETE(r.min)}<small>${tmSmall}</small></div>
       ${legLine}
       <div class="sub2">${r.gal ? r.gal.toLocaleString() + " gal · " : ""}${who}${r.na ? ` · <span class="eteflag">${r.na}</span>` : r.light ? " · " + r.light : ""}${r.na ? "" : customDelayHTML(r.ships, d, r.spd)}</div>
-      ${r.na ? "" : leadRowPanel(r.m.k, r.ships, r.min)}
+      ${r.na ? "" : leadRowPanel(r.m.k, r.ships, r.min, b.c + ":" + r.m.k)}
       ${r.sunset ? supHTML : ""}
     </div>`;
   }
@@ -1875,7 +1892,7 @@ function supervisionFixes(): SupFix[] {
     const conflict = fire ? fireConflict(workingFirePlace(st), selectedPoint()) : "none";
     const otherFire = conflict === "different" || conflict === "unknown";
     const gs = st.a && typeof st.a.gs === "number" ? st.a.gs : null;
-    const speed = st.fl.k === "lead" ? typicalLeadSpeed(st.fl) : st.fl.spd != null && st.fl.spd > 0 ? { spd: st.fl.spd, typical: false } : null;
+    const speed = typicalLeadSpeed(st.fl);
     out.push({
       id: st.fl.id,
       kind,
@@ -1896,17 +1913,56 @@ function supervisionFixes(): SupFix[] {
   return out;
 }
 
-function sunsetSupervisionHTML(): string {
+function supervisionKindLabel(kind: string): string {
+  return kind === "ASM" ? "ASM" : kind === "Lead" ? "Lead" : "Air Attack";
+}
+
+function supervisionUnused(): string[] {
+  const lines: string[] = [];
+  for (const st of fleetStates()) {
+    const kind = supervisionKind(st.fl);
+    if (!kind || kind === "HLCO") continue;
+    if (st.fl.leadMatch === false) {
+      lines.push(`${st.fl.id}: left out of matching`);
+      continue;
+    }
+    const duty = leadDuty(st.fl, new Date(), leadTimeZone(st));
+    if (duty === "off") {
+      lines.push(`${st.fl.id}: day off or off MAP`);
+      continue;
+    }
+    const place = supervisionWhere(st);
+    if (!place) lines.push(`${st.fl.id}: no position`);
+  }
+  return lines;
+}
+
+function sunsetSupervisionHTML(boxKey: string): string {
   if (!fire) return "";
-  const closest = closestSupervision(supervisionFixes(), fire[0], fire[1]);
-  const rows = closest
+  const fixes = supervisionFixes().filter((fix) => fix.kind !== "HLCO");
+  const scored = fixes
+    .map((fix) => {
+      const dist = distNM(fire![0], fire![1], fix.lat, fix.lon);
+      return { fix, dist, eta: supervisionEtaMin(dist, fix) };
+    })
+    .sort((a, b) => (a.eta ?? Number.POSITIVE_INFINITY) - (b.eta ?? Number.POSITIVE_INFINITY) || a.dist - b.dist);
+  const open = supervisionListOpen.has(boxKey);
+  const shown = open ? scored : scored.filter((row) => row.eta != null).slice(0, 5);
+  const rows = shown
     .map((r) => {
-      const ete = r.eta == null ? "ETE — no speed set" : `ETE ${fmtETE(r.eta)}`;
-      return `<div class="leadrow"><span class="mono">${esc(r.fix.id)}</span> · ${esc(r.fix.kind)} · ${esc(r.fix.where)} · ${ete}</div>`;
+      const delay = r.fix.airborne ? "no delay" : r.fix.launchMin == null ? "delay unknown" : r.fix.launchMin + " min delay";
+      const ete = r.eta == null ? "ETE —" : `ETE ${fmtETE(r.eta)}`;
+      return `<div class="leadrow"><span class="mono">${esc(r.fix.id)}</span> · ${esc(supervisionKindLabel(r.fix.kind))} · ${esc(r.fix.where)} · ${Math.round(r.dist)} NM · ${esc(delay)} · ${ete}</div>`;
     })
     .join("");
-  const empty = rows ? "" : `<div class="leadhold">No aerial supervision platform with a position</div>`;
-  return `<div class="leadbox"><h4>Closest aerial supervision</h4>${rows}${empty}</div>`;
+  const unused = open
+    ? supervisionUnused()
+        .map((line) => `<div class="leadamber">${esc(line)}</div>`)
+        .join("")
+    : "";
+  const empty = rows || unused ? "" : `<div class="leadhold">No aerial supervision platform with a usable time</div>`;
+  const toggle = `<button type="button" class="leadmore" data-supall="${esc(boxKey)}">${open ? "Show fewer" : "Show all"}</button>`;
+  return `<div class="leadbox"><h4>Closest aerial supervision</h4>${rows}${unused}${empty}${toggle}</div>`;
 }
 
 function selectedPoint(): { lat: number; lon: number; fire: { id: string | null; name: string | null; lat: number | null; lon: number | null } | null } {
@@ -2038,16 +2094,16 @@ function leadMatchNotes(): string[] {
   return lines;
 }
 
-function leadRowPanel(modelKey: string, ships: Tail[], tankerMin: number): string {
-  if (modelKey === "dc10") return leadAsmPanel("vlat", tankerMin);
-  if (modelKey === "maffs") return leadAsmPanel("maffs", tankerMin);
+function leadRowPanel(modelKey: string, ships: Tail[], tankerMin: number, boxKey: string): string {
+  if (modelKey === "dc10") return leadAsmPanel("vlat", tankerMin, boxKey);
+  if (modelKey === "maffs") return leadAsmPanel("maffs", tankerMin, boxKey);
   const needs = ships.map(leadNeed).filter((n): n is LeadNeed => n != null);
   if (!needs.length) {
     if (ships.some(aktpClears)) return `<div class="leadnote">Non-IA PIC with AKTP on board — Lead/ASM not required</div>`;
     return "";
   }
   const need = needs.includes("vlat") ? "vlat" : needs.includes("maffs") ? "maffs" : "nia";
-  return leadAsmPanel(need, tankerMin);
+  return leadAsmPanel(need, tankerMin, boxKey);
 }
 
 function leadTimingResult(need: LeadNeed, tankerMin: number, ranked: { fix: LeadFix; eta: number }[]): string {
@@ -2089,29 +2145,35 @@ function vlatOnSceneLine(): string {
   return "No lead seen on scene";
 }
 
-function leadAsmPanel(need: LeadNeed, tankerMin: number): string {
+function leadTypeLabel(id: string): string {
+  const tail = F.find((item) => item.id === id);
+  return tail && leadRole(tail) === "asm" ? "ASM" : "Lead";
+}
+
+function leadAsmPanel(need: LeadNeed, tankerMin: number, boxKey: string): string {
   if (!fire) return "";
   const fixes = leadFixes();
-  const { ranked, noSpeed } = rankLeadAsm(fixes, fire[0], fire[1]);
-  const rows = ranked
-    .map(
-      (r) =>
-        `<div class="leadrow"><span class="mono">${esc(r.fix.id)}</span> (${esc(r.fix.base)}) — ETA ${fmtHM(r.eta)}${r.fix.speedTypical ? " · typical speed" : ""}</div>`,
-    )
-    .join("");
-  const amber = noSpeed
-    .map((r) => `<div class="leadamber">${esc(r.fix.id)} (${esc(r.fix.base)}) — ETA — no speed set</div>`)
-    .join("");
+  const { ranked } = rankLeadAsm(fixes, fire[0], fire[1]);
   const result = leadTimingResult(need, tankerMin, ranked);
-  const notes = ranked.length
+  const best = earliestQualifiedLead(ranked);
+  const open = leadListOpen.has(boxKey);
+  const soonest = ranked.filter((row) => row.eta != null).slice(0, 5);
+  const shown = [...soonest];
+  if (best && !shown.some((row) => row.fix.id === best.fix.id)) shown.push(best);
+  const rows = shown
+    .map((r) => {
+      const delay = r.fix.airborne ? "no delay" : (r.fix.launchMin ?? 0) + " min delay";
+      return `<div class="leadrow"><span class="mono">${esc(r.fix.id)}</span> · ${esc(leadTypeLabel(r.fix.id))} · ${esc(r.fix.base)} · ${Math.round(r.dist)} NM · ${esc(delay)} · ETE ${fmtHM(r.eta)}${r.fix.speedTypical ? " · typical" : ""}</div>`;
+    })
+    .join("");
+  const unused = open
     ? leadMatchNotes()
         .map((line) => `<div class="leadamber">${esc(line)}</div>`)
         .join("")
     : "";
-  if (need === "vlat") {
-    return `<div class="leadbox"><h4>Closest Lead/ASM</h4>${rows || ""}${amber}${notes}<div class="leadrow">${esc(VLAT_FS_LINE)}</div>${result}<div class="leadrow">${esc(VLAT_PMS_LINE)}</div><div class="leadrow">${esc(vlatOnSceneLine())}</div></div>`;
-  }
-  return `<div class="leadbox"><h4>Closest Lead/ASM</h4>${rows || ""}${amber}${notes}${result}</div>`;
+  const toggle = `<button type="button" class="leadmore" data-leadall="${esc(boxKey)}">${open ? "Show fewer" : "Show all"}</button>`;
+  const vlat = need === "vlat" ? `<div class="leadrow">${esc(VLAT_FS_LINE)}</div><div class="leadrow">${esc(VLAT_PMS_LINE)}</div><div class="leadrow">${esc(vlatOnSceneLine())}</div>` : "";
+  return `<div class="leadbox"><h4>Closest Lead/ASM</h4>${result}${vlat}${rows}${unused}${toggle}</div>`;
 }
 
 function renderFleetKindBar() {
@@ -2934,11 +2996,11 @@ function shapeNow(): string {
 function paintCruiseNote() {
   const note = document.getElementById("edSpdNote");
   if (!note) return;
-  const typical = cruiseTas(shapeNow());
-  const base = typical != null
-    ? "Typical cruise for this model. Change it if this ship is different."
-    : "No typical speed is on file for this model.";
-  note.textContent = fieldVal("k") === "lead" ? base + " Required for Lead/ASM ETE." : base;
+  const typed = fieldVal("spd").trim();
+  const typical = typicalCruiseKt(fieldVal("t")) ?? cruiseTas(shapeNow());
+  if (typed) note.textContent = "entered by editor";
+  else if (typical != null) note.textContent = "typical";
+  else note.textContent = "Model not recognized. Speed left blank.";
 }
 
 function rememberShape() {
@@ -2951,7 +3013,7 @@ function onSilhouetteChange() {
   const box = document.querySelector('#edForm [data-f="spd"]') as HTMLInputElement | null;
   const next = shapeNow();
   if (box) {
-    const typical = cruiseTas(next);
+    const typical = typicalCruiseKt(fieldVal("t")) ?? cruiseTas(next);
     const prev = cruiseTas(edCruiseSil);
     const cur = box.value.trim();
     if (!cur || (prev != null && cur === String(prev))) box.value = typical != null ? String(typical) : "";
@@ -2989,7 +3051,12 @@ async function lookupReg() {
       else if (cur !== fill.hex) note = `Registry hex is ${fill.hex}. This form still has ${cur}.`;
     }
     const spdEl = document.querySelector('#edForm [data-f="spd"]') as HTMLInputElement | null;
-    if (spdEl && !spdEl.value.trim() && fill.spd != null) spdEl.value = String(fill.spd);
+    if (fill.spd == null) note = note ? note + " Model not recognized. Speed left blank." : "Model not recognized. Speed left blank.";
+    else if (spdEl) {
+      const typed = spdEl.value.trim();
+      if (!typed) spdEl.value = String(fill.spd);
+      else if (typed !== String(fill.spd) && window.confirm(`Replace the typed speed ${typed} with ${fill.spd}?`)) spdEl.value = String(fill.spd);
+    }
     if (errEl) errEl.textContent = note;
     paintSilPreview();
     edCruiseSil = shapeNow();
@@ -4064,6 +4131,22 @@ function bind() {
     setFleetFilter(btn.dataset.ff as FleetFilter);
   };
   const onListClick = (e: Event) => {
+    const leadAll = (e.target as HTMLElement).closest("[data-leadall]") as HTMLElement | null;
+    if (leadAll?.dataset.leadall) {
+      const key = leadAll.dataset.leadall;
+      if (leadListOpen.has(key)) leadListOpen.delete(key);
+      else leadListOpen.add(key);
+      render();
+      return;
+    }
+    const supAll = (e.target as HTMLElement).closest("[data-supall]") as HTMLElement | null;
+    if (supAll?.dataset.supall) {
+      const key = supAll.dataset.supall;
+      if (supervisionListOpen.has(key)) supervisionListOpen.delete(key);
+      else supervisionListOpen.add(key);
+      render();
+      return;
+    }
     const plus = (e.target as HTMLElement).closest("[data-tacplus]") as HTMLElement | null;
     if (plus && mode === "tac") {
       const code = plus.dataset.tacplus || "";
