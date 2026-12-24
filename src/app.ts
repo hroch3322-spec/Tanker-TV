@@ -2962,6 +2962,21 @@ function showEditorGate() {
   ($("edPass") as HTMLInputElement).focus();
 }
 
+/** Copy unsaved editor fields into the draft so a redraw does not wipe them. */
+function keepEditorTyping() {
+  if (!edDraft || !document.getElementById("edRecord")) return;
+  const draft = edDraft as unknown as Record<string, unknown>;
+  document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("#edForm [data-f]").forEach((el) => {
+    const name = el.dataset.f;
+    if (!name) return;
+    if (el instanceof HTMLInputElement && el.type === "checkbox") draft[name] = el.checked;
+    else if (name === "g" || name === "spd" || name === "su") {
+      const n = Number(el.value);
+      draft[name] = Number.isFinite(n) ? n : el.value;
+    } else draft[name] = el.value;
+  });
+}
+
 function enterEditor() {
   mode = "editor";
   $("editorGate").hidden = true;
@@ -3367,9 +3382,10 @@ function bind() {
       $("edPassErr").textContent = "That password is not right.";
       return;
     }
-    editorOk = true;
+      editorOk = true;
     editorLockShown = false;
     renderTrackWarn();
+    keepEditorTyping();
     try {
       sessionStorage.setItem(EDITOR_KEY, "1");
       sessionStorage.setItem(EDITOR_TOKEN_KEY, editorTokenMem);
