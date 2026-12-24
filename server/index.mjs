@@ -111,26 +111,39 @@ function considerExtras(extra, approved, now) {
 
 const WRONG_PASS_LIMIT = 5;
 const WRONG_PASS_LOCK_MS = 60_000;
-const wrongPasswords = new Map();
+/**
+ * One shared limit for every editor-password check.
+ * The socket address is not used: behind a host such as Render, every visitor
+ * can appear as the same proxy address, so a per-address limit would let one
+ * guesser lock everyone or would not limit anyone. Forwarded headers such as
+ * X-Forwarded-For are ignored because a visitor can fake them.
+ */
+const wrongPassword = { count: 0, lockedUntil: 0 };
+
+function passwordLocked() {
+  return wrongPassword.lockedUntil > nowMs();
+}
+
+/** Returns true only when the password is checked and matches. A lock skips the check. */
+function checkEditorPassword(got) {
+  if (passwordLocked()) return false;
+  if (passMatches(got)) {
+    wrongPassword.count = 0;
+    wrongPassword.lockedUntil = 0;
+    return true;
+  }
+  wrongPassword.count += 1;
+  if (wrongPassword.count >= WRONG_PASS_LIMIT) {
+    wrongPassword.lockedUntil = nowMs() + WRONG_PASS_LOCK_MS;
+  }
+  return false;
+}
 
 /** Password comes from a header, never the address. A bad password does not block positions. */
 function editorApproved(req) {
   const raw = req.headers["x-editor-pass"];
   if (typeof raw !== "string" || !raw.trim()) return false;
-  const ip = req.socket.remoteAddress || "";
-  const now = nowMs();
-  const state = wrongPasswords.get(ip);
-  if (state && state.lockedUntil > now) return false;
-  if (passMatches(raw)) {
-    wrongPasswords.delete(ip);
-    return true;
-  }
-  const count = (state?.count || 0) + 1;
-  wrongPasswords.set(ip, {
-    count,
-    lockedUntil: count >= WRONG_PASS_LIMIT ? now + WRONG_PASS_LOCK_MS : 0,
-  });
-  return false;
+  return checkEditorPassword(raw);
 }
 
 /** adsb.fi allows about one request a second. adsb.lol's free day is 500 requests, so it is the backup. */
@@ -826,7 +839,11 @@ async function postEditorAuth(req, res) {
     json(res, 400, { ok: false, error: "That password is not right." });
     return;
   }
-  if (!passMatches(j.password)) {
+  if (passwordLocked()) {
+    json(res, 429, { ok: false, error: "Too many wrong passwords. Try again in a minute." });
+    return;
+  }
+  if (!checkEditorPassword(j.password)) {
     json(res, 401, { ok: false, error: "That password is not right." });
     return;
   }
@@ -839,7 +856,11 @@ function listSuggest(req, res) {
     return;
   }
   const pass = req.headers["x-atv-pass"] || "";
-  if (!passMatches(pass)) {
+  if (passwordLocked()) {
+    json(res, 429, { ok: false, error: "Too many wrong passwords. Try again in a minute." });
+    return;
+  }
+  if (!checkEditorPassword(pass)) {
     json(res, 401, { ok: false, error: "That password is not right." });
     return;
   }
