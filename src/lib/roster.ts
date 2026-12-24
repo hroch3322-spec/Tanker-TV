@@ -20,6 +20,27 @@ export function replaceAll<T>(target: T[], next: T[]) {
   target.splice(0, target.length, ...next);
 }
 
+/** Old wrong hexes. A saved roster is updated only when the N-number still matches and the hex is still the old one. */
+const HEX_REPAIRS = [
+  { id: "T-40", r: "N470NA", from: "a5c243", to: "a5c247" },
+  { id: "T-41", r: "N471NA", from: "a5c5fa", to: "a5c5fe" },
+  { id: "T-160", r: "N839AC", from: "ab7165", to: "ab79cc" },
+  { id: "T-167", r: "N635AC", from: "a854a2", to: "a85052" },
+];
+
+export function repairSavedHexes(saved: Tail[]): { fleet: Tail[]; changed: boolean } {
+  let changed = false;
+  const fleet = saved.map((tail) => {
+    const fix = HEX_REPAIRS.find((row) => row.id === tail.id);
+    if (!fix) return tail;
+    if ((tail.r || "").toUpperCase() !== fix.r) return tail;
+    if ((tail.h || "").toLowerCase() !== fix.from) return tail;
+    changed = true;
+    return { ...tail, h: fix.to };
+  });
+  return { fleet, changed };
+}
+
 /** Copy a bundled silhouette onto a saved tail of the same N-number when that tail has none. */
 export function mergeBundledShapes(saved: Tail[], bundled: Tail[]): Tail[] {
   const byId = new Map(bundled.map((t) => [t.id, t]));

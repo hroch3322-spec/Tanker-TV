@@ -1,6 +1,7 @@
 import type { Base, Tail } from "../types";
 import { ETE_MODELS } from "./ete";
 import { hasHex, isTanker, kindOf } from "./fleetFilter";
+import { hexForNNumber } from "./nnumberHex";
 
 export const EXPECT_BASES = 67;
 export const EXPECT_FLEET = 155;
@@ -72,6 +73,12 @@ export function selfTest(B: Base[], F: Tail[]): string[] {
     } else if (f.r) {
       // Pending tails with no N-number yet (e.g. CAL FIRE HC-130s) may omit hex.
       fail.push(`${id}: bad ICAO hex "${f.h}"`);
+    }
+    const reg = String(f.r || "").toUpperCase();
+    if (/^N[1-9]/.test(reg)) {
+      const want = hexForNNumber(reg);
+      if (!want || want !== String(f.h || "").toLowerCase())
+        fail.push(`${id}: N-number ${reg} does not match hex ${f.h || "(blank)"}`);
     }
     if (!isFinite(f.g)) fail.push(`${id}: non-numeric tank capacity`);
     if (isTanker(f) && !(f.g > 0)) fail.push(`${id}: tanker missing tank capacity`);
