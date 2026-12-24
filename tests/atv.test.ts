@@ -457,7 +457,7 @@ describe("sunset aerial supervision", () => {
     expect(supervisionKind(lat)).toBeNull();
   });
 
-  it("lists the two closest platforms and an ETE only when a speed is known", () => {
+  it("lists the two soonest platforms and an ETE only when a speed is known", () => {
     const fire: [number, number] = [40, -105];
     const fixes: SupFix[] = [
       { id: "FAR", kind: "Lead", where: "At Billings (BIL)", lat: 45, lon: -108, spd: 200, gs: null, airborne: false, launchMin: 0 },
@@ -467,6 +467,7 @@ describe("sunset aerial supervision", () => {
     ];
     const closest = closestSupervision(fixes, fire[0], fire[1]);
     expect(closest.map((r) => r.fix.id)).toEqual(["H-3", "AA101"]);
+    expect(closest[0].eta!).toBeLessThan(closest[1].eta!);
     expect(closest[0].eta).toBeCloseTo((closest[0].dist / 90) * 60 + 5, 5);
     expect(closest[1].eta).toBeCloseTo((closest[1].dist / 120) * 60, 5);
     expect(supervisionEtaMin(60, { spd: null, gs: 40, airborne: true, launchMin: 0 })).toBeNull();

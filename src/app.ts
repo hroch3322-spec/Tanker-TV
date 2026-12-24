@@ -29,6 +29,7 @@ import {
   LEAD_TIP,
   aktpClears,
   assessLeadMatch,
+  leadDuty,
   typicalLeadSpeed,
   leadOnSceneNow,
   leadTimingTone,
@@ -1680,7 +1681,7 @@ function eteHTML(b: Base, d: number) {
   const rows = ETE_MODELS.map((m) => {
     const spd = repo ? (m.repo ?? m.fire) : m.fire;
     const min = (d / spd) * 60 + ETE_ALLOW_MIN;
-    const ships = m.match ? F.filter((f) => m.match!.test(f.t)) : [];
+    const ships = m.match ? F.filter((f) => m.match!.test(f.t) && tankerListedAsAvailable(f)) : [];
     const gal = m.gal || (ships.length ? Math.max(...ships.map((f) => f.g)) : 0);
     const here = m.match ? ramp.filter((s) => m.match!.test(s.fl.t)).map((s) => s.fl.id) : [];
     let na = "";
@@ -1834,24 +1835,46 @@ function supervisionWhere(st: FleetState): { lat: number; lon: number; where: st
   return { lat, lon, where: "Airborne", airborne: true };
 }
 
+function tankerListedAsAvailable(fl: Tail): boolean {
+  const st = fleetStates().find((row) => row.fl.id === fl.id);
+  const tz = st ? leadTimeZone(st) : null;
+  if (!tz) return leadDuty(fl, new Date(), tz) !== "off";
+  return leadDuty(fl, new Date(), tz) !== "off";
+}
+
 function supervisionFixes(): SupFix[] {
   const out: SupFix[] = [];
+  const when = new Date();
   for (const st of fleetStates()) {
     const kind = supervisionKind(st.fl);
     if (!kind) continue;
+    if (st.fl.leadMatch === false) continue;
+    const duty = leadDuty(st.fl, when, leadTimeZone(st));
+    if (duty === "off") continue;
     const place = supervisionWhere(st);
     if (!place) continue;
+    const age = st.a ? st.a.age : null;
+    if (place.airborne && (age == null || age > 600)) continue;
+    const workingFire = st.c.code === "fire" && st.c.fire ? st.c.fire.n : null;
+    const otherFire = !!(workingFire && fireName && workingFire !== fireName);
     const gs = st.a && typeof st.a.gs === "number" ? st.a.gs : null;
+    const speed = st.fl.k === "lead" ? typicalLeadSpeed(st.fl) : st.fl.spd != null && st.fl.spd > 0 ? { spd: st.fl.spd, typical: false } : null;
+    const launchKnown = st.fl.su != null && Number.isFinite(st.fl.su);
     out.push({
       id: st.fl.id,
       kind,
-      where: place.where,
+      where:
+        place.where +
+        (duty === "unknown" ? " · duty status unknown" : "") +
+        (place.airborne || age == null ? "" : " · last seen " + fmtAge(age) + " ago") +
+        (otherFire ? " · working a different fire" : "") +
+        (speed?.typical ? " · typical speed" : ""),
       lat: place.lat,
       lon: place.lon,
-      spd: st.fl.spd != null && st.fl.spd > 0 ? st.fl.spd : null,
-      gs,
+      spd: speed ? speed.spd : null,
+      gs: place.airborne ? gs : null,
       airborne: place.airborne,
-      launchMin: st.fl.su ?? 0,
+      launchMin: place.airborne ? 0 : launchKnown ? st.fl.su! : null,
     });
   }
   return out;

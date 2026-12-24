@@ -25,7 +25,7 @@ export type SupFix = {
   spd: number | null;
   gs: number | null;
   airborne: boolean;
-  launchMin: number;
+  launchMin: number | null;
 };
 
 /**
@@ -39,13 +39,14 @@ export function supervisionEtaMin(
   if (!(distNm >= 0)) return null;
   if (fix.airborne && fix.gs != null && fix.gs > SUPERVISION_GS_MIN) return (distNm / fix.gs) * 60;
   if (fix.spd != null && fix.spd > 0) {
+    if (!fix.airborne && (fix.launchMin == null || !Number.isFinite(fix.launchMin))) return null;
     const launch = fix.airborne ? 0 : Math.max(0, fix.launchMin || 0);
     return (distNm / fix.spd) * 60 + launch;
   }
   return null;
 }
 
-/** Two nearest platforms that have a position. Order is distance, not ETA. */
+/** Platforms that have a position, soonest arrival first. A missing ETA sorts after a known one. */
 export function closestSupervision(
   fixes: SupFix[],
   fireLa: number,
@@ -58,7 +59,7 @@ export function closestSupervision(
       const dist = distNM(fireLa, fireLo, fix.lat, fix.lon);
       return { fix, dist, eta: supervisionEtaMin(dist, fix) };
     })
-    .sort((a, b) => a.dist - b.dist || (a.eta ?? Number.POSITIVE_INFINITY) - (b.eta ?? Number.POSITIVE_INFINITY))
+    .sort((a, b) => (a.eta ?? Number.POSITIVE_INFINITY) - (b.eta ?? Number.POSITIVE_INFINITY) || a.dist - b.dist)
     .slice(0, n);
 }
 
