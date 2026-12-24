@@ -216,6 +216,17 @@ const acState = {
 };
 let aircraftInflight = null;
 let airplanesNextTry = 0;
+let airplanesSkipUntil = 0;
+
+function airplanesRetryAfterMs(err) {
+  const raw = err?.retryAfter;
+  if (raw == null || raw === "") return 60_000;
+  const secs = Number(raw);
+  if (Number.isFinite(secs) && secs >= 0) return Math.min(secs, 24 * 3600) * 1000;
+  const when = Date.parse(raw);
+  if (Number.isFinite(when)) return Math.min(Math.max(0, when - nowMs()), 24 * 3600 * 1000);
+  return 60_000;
+}
 const fireState = {
   at: 0,
   payload: null,
@@ -345,7 +356,7 @@ async function loadAircraft() {
       acState.payload &&
       now - acState.at < settings.pollMs;
     if (liveFresh) return packAircraft(settings, { cached: true, stale: false });
-    if (now >= airplanesNextTry) {
+    if (now >= airplanesNextTry && now >= airplanesSkipUntil) {
       airplanesNextTry = now + settings.pollMs;
       try {
         const j = await callAirplanesLive(hexes, settings);
@@ -358,6 +369,7 @@ async function loadAircraft() {
         return packAircraft(settings, { cached: false, ageSec: 0, stale: false });
       } catch (e) {
         acState.liveFailed = true;
+        if (e.status === 429) airplanesSkipUntil = nowMs() + airplanesRetryAfterMs(e);
         errors.push(`api.airplanes.live: ${redactSecret(e.name === "AbortError" ? "timeout" : e.message, settings.key)}`);
       }
     } else if (publicAnswerFresh(now)) {

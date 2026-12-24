@@ -123,6 +123,7 @@ export async function fetchAirplanesLive(hexes, settings, opts = {}) {
       const why = parsed && typeof parsed.error === "string" ? parsed.error.slice(0, 180) : "";
       const err = new Error(redactSecret(`HTTP ${r.status}${why ? " " + why : ""}`, settings.key));
       err.status = r.status;
+      if (r.status === 429) err.retryAfter = r.headers?.get?.("retry-after") || "";
       throw err;
     }
     if (!parsed || !Array.isArray(parsed.ac)) throw new Error("bad payload");

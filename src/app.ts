@@ -56,6 +56,7 @@ import { matchFires, type FireQuery } from "./lib/fireSearch";
 import { tfrHover, tfrPopupHtml, type TfrProps } from "./lib/tfrCard";
 import { esc } from "./lib/html";
 import { fmtAge, fmtETE, fmtFireDate, parsePos, positionAgeSec, shortIrwin } from "./lib/parse";
+import { positionAgeWithSnapshot, repeatedFireSample } from "./lib/fireDwell";
 import { selfTest } from "./lib/selftest";
 import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
@@ -77,6 +78,8 @@ type AcRec = {
   gs: number | null;
   track: number | null;
   vr: number | null;
+  /** Feed age of this position, before the server snapshot age is added. */
+  seen: number;
   age: number;
   ts: number;
   call: string;
@@ -469,7 +472,17 @@ const WORK_MIN = 6,
   WORK_GRACE_MS = 120000;
 const fireTrack: Record<
   string,
-  { fire: string; min: number; turn: number; lastTrk: number | null; lastNear: number; lastPoll: number }
+  {
+    fire: string;
+    min: number;
+    turn: number;
+    lastTrk: number | null;
+    lastNear: number;
+    lastPoll: number;
+    lastLat: number;
+    lastLon: number;
+    lastSeen: number;
+  }
 > = {};
 
 function updateFireDwell() {
@@ -483,6 +496,19 @@ function updateFireDwell() {
       continue;
     }
     if (ft && ft.lastPoll === a.ts) continue;
+    if (
+      ft &&
+      a.lat != null &&
+      a.lon != null &&
+      repeatedFireSample(
+        { lat: ft.lastLat, lon: ft.lastLon, seen: ft.lastSeen },
+        { lat: a.lat, lon: a.lon, seen: a.seen },
+      )
+    ) {
+      // The same held position is not new time near the fire.
+      ft.lastPoll = a.ts;
+      continue;
+    }
     if (rampParked(a, k)) {
       if (ft) {
         if (now - ft.lastNear > WORK_GRACE_MS) delete fireTrack[k];
@@ -501,6 +527,9 @@ function updateFireDwell() {
           lastTrk: typeof a.track === "number" ? a.track : null,
           lastNear: now,
           lastPoll: a.ts,
+          lastLat: a.lat,
+          lastLon: a.lon,
+          lastSeen: a.seen,
         };
       } else {
         ft.min += Math.min(Math.max((a.ts - ft.lastPoll) / 60000, 0), 1.5);
@@ -509,6 +538,9 @@ function updateFireDwell() {
         if (typeof a.track === "number") ft.lastTrk = a.track;
         ft.lastNear = now;
         ft.lastPoll = a.ts;
+        ft.lastLat = a.lat;
+        ft.lastLon = a.lon;
+        ft.lastSeen = a.seen;
       }
     } else if (ft) {
       if (now - ft.lastNear > WORK_GRACE_MS) delete fireTrack[k];
@@ -599,8 +631,10 @@ async function pollAircraft() {
     const j = await r.json();
     if (!j || !Array.isArray(j.ac)) throw new Error("bad payload");
     const now = Date.now();
+    const ageSec = typeof j.ageSec === "number" ? j.ageSec : 0;
     for (const rec of j.ac || []) {
       const h = (rec.hex || "").toLowerCase();
+      const seen = rec.seen_pos != null ? rec.seen_pos : rec.seen ?? 0;
       ac[h] = {
         lat: rec.lat ?? null,
         lon: rec.lon ?? null,
@@ -608,7 +642,8 @@ async function pollAircraft() {
         gs: rec.gs ?? null,
         track: rec.track ?? null,
         vr: rec.baro_rate != null ? rec.baro_rate : rec.geom_rate != null ? rec.geom_rate : null,
-        age: rec.seen_pos != null ? rec.seen_pos : rec.seen ?? 0,
+        seen,
+        age: positionAgeWithSnapshot(seen, ageSec),
         ts: now,
         call: (rec.flight || "").trim(),
         icao: rememberIcao(h, typeof rec.t === "string" ? rec.t : ""),
@@ -618,7 +653,6 @@ async function pollAircraft() {
     // Missing hexes keep their last sample (age + ts). Current age is
     // positionAgeSec at display time — do not accumulate here or each poll
     // compounds and "6 min" becomes "6 h".
-    const ageSec = typeof j.ageSec === "number" ? j.ageSec : 0;
     lastUpdate = j.stale ? now - ageSec * 1000 : now;
     acStale = !!j.stale;
     acSource = j.source || "";
@@ -1484,7 +1518,7 @@ function fleetStates(): FleetState[] {
     } else {
       const lg = lastGood[fl.h];
       if (lg && now - lg.ts < LG_MAX_H * 3600 * 1000) {
-        rec = { lat: lg.lat, lon: lg.lon, alt: "ground", gs: 0, track: null, vr: null, age: (now - lg.ts) / 1000, ts: lg.ts, call: "", icao: lg.icao || icaoSeen[fl.h] || "" };
+        rec = { lat: lg.lat, lon: lg.lon, alt: "ground", gs: 0, track: null, vr: null, seen: 0, age: (now - lg.ts) / 1000, ts: lg.ts, call: "", icao: lg.icao || icaoSeen[fl.h] || "" };
         c =
           lg.code === "base" && lg.baseC
             ? { code: "base", label: "At " + lg.baseN, base: B.find((b) => b.c === lg.baseC), persisted: true }
