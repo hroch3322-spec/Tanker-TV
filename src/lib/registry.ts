@@ -1,4 +1,4 @@
-import { cruiseTas } from "./cruise";
+import { typicalCruiseKt } from "./cruise";
 import { keyFor } from "./silhouettes";
 
 /** Fields the registration proxy returns. Owner is not included. */
@@ -57,5 +57,6 @@ export function registryFill(rec: RegistryAircraft): RegistryFill {
   const fromModel = keyFor(model);
   const sil = fromIcao !== "GENERIC" ? fromIcao : fromLabel !== "GENERIC" ? fromLabel : fromModel !== "GENERIC" ? fromModel : "";
   const hex = clean(rec.hex).toLowerCase();
-  return { label, sil, hex: /^[0-9a-f]{6}$/.test(hex) ? hex : "", spd: cruiseTas(sil) };
+  const spd = typicalCruiseKt(label) ?? typicalCruiseKt(model);
+  return { label, sil, hex: /^[0-9a-f]{6}$/.test(hex) ? hex : "", spd };
 }

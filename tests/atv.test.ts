@@ -744,11 +744,11 @@ describe("aircraft silhouettes", () => {
 
   it("uses a typical cruise for known shapes and nothing for the rest", () => {
     expect(cruiseTas("C550")).toBe(370);
-    expect(cruiseTas("BE20")).toBe(289);
+    expect(cruiseTas("BE20")).toBe(284);
     expect(cruiseTas("PC12")).toBe(285);
     expect(cruiseTas("DC10")).toBeNull();
     expect(cruiseTas("")).toBeNull();
-    expect(registryFill({ manufacturer: "Beechcraft", model: "King Air 200", icao: "BE20", hex: "a80c75" }).spd).toBe(289);
+    expect(registryFill({ manufacturer: "Beechcraft", model: "King Air 200", icao: "BE20", hex: "a80c75" }).spd).toBe(284);
   });
 
   it("draws a colored planform with the nose along the heading", () => {

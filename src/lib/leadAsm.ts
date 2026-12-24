@@ -1,7 +1,7 @@
 import type { Tail } from "../types";
 import { kindOf } from "./fleetFilter";
 import { distNM } from "./geo";
-import { cruiseTas } from "./cruise";
+import { cruiseTas, typicalCruiseKt } from "./cruise";
 import { isDayOff, onMap } from "./mapdates";
 import { fmtAge } from "./parse";
 import { keyFor } from "./silhouettes";
@@ -83,6 +83,8 @@ export type LeadFix = {
 /** Typical cruise only when the roster type or silhouette is a known shape. */
 export function typicalLeadSpeed(fl: Pick<Tail, "spd" | "sil" | "t">): { spd: number; typical: boolean } | null {
   if (fl.spd != null && fl.spd > 0) return { spd: fl.spd, typical: false };
+  const byModel = typicalCruiseKt(fl.t);
+  if (byModel != null) return { spd: byModel, typical: true };
   const shape = fl.sil && cruiseTas(fl.sil) != null ? fl.sil : keyFor(fl.t);
   if (!shape || shape === "GENERIC") return null;
   const typical = cruiseTas(shape);

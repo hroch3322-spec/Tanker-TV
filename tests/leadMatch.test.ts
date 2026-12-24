@@ -113,7 +113,7 @@ describe("who can be matched", () => {
 
 describe("lead timing", () => {
   it("uses a typical speed only when the aircraft type is known", () => {
-    expect(typicalLeadSpeed({ t: "Beechcraft King Air B200", sil: "BE20" })).toEqual({ spd: 289, typical: true });
+    expect(typicalLeadSpeed({ t: "Beechcraft King Air B200", sil: "BE20" })).toEqual({ spd: 284, typical: true });
     expect(typicalLeadSpeed({ t: "Leadplane" })).toBeNull();
     expect(typicalLeadSpeed({ t: "Leadplane", spd: 300 })).toEqual({ spd: 300, typical: false });
   });
