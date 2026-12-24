@@ -8,6 +8,8 @@ import {
   leadDuty,
   leadEtaMin,
   leadOnSceneNow,
+  earliestQualifiedLead,
+  fireConflict,
   leadTimingTone,
   rankLeadAsm,
   tankerAvailableForEte,
@@ -19,6 +21,7 @@ import fleet from "../src/data/fleet.json";
 import type { Tail } from "../src/types";
 
 const when = new Date("2026-07-15T18:00:00Z");
+const openPoint = { feedStale: false, selected: { lat: 40, lon: -105, fire: null } };
 
 function sight(over: Partial<LeadSight> = {}): LeadSight {
   return {
@@ -41,8 +44,8 @@ function sight(over: Partial<LeadSight> = {}): LeadSight {
 describe("who can be matched", () => {
   it("leaves out a lead on a day off or off MAP in the lead's own time zone", () => {
     expect(leadDuty(sight(), when, "America/Denver")).toBe("on");
-    expect(assessLeadMatch(sight({ do: ["2026-07-15"] }), when, { feedStale: false, selectedFire: null }).kept).toBe(false);
-    expect(assessLeadMatch(sight({ mp: [["2026-08-01", "2026-09-01"]] }), when, { feedStale: false, selectedFire: null }).kept).toBe(false);
+    expect(assessLeadMatch(sight({ do: ["2026-07-15"] }), when, openPoint).kept).toBe(false);
+    expect(assessLeadMatch(sight({ mp: [["2026-08-01", "2026-09-01"]] }), when, openPoint).kept).toBe(false);
   });
 
   it("uses each lead's own date around midnight", () => {
@@ -54,8 +57,8 @@ describe("who can be matched", () => {
   });
 
   it("keeps a lead with no MAP or days off, labels duty unknown, and cannot produce green", () => {
-    const missingMap = assessLeadMatch(sight({ mp: undefined }), when, { feedStale: false, selectedFire: null });
-    const missingDays = assessLeadMatch(sight({ do: undefined }), when, { feedStale: false, selectedFire: null });
+    const missingMap = assessLeadMatch(sight({ mp: undefined }), when, openPoint);
+    const missingDays = assessLeadMatch(sight({ do: undefined }), when, openPoint);
     expect(missingMap.kept).toBe(true);
     expect(missingMap.notes).toContain("duty status unknown");
     expect(missingMap.canGreen).toBe(false);
@@ -64,31 +67,42 @@ describe("who can be matched", () => {
   });
 
   it("does not use an airborne position over 10 minutes old", () => {
-    const old = assessLeadMatch(sight({ ageSec: 601 }), when, { feedStale: false, selectedFire: null });
+    const old = assessLeadMatch(sight({ ageSec: 601 }), when, openPoint);
     expect(old.usePosition).toBe(false);
     expect(old.reasons).toContain("airborne position over 10 minutes old");
-    expect(assessLeadMatch(sight({ ageSec: 600 }), when, { feedStale: false, selectedFire: null }).usePosition).toBe(true);
+    expect(assessLeadMatch(sight({ ageSec: 600 }), when, openPoint).usePosition).toBe(true);
   });
 
   it("shows a ramp sighting and blocks green after 60 minutes", () => {
-    const recent = assessLeadMatch(sight({ airborne: false, onRamp: true, ageSec: 120 }), when, { feedStale: false, selectedFire: null });
+    const recent = assessLeadMatch(sight({ airborne: false, onRamp: true, ageSec: 120 }), when, openPoint);
     expect(recent.notes.some((n) => n.startsWith("last seen "))).toBe(true);
     expect(recent.canGreen).toBe(true);
-    const old = assessLeadMatch(sight({ airborne: false, onRamp: true, ageSec: 3601 }), when, { feedStale: false, selectedFire: null });
+    const old = assessLeadMatch(sight({ airborne: false, onRamp: true, ageSec: 3601 }), when, openPoint);
     expect(old.canGreen).toBe(false);
     expect(old.reasons).toContain("last seen over 60 minutes ago");
   });
 
   it("cannot produce green while the feed is stale or the lead is on another fire", () => {
-    expect(assessLeadMatch(sight(), when, { feedStale: true, selectedFire: null }).canGreen).toBe(false);
-    const other = assessLeadMatch(sight({ workingFire: "Other Fire" }), when, { feedStale: false, selectedFire: "Hayden Pass" });
+    expect(assessLeadMatch(sight(), when, { feedStale: true, selected: openPoint.selected }).canGreen).toBe(false);
+    const other = assessLeadMatch(
+      sight({ workingFire: { id: "fire-b", name: "Other Fire", lat: 41, lon: -106 } }),
+      when,
+      { feedStale: false, selected: { lat: 40, lon: -105, fire: { id: "fire-a", name: "Hayden Pass", lat: 40, lon: -105 } } },
+    );
     expect(other.notes).toContain("working a different fire");
     expect(other.canGreen).toBe(false);
+    const unnamed = assessLeadMatch(
+      sight({ workingFire: { id: "fire-b", name: "Other Fire", lat: 41.2, lon: -106 } }),
+      when,
+      openPoint,
+    );
+    expect(unnamed.notes).toContain("working a different fire");
+    expect(unnamed.canGreen).toBe(false);
   });
 
   it("leaves leadMatch false out of matching and lists a missing N-number or hex as can't be tracked", () => {
-    expect(assessLeadMatch(sight({ leadMatch: false }), when, { feedStale: false, selectedFire: null }).listed).toBe(false);
-    const untracked = assessLeadMatch(sight({ r: "", h: "" }), when, { feedStale: false, selectedFire: null });
+    expect(assessLeadMatch(sight({ leadMatch: false }), when, openPoint).listed).toBe(false);
+    const untracked = assessLeadMatch(sight({ r: "", h: "" }), when, openPoint);
     expect(untracked.listed).toBe(true);
     expect(untracked.reasons).toContain("can't be tracked");
     expect(untracked.canGreen).toBe(false);
@@ -109,6 +123,16 @@ describe("lead timing", () => {
     expect(leadEtaMin(100, ground)).toBeCloseTo(42, 5);
     expect(leadEtaMin(100, { ...ground, launchMin: null })).toBeNull();
     expect(leadEtaMin(100, { ...ground, airborne: true, launchMin: null })).toBeCloseTo(30, 5);
+  });
+
+  it("uses the earliest qualified lead from the full list", () => {
+    const ranked = [
+      { fix: { id: "LATE-UNQUAL", canGreen: false }, eta: 8 },
+      { fix: { id: "GOOD", canGreen: true }, eta: 12 },
+      { fix: { id: "LATER", canGreen: true }, eta: 30 },
+    ];
+    expect(earliestQualifiedLead(ranked)?.fix.id).toBe("GOOD");
+    expect(earliestQualifiedLead([{ fix: { id: "ONLY", canGreen: true }, eta: 40 }])?.eta).toBe(40);
   });
 
   it("ranks a farther but faster lead ahead of a closer slower one", () => {

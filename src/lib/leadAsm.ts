@@ -156,8 +156,50 @@ export type LeadSight = {
   airborne: boolean;
   onRamp: boolean;
   tz: string | null;
-  workingFire: string | null;
+  workingFire: FirePlace | null;
 };
+
+export type FirePlace = {
+  id: string | null;
+  name: string | null;
+  lat: number | null;
+  lon: number | null;
+};
+
+export type SelectedPoint = {
+  lat: number;
+  lon: number;
+  fire: FirePlace | null;
+};
+
+const SAME_FIRE_NM = 1;
+const OTHER_FIRE_NM = 10;
+
+/**
+ * Whether a lead working a fire is on the selected fire.
+ * different: labeled and cannot produce green.
+ * unknown: cannot tell, so no green.
+ */
+export function fireConflict(working: FirePlace | null, selected: SelectedPoint): "none" | "same" | "different" | "unknown" {
+  if (!working) return "none";
+  const workLat = working.lat;
+  const workLon = working.lon;
+  const hasWorkPlace = workLat != null && workLon != null && Number.isFinite(workLat) && Number.isFinite(workLon);
+  if (selected.fire) {
+    const sel = selected.fire;
+    if (working.id && sel.id) return working.id === sel.id ? "same" : "different";
+    const selLat = sel.lat ?? selected.lat;
+    const selLon = sel.lon ?? selected.lon;
+    if (!hasWorkPlace || !Number.isFinite(selLat) || !Number.isFinite(selLon)) return "unknown";
+    const gap = distNM(workLat!, workLon!, selLat, selLon);
+    if (gap <= SAME_FIRE_NM) return "same";
+    if (gap > OTHER_FIRE_NM) return "different";
+    return "unknown";
+  }
+  if (!hasWorkPlace) return "unknown";
+  if (distNM(workLat!, workLon!, selected.lat, selected.lon) > OTHER_FIRE_NM) return "different";
+  return "unknown";
+}
 
 export type LeadMatch = {
   id: string;
@@ -176,7 +218,7 @@ export type LeadMatch = {
 export function assessLeadMatch(
   sight: LeadSight,
   when: Date,
-  opts: { feedStale: boolean; selectedFire: string | null },
+  opts: { feedStale: boolean; selected: SelectedPoint },
 ): LeadMatch {
   const reasons: string[] = [];
   const notes: string[] = [];
@@ -211,9 +253,13 @@ export function assessLeadMatch(
   if (sight.lat == null || sight.lon == null || !Number.isFinite(sight.lat) || !Number.isFinite(sight.lon)) {
     reasons.push("no position");
   }
-  if (sight.workingFire && opts.selectedFire && sight.workingFire !== opts.selectedFire) {
+  const conflict = fireConflict(sight.workingFire, opts.selected);
+  if (conflict === "different") {
     notes.push("working a different fire");
     reasons.push("working a different fire");
+  } else if (conflict === "unknown") {
+    notes.push("fire assignment unknown");
+    reasons.push("fire assignment unknown");
   }
   if (opts.feedStale) reasons.push("feed is stale");
   const usePosition = sight.lat != null && sight.lon != null && Number.isFinite(sight.lat) && Number.isFinite(sight.lon) && !(sight.airborne && (age == null || age > LEAD_AIRBORNE_MAX_AGE_S));
@@ -255,6 +301,11 @@ export function leadOnSceneNow(
   return distNM(fireLa, fireLo, lead.lat, lead.lon) <= LEAD_ON_SCENE_NM;
 }
 
+/** Earliest lead that can support a timing result. Unqualified leads do not hide it. */
+export function earliestQualifiedLead<T extends { fix: { canGreen?: boolean }; eta: number }>(ranked: T[]): T | null {
+  return ranked.find((row) => row.fix.canGreen !== false) ?? null;
+}
+
 export function rankLeadAsm(
   fixes: LeadFix[],
   fireLa: number,
@@ -266,8 +317,7 @@ export function rankLeadAsm(
   const ranked = scored
     .map((s) => ({ ...s, eta: leadEtaMin(s.dist, s.fix) }))
     .filter((s): s is { fix: LeadFix; dist: number; eta: number } => s.eta != null)
-    .sort((a, b) => a.eta - b.eta || a.dist - b.dist)
-    .slice(0, 2);
+    .sort((a, b) => a.eta - b.eta || a.dist - b.dist);
   const noSpeed = scored
     .filter((s) => leadEtaMin(s.dist, s.fix) == null)
     .sort((a, b) => a.dist - b.dist);

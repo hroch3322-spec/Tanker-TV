@@ -29,6 +29,8 @@ import {
   LEAD_TIP,
   aktpClears,
   assessLeadMatch,
+  earliestQualifiedLead,
+  fireConflict,
   leadDuty,
   tankerAvailableForEte,
   typicalLeadSpeed,
@@ -413,6 +415,7 @@ let eteOpen = new Set<string>(),
   eteProfile: "fire" | "repo" = "fire";
 let fire: [number, number] | null = null,
   fireName: string | null = null,
+  fireRef: { id: string | null; name: string | null; lat: number; lon: number } | null = null,
   cls: "L" | "V" = "L",
   reqHL = false,
   reqFL = false,
@@ -1066,6 +1069,7 @@ function initMap() {
     if (mode !== "finder") return;
     fire = [+e.latlng.lat.toFixed(4), +e.latlng.lng.toFixed(4)];
     fireName = null;
+    fireRef = null;
     ($("pos") as HTMLInputElement).value = fire[0] + ", " + fire[1];
     render();
   });
@@ -1079,6 +1083,7 @@ function initMap() {
     setModeUI();
     fire = [+fr.la.toFixed(4), +fr.lo.toFixed(4)];
     fireName = fr.n;
+    fireRef = { id: fr.irwin || fireKey(fr), name: fr.n, lat: fr.la, lon: fr.lo };
     ($("pos") as HTMLInputElement).value = fire[0] + ", " + fire[1];
     fillFireQuery(fr.n);
     render();
@@ -1419,6 +1424,7 @@ function drawMap(_finderResults: RankedBase[] | null) {
       if (mode === "finder") {
         fire = [+fr.la.toFixed(4), +fr.lo.toFixed(4)];
         fireName = fr.n;
+        fireRef = { id: fr.irwin || fireKey(fr), name: fr.n, lat: fr.la, lon: fr.lo };
         ($("pos") as HTMLInputElement).value = fire[0] + ", " + fire[1];
         fillFireQuery(fr.n);
         render();
@@ -1855,8 +1861,8 @@ function supervisionFixes(): SupFix[] {
     if (!place) continue;
     const age = st.a ? st.a.age : null;
     if (place.airborne && (age == null || age > 600)) continue;
-    const workingFire = st.c.code === "fire" && st.c.fire ? st.c.fire.n : null;
-    const otherFire = !!(workingFire && fireName && workingFire !== fireName);
+    const conflict = fire ? fireConflict(workingFirePlace(st), selectedPoint()) : "none";
+    const otherFire = conflict === "different" || conflict === "unknown";
     const gs = st.a && typeof st.a.gs === "number" ? st.a.gs : null;
     const speed = st.fl.k === "lead" ? typicalLeadSpeed(st.fl) : st.fl.spd != null && st.fl.spd > 0 ? { spd: st.fl.spd, typical: false } : null;
     const launchKnown = st.fl.su != null && Number.isFinite(st.fl.su);
@@ -1867,7 +1873,7 @@ function supervisionFixes(): SupFix[] {
         place.where +
         (duty === "unknown" ? " · duty status unknown" : "") +
         (place.airborne || age == null ? "" : " · last seen " + fmtAge(age) + " ago") +
-        (otherFire ? " · working a different fire" : "") +
+        (conflict === "different" ? " · working a different fire" : conflict === "unknown" ? " · fire assignment unknown" : "") +
         (speed?.typical ? " · typical speed" : ""),
       lat: place.lat,
       lon: place.lon,
@@ -1893,6 +1899,23 @@ function sunsetSupervisionHTML(): string {
   return `<div class="leadbox"><h4>Closest aerial supervision</h4>${rows}${empty}</div>`;
 }
 
+function selectedPoint(): { lat: number; lon: number; fire: { id: string | null; name: string | null; lat: number | null; lon: number | null } | null } {
+  const lat = fire ? fire[0] : 0;
+  const lon = fire ? fire[1] : 0;
+  if (fireRef) return { lat, lon, fire: fireRef };
+  if (fireName && fire) {
+    const hit = fires.find((fr) => fr.n === fireName && Math.abs(fr.la - fire![0]) < 0.02 && Math.abs(fr.lo - fire![1]) < 0.02);
+    if (hit) return { lat, lon, fire: { id: hit.irwin || fireKey(hit), name: hit.n, lat: hit.la, lon: hit.lo } };
+    return { lat, lon, fire: { id: null, name: fireName, lat: fire[0], lon: fire[1] } };
+  }
+  return { lat, lon, fire: null };
+}
+
+function workingFirePlace(st: FleetState): { id: string | null; name: string | null; lat: number | null; lon: number | null } | null {
+  if (st.c.code !== "fire" || !st.c.fire) return null;
+  return { id: st.c.fire.irwin || fireKey(st.c.fire), name: st.c.fire.n, lat: st.c.fire.la, lon: st.c.fire.lo };
+}
+
 function leadTimeZone(st: FleetState): string | null {
   if (st.a && st.a.lat != null && st.a.lon != null) return zone(st.a.lat, st.a.lon);
   if (st.c.base) return zone(st.c.base.la, st.c.base.lo);
@@ -1901,7 +1924,7 @@ function leadTimeZone(st: FleetState): string | null {
 
 function leadFixes(): LeadFix[] {
   const out: LeadFix[] = [];
-  const selectedFire = fireName;
+  const selected = selectedPoint();
   for (const st of fleetStates()) {
     if (kindOf(st.fl) !== "lead") continue;
     const atBase = st.c.code === "base" && st.c.base ? st.c.base : null;
@@ -1920,7 +1943,7 @@ function leadFixes(): LeadFix[] {
       lon = st.a!.lon;
       base = st.c.nb?.item.c || "";
     }
-    const workingFire = st.c.code === "fire" && st.c.fire ? st.c.fire.n : null;
+    const workingFire = workingFirePlace(st);
     const match = assessLeadMatch(
       {
         id: st.fl.id,
@@ -1939,7 +1962,7 @@ function leadFixes(): LeadFix[] {
         workingFire,
       },
       new Date(),
-      { feedStale: acStale, selectedFire },
+      { feedStale: acStale, selected },
     );
     if (!match.kept || !match.usePosition || lat == null || lon == null) continue;
     const speed = typicalLeadSpeed(st.fl);
@@ -1966,7 +1989,7 @@ function leadFixes(): LeadFix[] {
 
 function leadMatchNotes(): string[] {
   const lines: string[] = [];
-  const selectedFire = fireName;
+  const selected = selectedPoint();
   for (const st of fleetStates()) {
     if (kindOf(st.fl) !== "lead") continue;
     const atBase = st.c.code === "base" && st.c.base ? st.c.base : null;
@@ -1990,10 +2013,10 @@ function leadMatchNotes(): string[] {
         airborne,
         onRamp,
         tz: leadTimeZone(st),
-        workingFire: st.c.code === "fire" && st.c.fire ? st.c.fire.n : null,
+        workingFire: workingFirePlace(st),
       },
       new Date(),
-      { feedStale: acStale, selectedFire },
+      { feedStale: acStale, selected },
     );
     if (!match.listed) continue;
     const bits = [...match.notes, ...match.reasons.filter((r) => !match.notes.includes(r))];
@@ -2025,7 +2048,12 @@ function leadTimingResult(need: LeadNeed, tankerMin: number, ranked: { fix: Lead
     const list = reasons.length ? reasons : ["no lead has a usable time"];
     return `<div class="leadamber">${esc(LEAD_UNKNOWN_TEXT)}</div>${list.map((line) => `<div class="leadamber">${esc(line)}</div>`).join("")}`;
   }
-  const best = ranked[0];
+  const best = earliestQualifiedLead(ranked);
+  if (!best) {
+    const reasons = leadMatchNotes();
+    const list = reasons.length ? reasons : ["no lead has a usable time"];
+    return `<div class="leadamber">${esc(LEAD_UNKNOWN_TEXT)}</div>${list.map((line) => `<div class="leadamber">${esc(line)}</div>`).join("")}`;
+  }
   const tone = leadTimingTone(best.eta, tankerMin);
   if (tone === "hold") {
     const gap = best.eta - tankerMin;
@@ -3419,6 +3447,7 @@ function applyShare(search: string) {
   if (s.mode === "tac") tacScope = s.gacc || "national";
   fire = s.fire;
   fireName = s.fireName;
+  fireRef = null;
   cls = s.cls;
   reqHL = s.reqHL;
   reqFL = s.reqFL;
@@ -3549,6 +3578,7 @@ function chooseFire(fr: Fire) {
   if (mode === "finder") {
     fire = [+fr.la.toFixed(4), +fr.lo.toFixed(4)];
     fireName = fr.n;
+    fireRef = { id: fr.irwin || fireKey(fr), name: fr.n, lat: fr.la, lon: fr.lo };
     ($("pos") as HTMLInputElement).value = fire[0] + ", " + fire[1];
     render();
   }
@@ -4080,6 +4110,7 @@ function bind() {
     ($("pos") as HTMLInputElement).style.borderColor = "var(--line)";
     fire = p;
     fireName = null;
+    fireRef = null;
     render();
     if (mapReady && map) map.setView(fire, 7);
   };
