@@ -205,6 +205,33 @@ export function leadEtaMin(distanceNm: number, fix: LeadFix): number | null {
   return (distanceNm / fix.spd) * 60 + launch;
 }
 
+export const LEAD_GREEN_TEXT = "Lead/ASM estimated to arrive first, confirm with dispatch";
+export const LEAD_AMBER_TEXT = "Timing is close, confirm with dispatch";
+export const LEAD_UNKNOWN_TEXT = "Lead/ASM timing unknown, confirm with dispatch";
+export const VLAT_FS_LINE = "FS Standards 2026: Lead/ASM on scene before the VLAT arrives over the fire";
+export const VLAT_PMS_LINE = "PMS 505 Dec 2026: Lead/ASM on scene before the VLAT is dispatched";
+export const LEAD_ON_SCENE_NM = 10;
+
+/** Ahead means the lead ETA is strictly earlier. A tie is not ahead. */
+export function leadTimingTone(leadEta: number, tankerMin: number): "hold" | "amber" | "ahead" {
+  const ahead = tankerMin - leadEta;
+  if (!(ahead > 0)) return "hold";
+  if (ahead < 5) return "amber";
+  return "ahead";
+}
+
+export function leadOnSceneNow(
+  lead: { lat: number; lon: number; airborne: boolean; ageSec: number | null },
+  fireLa: number,
+  fireLo: number,
+  feedStale: boolean,
+): boolean {
+  if (feedStale || !lead.airborne) return false;
+  if (lead.ageSec == null || lead.ageSec > LEAD_AIRBORNE_MAX_AGE_S) return false;
+  if (!Number.isFinite(lead.lat) || !Number.isFinite(lead.lon)) return false;
+  return distNM(fireLa, fireLo, lead.lat, lead.lon) <= LEAD_ON_SCENE_NM;
+}
+
 export function rankLeadAsm(
   fixes: LeadFix[],
   fireLa: number,

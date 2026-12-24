@@ -24,13 +24,19 @@ import {
 import { arrivesInSunsetSupervision, closestSupervision, SUNSET_SUPERVISION_MSG, supervisionKind, type SupFix } from "./lib/aerial";
 import { ETE_ALLOW_MIN, ETE_MODELS, ETE_SRC } from "./lib/ete";
 import {
-  CANNOT_DROP,
   HOLD_TEXT,
   LEAD_LABEL,
   LEAD_TIP,
   aktpClears,
   assessLeadMatch,
   typicalLeadSpeed,
+  leadOnSceneNow,
+  leadTimingTone,
+  LEAD_AMBER_TEXT,
+  LEAD_GREEN_TEXT,
+  LEAD_UNKNOWN_TEXT,
+  VLAT_FS_LINE,
+  VLAT_PMS_LINE,
   fmtHM,
   leadNeed,
   leadRole,
@@ -1990,9 +1996,44 @@ function leadRowPanel(modelKey: string, ships: Tail[], tankerMin: number): strin
   return leadAsmPanel(need, tankerMin);
 }
 
+function leadTimingResult(need: LeadNeed, tankerMin: number, ranked: { fix: LeadFix; eta: number }[]): string {
+  if (!ranked.length) {
+    const reasons = leadMatchNotes();
+    const list = reasons.length ? reasons : ["no lead has a usable time"];
+    return `<div class="leadamber">${esc(LEAD_UNKNOWN_TEXT)}</div>${list.map((line) => `<div class="leadamber">${esc(line)}</div>`).join("")}`;
+  }
+  const best = ranked[0];
+  const tone = leadTimingTone(best.eta, tankerMin);
+  if (tone === "hold") {
+    const gap = best.eta - tankerMin;
+    const when = gap > 0 ? `Lead/ASM arrives ${fmtHM(gap)} after airtanker` : "Lead/ASM is not estimated to arrive first";
+    return `<div class="leadhold">${esc(HOLD_TEXT[need])}<div>${esc(when)}</div></div>`;
+  }
+  if (tone === "amber" || best.fix.canGreen === false || acStale) {
+    if (tone === "amber" && best.fix.canGreen !== false && !acStale) return `<div class="leadamber">${esc(LEAD_AMBER_TEXT)}</div>`;
+    const reasons = leadMatchNotes();
+    return `<div class="leadamber">${esc(LEAD_UNKNOWN_TEXT)}</div>${reasons.map((line) => `<div class="leadamber">${esc(line)}</div>`).join("")}`;
+  }
+  return `<div class="leadok">${esc(LEAD_GREEN_TEXT)}</div>`;
+}
+
+function vlatOnSceneLine(): string {
+  if (!fire) return "No lead seen on scene";
+  for (const st of fleetStates()) {
+    if (kindOf(st.fl) !== "lead" || st.fl.leadMatch === false) continue;
+    if (!st.a || st.a.lat == null || st.a.lon == null) continue;
+    const airborne = st.a.alt !== "ground" && st.c.code !== "base" && st.c.code !== "gndoff";
+    if (leadOnSceneNow({ lat: st.a.lat, lon: st.a.lon, airborne, ageSec: st.a.age }, fire[0], fire[1], acStale)) {
+      return "A lead appears to be on scene now";
+    }
+  }
+  return "No lead seen on scene";
+}
+
 function leadAsmPanel(need: LeadNeed, tankerMin: number): string {
   if (!fire) return "";
-  const { ranked, noSpeed } = rankLeadAsm(leadFixes(), fire[0], fire[1]);
+  const fixes = leadFixes();
+  const { ranked, noSpeed } = rankLeadAsm(fixes, fire[0], fire[1]);
   const rows = ranked
     .map(
       (r) =>
@@ -2000,26 +2041,18 @@ function leadAsmPanel(need: LeadNeed, tankerMin: number): string {
     )
     .join("");
   const amber = noSpeed
-    .slice(0, 2)
-    .map((r) => `<div class="leadamber">${esc(r.fix.id)} (${esc(r.fix.base)}) — ETA — no speed set</div>`)
+    .map((r) => `<div class="leadamber">${esc(r.fix.id)} (${esc(r.fix.base)}) — ETA — ${r.fix.launchMin == null && !r.fix.airborne ? "startup time not entered" : "no speed set"}</div>`)
     .join("");
-  let cmp = "";
-  if (ranked.length) {
-    const gap = ranked[0].eta - tankerMin;
-    const greenOk = ranked[0].fix.canGreen !== false && gap < 0;
-    cmp =
-      gap > 0
-        ? `<div class="leadhold">${esc(HOLD_TEXT[need])}<div>Lead/ASM arrives ${fmtHM(gap)} after airtanker</div></div>`
-        : greenOk
-          ? `<div class="leadok">Lead/ASM on scene before airtanker</div>`
-          : `<div class="leadamber">Lead/ASM timing unknown, confirm with dispatch</div>`;
-  } else {
-    cmp = `<div class="leadhold">NO LEAD/ASM AVAILABLE — ${esc(CANNOT_DROP[need])} CANNOT DROP</div>`;
+  const result = leadTimingResult(need, tankerMin, ranked);
+  const notes = ranked.length
+    ? leadMatchNotes()
+        .map((line) => `<div class="leadamber">${esc(line)}</div>`)
+        .join("")
+    : "";
+  if (need === "vlat") {
+    return `<div class="leadbox"><h4>Closest Lead/ASM</h4>${rows || ""}${amber}${notes}<div class="leadrow">${esc(VLAT_FS_LINE)}</div>${result}<div class="leadrow">${esc(VLAT_PMS_LINE)}</div><div class="leadrow">${esc(vlatOnSceneLine())}</div></div>`;
   }
-  const notes = leadMatchNotes()
-    .map((line) => `<div class="leadamber">${esc(line)}</div>`)
-    .join("");
-  return `<div class="leadbox"><h4>Closest Lead/ASM</h4>${rows || ""}${amber}${notes}${cmp}</div>`;
+  return `<div class="leadbox"><h4>Closest Lead/ASM</h4>${rows || ""}${amber}${notes}${result}</div>`;
 }
 
 function renderFleetKindBar() {
