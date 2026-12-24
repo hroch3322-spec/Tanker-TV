@@ -3119,11 +3119,13 @@ function keepEditorTyping() {
     const name = el.dataset.f;
     if (!name) return;
     if (el instanceof HTMLInputElement && el.type === "checkbox") draft[name] = el.checked;
-    else if (name === "g" || name === "spd" || name === "su") {
+    else if (name === "g" || name === "spd" || name === "su" || name === "la" || name === "lo" || name === "el") {
       const n = Number(el.value);
-      draft[name] = Number.isFinite(n) ? n : el.value;
+      draft[name] = el.value.trim() === "" ? Number.NaN : Number.isFinite(n) ? n : el.value;
     } else draft[name] = el.value;
   });
+  const maps = readMapRanges(true);
+  if (!("error" in maps)) (edDraft as Tail | Base).mp = maps.ranges;
   if (edDraft && "g" in edDraft) {
     const days = daysOffToSave([...edOffDates], edStaff7);
     const tail = edDraft as Tail;
@@ -3551,7 +3553,14 @@ function bind() {
       /* the unlock still lasts for this view */
     }
     ($("edPass") as HTMLInputElement).value = "";
-    enterEditor();
+    if (mode === "editor" && document.getElementById("edRecord")) {
+      $("editorGate").hidden = true;
+      $("mEdit").setAttribute("aria-expanded", "false");
+      loadSuggestions();
+    } else {
+      keepEditorTyping();
+      enterEditor();
+    }
   });
   $("edPassCancel").onclick = () => {
     $("editorGate").hidden = true;
