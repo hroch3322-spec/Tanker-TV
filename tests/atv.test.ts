@@ -6,7 +6,7 @@ import { aktpClears, fmtHM, leadEtaMin, leadNeed, rankLeadAsm, type LeadFix } fr
 import { baseError, blankBase, blankTail, matchBase, matchTail, mergeBundledShapes, parseRoster, tailError, westLon } from "../src/lib/roster";
 import { rankingBriefing, parseShareQuery, shareQuery } from "../src/lib/briefing";
 import { buildTacReport, formatTacReport, typeCountText, unknownGaccs, type TacBaseRow, type TacShip } from "../src/lib/tac";
-import { eteMinutes, ETE_MODELS } from "../src/lib/ete";
+import { eteMinutes, eteModelFor } from "../src/lib/ete";
 import { angDiff, brg, distNM, inAlaskaCoords, nearest } from "../src/lib/geo";
 import { esc } from "../src/lib/html";
 import { fmtAge, fmtETE, parsePos, positionAgeSec } from "../src/lib/parse";
@@ -116,7 +116,7 @@ describe("data integrity", () => {
 
   it("maps every LAT/VLAT tail to an ETE model", () => {
     for (const f of F.filter((t) => t.k === "lat" || t.k === "vlat")) {
-      expect(ETE_MODELS.some((m) => m.match && m.match.test(f.t)), f.id + " " + f.t).toBe(true);
+      expect(eteModelFor(f.t), f.id + " " + f.t).toBeTruthy();
     }
   });
 });
@@ -684,6 +684,10 @@ describe("aircraft silhouettes", () => {
     expect(keyFor("PC6T")).toBe("PC12");
     expect(keyFor("PC24")).toBe("PC12");
     expect(keyFor("A200CT")).toBe("BE20");
+    expect(keyFor("McDonnell Douglas DC-9 87")).toBe("MD87");
+    expect(keyFor("DC-9-87")).toBe("MD87");
+    expect(keyFor("LOCKHEED EC130Q")).toBe("C130");
+    expect(keyFor("MARSH AVIATION S-2F3AT")).toBe("S2T");
     expect(keyFor("AT-802 Fire Boss")).toBe("AT8F");
     expect(keyFor("AT8T", { floats: true })).toBe("AT8F");
     expect(keyFor("")).toBe("GENERIC");
