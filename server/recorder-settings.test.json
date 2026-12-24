@@ -1,0 +1,18 @@
+{
+  "airborneAglFt": 3000,
+  "fireNearNm": 10,
+  "cruiseEveryMs": 10000,
+  "groundMoveFt": 25,
+  "parkedEveryMs": 300000,
+  "perimeterEveryMs": 1000,
+  "perimeterSimplifyFt": 300,
+  "perimeterPageSize": 2000,
+  "cleanupDays": 8,
+  "retainDays": 7,
+  "cleanupEveryMs": 1000,
+  "fireEveryMs": 1000,
+  "tfrEveryMs": 1000,
+  "terrainTimeoutMs": 4000,
+  "terrainCacheDecimals": 4,
+  "feetPerNm": 6076.12
+}

@@ -16,6 +16,7 @@ import {
   redactSecret,
 } from "./airplanes-live.mjs";
 import { isSettingsRequest, listenHost, viteFsDeny } from "./settings-guard.mjs";
+import { createRecorder } from "./recorder.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
@@ -220,6 +221,7 @@ const TRACE_HOSTS = [
 ];
 
 const FIRE_BASE =
+  process.env.ATV_FIRE_BASE ||
   "https://services3.arcgis.com/T4QMspbfLg3qTGWY/arcgis/rest/services/";
 const FIRE_SVCS = [
   "WFIGS_Incident_Locations_Current/FeatureServer/0",
@@ -292,8 +294,10 @@ const boundsState = {
 };
 
 const TFR_WFS =
+  process.env.ATV_TFR_WFS ||
   "https://tfr.faa.gov/geoserver/TFR/ows?service=WFS&version=1.0.0&request=GetFeature&typeName=TFR:V_TFR_LOC&outputFormat=application/json&maxFeatures=300";
-const TFR_LIST = "https://tfr.faa.gov/tfrapi/exportTfrList";
+const TFR_LIST = process.env.ATV_TFR_LIST || "https://tfr.faa.gov/tfrapi/exportTfrList";
+const TFR_DOWNLOAD = process.env.ATV_TFR_DOWNLOAD || "https://tfr.faa.gov/download/";
 const TFR_FRESH_MS = 10 * 60 * 1000;
 const tfrState = { at: 0, payload: null, lastError: null };
 
@@ -618,7 +622,7 @@ async function getTfrs() {
       const file = detailFile(id);
       if (!file) return;
       try {
-        const r = await fetchTO("https://tfr.faa.gov/download/" + file, 15000);
+        const r = await fetchTO(TFR_DOWNLOAD + file, 15000);
         if (!r.ok) return;
         details.set(id, parseTfrXml(await r.text()));
       } catch {
@@ -704,6 +708,30 @@ async function getTrace(hex, off) {
   return { ok: false, errors };
 }
 
+async function fetchJson(url, ms) {
+  const r = await fetchTO(url, ms);
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+}
+
+const recorder = createRecorder({
+  dataDir: (process.env.ATV_DATA_DIR || "").trim() || join(ROOT, "data"),
+  nowMs,
+  fetchJson,
+  getAircraft,
+  getFires,
+  getTfrs,
+  rosterHexes: HEXES,
+  pollMsOf: () => {
+    const settings = loadAircraftSettings();
+    return settings.configured ? settings.pollMs : 30_000;
+  },
+  perimeterUrl:
+    process.env.ATV_PERIMETER_URL ||
+    FIRE_BASE + "WFIGS_Interagency_Perimeters_Current/FeatureServer/0/query",
+  terrainUrl: process.env.ATV_TERRAIN_URL || "https://epqs.nationalmap.gov/v1/json",
+});
+
 function health() {
   return {
     ok: true,
@@ -722,6 +750,7 @@ function health() {
       count: fireState.payload?.length ?? 0,
       lastError: fireState.lastError,
     },
+    recorder: recorder.health(),
   };
 }
 
@@ -985,6 +1014,20 @@ async function handleApi(req, res) {
     listSuggest(req, res);
     return true;
   }
+  if (path === "/api/history") {
+    if (!sessionApproved(req)) {
+      json(res, 401, { ok: false, error: "Editor locked, sign in again" });
+      return true;
+    }
+    const hex = (url.searchParams.get("hex") || "").toLowerCase();
+    if (!/^[0-9a-f]{6}$/.test(hex)) {
+      json(res, 400, { ok: false, error: "hex (6 hex chars) required" });
+      return true;
+    }
+    const points = recorder.readHistory(hex, url.searchParams.get("from"), url.searchParams.get("to"));
+    json(res, 200, { ok: true, hex, points });
+    return true;
+  }
   if (path === "/api/trace") {
     const hex = (url.searchParams.get("hex") || "").toLowerCase();
     const off = Number(url.searchParams.get("off") || "0");
@@ -1076,6 +1119,7 @@ async function start() {
   const host = listenHost(PROD);
   server.listen(PORT, host, () => {
     console.log(`ATV listening on ${host}:${PORT} (${PROD ? "prod" : "dev"})`);
+    recorder.start();
   });
 }
 

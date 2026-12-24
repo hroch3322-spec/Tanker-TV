@@ -69,6 +69,7 @@ describe("airplanes.live Retry-After", () => {
         ATV_AIRPLANES_LIVE_HEX: `http://127.0.0.1:${livePort}/v2/hex/`,
         ATV_ADSB_FI: `http://127.0.0.1:${publicPort}/fi/`,
         ATV_ADSB_LOL: `http://127.0.0.1:${publicPort}/lol/`,
+        ATV_RECORDER: "0",
       },
       stdio: "ignore",
     });

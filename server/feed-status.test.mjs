@@ -46,7 +46,7 @@ describe("fleet feed status", () => {
     const port = await freePort();
     child = spawn(process.execPath, ["server/index.mjs"], {
       cwd: ROOT,
-      env: { ...process.env, ATV_PROD: "1", PORT: String(port), ...env },
+      env: { ...process.env, ATV_PROD: "1", ATV_RECORDER: "0", PORT: String(port), ...env },
       stdio: "ignore",
     });
     const deadline = Date.now() + 15000;

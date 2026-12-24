@@ -88,6 +88,7 @@ describe("extra hex cap", () => {
       ATV_AIRPLANES_LIVE_HEX: `http://127.0.0.1:${feedPort}/v2/hex/`,
       ATV_ADSB_FI: "http://127.0.0.1:9/fi/",
       ATV_ADSB_LOL: "http://127.0.0.1:9/lol/",
+      ATV_RECORDER: "0",
     };
     if (clock) env.ATV_CLOCK_FILE = clock;
     const port = await freePort();

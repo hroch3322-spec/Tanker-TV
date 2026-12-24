@@ -82,6 +82,7 @@ describe("editor password limit", () => {
       ATV_SETTINGS_FILE: settingsPath,
       ATV_ADSB_FI: `http://127.0.0.1:${feedPort}/fi/`,
       ATV_ADSB_LOL: `http://127.0.0.1:${feedPort}/lol/`,
+      ATV_RECORDER: "0",
     };
     if (clockPath) env.ATV_CLOCK_FILE = clockPath;
     child = spawn(process.execPath, ["server/index.mjs"], { cwd: ROOT, env, stdio: "ignore" });

@@ -4,8 +4,14 @@ services:
     runtime: docker
     plan: starter
     healthCheckPath: /api/health
+    disk:
+      name: atv-data
+      mountPath: /var/data
+      sizeGB: 1
     envVars:
       - key: NODE_ENV
         value: production
       - key: ATV_PROD
         value: "1"
+      - key: ATV_DATA_DIR
+        value: /var/data

@@ -64,7 +64,7 @@ async function waitForHealth(port) {
 function startApp(env) {
   return spawn(process.execPath, ["server/index.mjs"], {
     cwd: ROOT,
-    env: { ...process.env, ...env, ATV_PROD: "1" },
+    env: { ...process.env, ...env, ATV_PROD: "1", ATV_RECORDER: "0" },
     stdio: "ignore",
   });
 }
