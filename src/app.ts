@@ -3005,8 +3005,11 @@ function paintCruiseNote() {
   if (!note) return;
   const typed = fieldVal("spd").trim();
   const typical = typicalCruiseKt(fieldVal("t")) ?? cruiseTas(shapeNow());
-  if (typed) note.textContent = "entered by editor";
+  const ete = ETE_MODELS.find((model) => model.match && model.match.test(fieldVal("t")));
+  if (typed && typical != null && typed === String(typical)) note.textContent = "typical";
+  else if (typed) note.textContent = "entered by editor";
   else if (typical != null) note.textContent = "typical";
+  else if (ete) note.textContent = `Uses ${ete.fire} loaded / ${ete.repo == null ? "no unloaded speed" : ete.repo + " unloaded"}`;
   else note.textContent = "Model not recognized. Speed left blank.";
 }
 
@@ -3058,7 +3061,11 @@ async function lookupReg() {
       else if (cur !== fill.hex) note = `Registry hex is ${fill.hex}. This form still has ${cur}.`;
     }
     const spdEl = document.querySelector('#edForm [data-f="spd"]') as HTMLInputElement | null;
-    if (fill.spd == null) note = note ? note + " Model not recognized. Speed left blank." : "Model not recognized. Speed left blank.";
+    if (fill.spd == null) {
+      const ete = ETE_MODELS.find((model) => model.match && (model.match.test(fill.label) || model.match.test(fieldVal("t"))));
+      const miss = ete ? `Uses ${ete.fire} loaded / ${ete.repo == null ? "no unloaded speed" : ete.repo + " unloaded"}` : "Model not recognized. Speed left blank.";
+      note = note ? note + " " + miss : miss;
+    }
     else if (spdEl) {
       const typed = spdEl.value.trim();
       if (!typed) spdEl.value = String(fill.spd);
