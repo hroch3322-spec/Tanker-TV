@@ -117,7 +117,7 @@ describe("aircraft stale answers", () => {
       ATV_ADSB_LOL: `http://127.0.0.1:${publicPort}/lol/`,
     };
     if (fakeClock) {
-      clockFile = join(ROOT, "uploads", `clock-${process.pid}-${Date.now()}.txt`);
+      clockFile = join(mkdtempSync(join(tmpdir(), "atv-stale-clock-")), "clock.txt");
       writeFileSync(clockFile, String(Date.now()));
       junk.push(clockFile);
       env.ATV_CLOCK_FILE = clockFile;
