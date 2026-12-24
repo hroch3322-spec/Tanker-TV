@@ -3783,11 +3783,6 @@ function bind() {
       }
       return;
     }
-    const choice = t.closest("[data-days-choice]") as HTMLElement | null;
-    if (choice?.dataset.daysId && choice.dataset.daysChoice) {
-      applyDaysOffChoice(choice.dataset.daysId, choice.dataset.daysChoice);
-      return;
-    }
     const row = t.closest("[data-edkey]") as HTMLElement | null;
     if (row) {
       edNew = false;
