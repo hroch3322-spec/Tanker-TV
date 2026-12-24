@@ -2503,8 +2503,8 @@ function applyDaysOffChoice(id: string, choice: string) {
     else delete tail.staff7;
     persistRoster();
   }
-  if (edDraft && (edDraft as Tail).id === id) loadDaysOffEditor(tail);
-  render();
+  if (edDraft && (edDraft as Tail).id === id) refreshOpenDaysOff(tail);
+  paintDaysOffReview();
 }
 
 function undoDaysOffChoice() {
@@ -2517,8 +2517,33 @@ function undoDaysOffChoice() {
   else delete tail.staff7;
   daysOffUndo = null;
   persistRoster();
-  if (edDraft && (edDraft as Tail).id === tail.id) loadDaysOffEditor(tail);
-  render();
+  if (edDraft && (edDraft as Tail).id === tail.id) refreshOpenDaysOff(tail);
+  paintDaysOffReview();
+}
+
+function paintDaysOffReview() {
+  const review = document.getElementById("daysOffReview");
+  if (review) review.innerHTML = daysOffReviewHTML();
+}
+
+/** Update only the open aircraft's days off. Leave the other typed fields alone. */
+function refreshOpenDaysOff(tail: Tail) {
+  loadDaysOffEditor(tail);
+  const draft = edDraft as Tail;
+  if (tail.do) draft.do = [...tail.do];
+  else delete draft.do;
+  if (tail.staff7) draft.staff7 = true;
+  else delete draft.staff7;
+  const cal = document.getElementById("edCal");
+  const label = document.getElementById("edCalLabel");
+  if (cal) cal.innerHTML = monthCalendarHTML();
+  if (label) label.textContent = calMonthLabel(edCalMonth);
+  const seven = document.querySelector<HTMLElement>("#edForm [data-staff7]");
+  if (seven) {
+    seven.classList.toggle("on", edStaff7);
+    seven.setAttribute("aria-pressed", String(edStaff7));
+  }
+  paintDaysOffWarn();
 }
 
 function loadDaysOffEditor(t: Tail) {
@@ -3643,7 +3668,7 @@ function bind() {
     const target = e.target as HTMLElement;
     if (target.closest("[data-days-review]")) {
       daysOffReviewOpen = !daysOffReviewOpen;
-      render();
+      paintDaysOffReview();
       return;
     }
     if (target.closest("[data-days-undo]")) {
