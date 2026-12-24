@@ -22,7 +22,7 @@ import {
   westLon,
 } from "./lib/roster";
 import { arrivesInSunsetSupervision, closestSupervision, SUNSET_SUPERVISION_MSG, supervisionKind, type SupFix } from "./lib/aerial";
-import { ETE_ALLOW_MIN, ETE_MODELS, ETE_SRC } from "./lib/ete";
+import { delayIsStandard, delayMinutes, ETE_ALLOW_MIN, ETE_MODELS, ETE_SRC } from "./lib/ete";
 import {
   HOLD_TEXT,
   LEAD_LABEL,
@@ -1670,6 +1670,17 @@ function inAlaska(la: number, lo: number) {
   if (hit === "no") return false;
   return nearest(la, lo, B, (x) => x.la, (x) => x.lo)?.item.g === "AKCC";
 }
+function customDelayHTML(ships: Tail[], distanceNm: number, spd: number): string {
+  const bits = ships
+    .filter((tail) => !delayIsStandard(tail))
+    .map((tail) => {
+      const delay = delayMinutes(tail);
+      const min = (distanceNm / spd) * 60 + delay;
+      return `${esc(tail.id)}: ${delay} min delay, ETE ${fmtETE(min)}`;
+    });
+  return bits.length ? `<div class="etedelay">${bits.join("<br>")}</div>` : "";
+}
+
 function eteHTML(b: Base, d: number) {
   const now = Date.now();
   if (!fire) return "";
@@ -1739,7 +1750,7 @@ function eteHTML(b: Base, d: number) {
       <div class="spd">${r.spd} kt${r.estSpd ? "*" : ""}${r.m.sym || ""}<small>${Math.round(r.spd * 1.150779)} mph</small></div>
       <div class="tm">${fmtETE(r.min)}<small>${tmSmall}</small></div>
       ${legLine}
-      <div class="sub2">${r.gal ? r.gal.toLocaleString() + " gal · " : ""}${who}${r.na ? ` · <span class="eteflag">${r.na}</span>` : r.light ? " · " + r.light : ""}</div>
+      <div class="sub2">${r.gal ? r.gal.toLocaleString() + " gal · " : ""}${who}${r.na ? ` · <span class="eteflag">${r.na}</span>` : r.light ? " · " + r.light : ""}${r.na ? "" : customDelayHTML(r.ships, d, r.spd)}</div>
       ${r.na ? "" : leadRowPanel(r.m.k, r.ships, r.min)}
       ${r.sunset ? supHTML : ""}
     </div>`;
@@ -1865,7 +1876,6 @@ function supervisionFixes(): SupFix[] {
     const otherFire = conflict === "different" || conflict === "unknown";
     const gs = st.a && typeof st.a.gs === "number" ? st.a.gs : null;
     const speed = st.fl.k === "lead" ? typicalLeadSpeed(st.fl) : st.fl.spd != null && st.fl.spd > 0 ? { spd: st.fl.spd, typical: false } : null;
-    const launchKnown = st.fl.su != null && Number.isFinite(st.fl.su);
     out.push({
       id: st.fl.id,
       kind,
@@ -1880,7 +1890,7 @@ function supervisionFixes(): SupFix[] {
       spd: speed ? speed.spd : null,
       gs: place.airborne ? gs : null,
       airborne: place.airborne,
-      launchMin: place.airborne ? 0 : launchKnown ? st.fl.su! : null,
+      launchMin: place.airborne ? 0 : delayMinutes(st.fl),
     });
   }
   return out;
@@ -1966,19 +1976,18 @@ function leadFixes(): LeadFix[] {
     );
     if (!match.kept || !match.usePosition || lat == null || lon == null) continue;
     const speed = typicalLeadSpeed(st.fl);
-    const launchKnown = st.fl.su != null && Number.isFinite(st.fl.su);
     const reasons = [...match.reasons];
-    if (!airborne && !launchKnown) reasons.push("startup time not entered");
     if (speed?.typical) match.notes.push("typical speed");
+    if (!delayIsStandard(st.fl)) match.notes.push(delayMinutes(st.fl) + " min delay");
     out.push({
       id: st.fl.id,
       base: base || "—",
       lat,
       lon,
       spd: speed ? speed.spd : null,
-      launchMin: airborne ? 0 : launchKnown ? st.fl.su! : null,
+      launchMin: airborne ? 0 : delayMinutes(st.fl),
       airborne,
-      canGreen: match.canGreen && (airborne || launchKnown) && !!speed,
+      canGreen: match.canGreen && !!speed,
       speedTypical: !!speed?.typical,
       notes: match.notes,
       reasons,
@@ -2023,8 +2032,7 @@ function leadMatchNotes(): string[] {
     const speed = typicalLeadSpeed(st.fl);
     if (speed?.typical) bits.push("typical speed");
     if (!speed) bits.push("speed unknown");
-    const onGround = !(st.a && st.a.alt !== "ground" && st.c.code !== "base" && st.c.code !== "gndoff");
-    if (onGround && (st.fl.su == null || !Number.isFinite(st.fl.su))) bits.push("startup time not entered");
+    if (!delayIsStandard(st.fl)) bits.push(delayMinutes(st.fl) + " min delay");
     if (bits.length) lines.push(`${st.fl.id}: ${bits.join("; ")}`);
   }
   return lines;
@@ -2092,7 +2100,7 @@ function leadAsmPanel(need: LeadNeed, tankerMin: number): string {
     )
     .join("");
   const amber = noSpeed
-    .map((r) => `<div class="leadamber">${esc(r.fix.id)} (${esc(r.fix.base)}) — ETA — ${r.fix.launchMin == null && !r.fix.airborne ? "startup time not entered" : "no speed set"}</div>`)
+    .map((r) => `<div class="leadamber">${esc(r.fix.id)} (${esc(r.fix.base)}) — ETA — no speed set</div>`)
     .join("");
   const result = leadTimingResult(need, tankerMin, ranked);
   const notes = ranked.length
@@ -2475,7 +2483,13 @@ function loadRoster() {
   if (!saved) return;
   replaceAll(B, saved.bases);
   const repaired = repairSavedHexes(saved.fleet);
-  replaceAll(F, mergeBundledShapes(repaired.fleet, BUNDLED_F));
+  const fleet = mergeBundledShapes(repaired.fleet, BUNDLED_F).map((tail) => {
+    const next = { ...tail };
+    if (next.delay == null && next.su != null && next.su > 0) next.delay = next.su;
+    delete next.su;
+    return next;
+  });
+  replaceAll(F, fleet);
   if (repaired.changed) persistRoster();
 }
 
@@ -2542,16 +2556,13 @@ function readTail(keepEmpty = false): { tail: Tail } | { error: string } {
     tail.nia = !locked && fieldOn("nia");
     tail.aktp = !locked && tail.nia && fieldOn("aktp");
   }
-  if (k === "aa") {
-    const n = Number(fieldVal("spd"));
-    if (n > 0) tail.spd = n;
-  }
+  const spdRaw = fieldVal("spd").trim();
+  if (spdRaw) tail.spd = Number(spdRaw);
+  const delayRaw = fieldVal("delay").trim();
+  if (delayRaw) tail.delay = Number(delayRaw);
   if (k === "lead") {
     const role = fieldVal("role");
     tail.role = role === "asm" ? "asm" : "leadplane";
-    tail.spd = Number(fieldVal("spd"));
-    const suRaw = fieldVal("su").trim();
-    if (suRaw) tail.su = Number(suRaw);
     if (!fieldOn("leadMatch")) tail.leadMatch = false;
   }
   if (maps.ranges.length) tail.mp = maps.ranges;
@@ -2829,13 +2840,13 @@ function edFormHTML(): string {
         <label class="edcheck"><input type="checkbox" data-f="nia"${t.nia ? " checked" : ""}> Non-IA Rated Airtanker (Lead/ASM Required)</label>
         <label class="edcheck" id="edAktp"${t.nia ? "" : " hidden"}><input type="checkbox" data-f="aktp"${t.aktp ? " checked" : ""}> AKTP on board (right seat)</label>
       </div>
-      <div id="edSpd" class="edgrid" style="margin-top:8px"${t.k === "lead" || t.k === "aa" ? "" : " hidden"}>
+      <div id="edSpd" class="edgrid" style="margin-top:8px">
         <label>Cruise speed (kts TAS)<br><span id="edSpdNote" class="ednote"></span><input data-f="spd" value="${t.spd != null ? esc(String(t.spd)) : ""}"></label>
+        <label>Delay before takeoff (min)<br><input data-f="delay" inputmode="decimal" placeholder="10 (standard)" value="${t.delay != null ? esc(String(t.delay)) : ""}"></label>
       </div>
       <div id="edLead" class="edgrid" style="margin-top:8px"${t.k === "lead" ? "" : " hidden"}>
         <label>Type<br><select data-f="role"><option value="leadplane"${leadRole(t) !== "asm" ? " selected" : ""}>Leadplane</option><option value="asm"${t.role === "asm" ? " selected" : ""}>ASM</option></select></label>
         <label class="edcheck"><input type="checkbox" data-f="leadMatch"${t.leadMatch === false ? "" : " checked"}> Use in Lead/ASM matching</label>
-        ${input("su", "Startup/launch time (min)", t.su != null ? String(t.su) : "", note("Leave blank if the startup time is not entered. Added when this ship is still on the ground."))}
       </div>
       </div>
       </div>
@@ -3325,7 +3336,7 @@ function keepEditorTyping() {
     const name = el.dataset.f;
     if (!name) return;
     if (el instanceof HTMLInputElement && el.type === "checkbox") draft[name] = el.checked;
-    else if (name === "g" || name === "spd" || name === "su" || name === "la" || name === "lo" || name === "el") {
+    else if (name === "g" || name === "spd" || name === "delay" || name === "la" || name === "lo" || name === "el") {
       const n = Number(el.value);
       draft[name] = el.value.trim() === "" ? Number.NaN : Number.isFinite(n) ? n : el.value;
     } else draft[name] = el.value;
@@ -3903,7 +3914,7 @@ function bind() {
     if (niaBox) niaBox.hidden = !(k === "lat" && !mf);
     if (aktp) aktp.hidden = !niaOn;
     if (lead) lead.hidden = k !== "lead";
-    if (spdRow) spdRow.hidden = !(k === "lead" || k === "aa");
+    if (spdRow) spdRow.hidden = false;
     paintCruiseNote();
   });
   $("editorUI").addEventListener("input", (e) => {

@@ -50,6 +50,8 @@ export type Tail = {
   spd?: number;
   /** Minutes from start request to airborne. Added when the Lead/ASM is still on the ground. */
   su?: number;
+  /** Minutes before takeoff. Missing means the standard 10. Zero is a real choice. */
+  delay?: number;
   /** 2026 MAP window from the Fixed Wing Daily Report Airtanker/Scooper Status (YYYY-MM-DD). */
   mp?: [string, string][];
   /** Scheduled days off (DO), YYYY-MM-DD. A date may fall outside the MAP. */

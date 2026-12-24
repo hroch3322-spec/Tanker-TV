@@ -55,6 +55,17 @@ export const ETE_MODELS: EteModel[] = [
 export const ETE_SRC = "FS Standards for Airtanker Operations, 2026";
 export const ETE_ALLOW_MIN = 10;
 
+/** Blank or an old startup of 0 means the standard 10 minutes. Any other saved number is kept. */
+export function delayMinutes(fl: { delay?: number; su?: number }): number {
+  if (fl.delay != null && Number.isFinite(fl.delay) && fl.delay >= 0) return fl.delay;
+  if (fl.su != null && Number.isFinite(fl.su) && fl.su > 0) return fl.su;
+  return ETE_ALLOW_MIN;
+}
+
+export function delayIsStandard(fl: { delay?: number; su?: number }): boolean {
+  return delayMinutes(fl) === ETE_ALLOW_MIN && !(fl.delay != null && fl.delay !== ETE_ALLOW_MIN);
+}
+
 export function eteMinutes(
   distanceNM: number,
   tasKt: number,

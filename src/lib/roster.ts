@@ -97,11 +97,9 @@ export function tailError(t: Tail, others: Tail[]): string | null {
   if (t.h && !/^[0-9a-f]{6}$/i.test(t.h)) return "ADS-B hex must be 6 hex characters, or blank.";
   if (!KINDS.includes(t.k)) return "Pick a kind.";
   if (!Number.isFinite(t.g) || t.g < 0) return "Gallons must be a number, zero or more.";
-  if (t.k === "lead") {
-    if (t.role !== "leadplane" && t.role !== "asm") return "Pick Leadplane or ASM.";
-    if (t.spd == null || !(t.spd > 0)) return "Enter a cruise speed in knots.";
-    if (t.su != null && (!Number.isFinite(t.su) || t.su < 0)) return "Startup time must be zero or more minutes.";
-  }
+  if (t.k === "lead" && t.role !== "leadplane" && t.role !== "asm") return "Pick Leadplane or ASM.";
+  if (t.delay != null && (!Number.isFinite(t.delay) || t.delay < 0)) return "Delay before takeoff must be zero or more minutes.";
+  if (t.spd != null && (!Number.isFinite(t.spd) || t.spd < 0)) return "Cruise speed must be zero or more knots, or blank.";
   for (const range of t.mp ?? []) {
     if (!iso(range[0]) || !iso(range[1])) return "Each MAP window needs a start and end date.";
     if (range[0] > range[1]) return "A MAP window ends before it starts.";
