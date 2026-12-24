@@ -103,15 +103,20 @@ describe("extra hex cap", () => {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
     }
-    return { port, paths };
+    const login = await fetch(`http://127.0.0.1:${port}/api/editor-auth`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: FAKE_PASS }),
+    }).then((r) => r.json());
+    return { port, paths, token: login.token };
   }
 
   function requestedHexes(path) {
     return path.slice("/v2/hex/".length).split(",").filter(Boolean);
   }
 
-  async function ask(port, hexes, pass) {
-    const headers = pass ? { "X-Editor-Pass": pass } : {};
+  async function ask(port, hexes, token) {
+    const headers = token ? { "X-Editor-Token": token } : {};
     const r = await fetch(`http://127.0.0.1:${port}/api/aircraft?hexes=${hexes.join(",")}`, { headers });
     return { status: r.status, body: await r.json() };
   }
@@ -139,14 +144,14 @@ describe("extra hex cap", () => {
   }, 20000);
 
   it("accepts at most 50 extra hexes with the password and still requests every built-in hex", async () => {
-    const { port, paths } = await boot();
+    const { port, paths, token } = await boot();
     const junkList = junkHexes(6000);
-    const first = await ask(port, junkList, FAKE_PASS);
+    const first = await ask(port, junkList, token);
     expect(first.status).toBe(200);
     expect(first.body.ok).toBe(true);
     expect(first.body.untrackedReason).toBe("cap");
     await new Promise((resolve) => setTimeout(resolve, 1200));
-    const again = await ask(port, junkList, FAKE_PASS);
+    const again = await ask(port, junkList, token);
     expect(again.body.ok).toBe(true);
     const later = requestedHexes(paths[paths.length - 1]);
     for (const hex of BUILTIN) expect(later).toContain(hex);
@@ -156,13 +161,14 @@ describe("extra hex cap", () => {
     expect(paths.every((path) => path.length < 2500)).toBe(true);
   }, 20000);
 
-  it("still returns positions after repeated wrong passwords", async () => {
+  it("still returns positions after repeated invalid editor tokens", async () => {
     const { port, paths } = await boot();
     const extra = "abc123";
     for (let i = 0; i < 6; i++) {
-      const answer = await ask(port, [extra], "wrong-password");
+      const answer = await ask(port, [extra], "not-a-session");
       expect(answer.status).toBe(200);
       expect(answer.body.ok).toBe(true);
+      expect(answer.body.editorLocked).toBe(true);
       expect(answer.body.untrackedReason).toBe("password");
     }
     const normal = await ask(port, []);
@@ -177,12 +183,12 @@ describe("extra hex cap", () => {
     const start = Date.now();
     writeFileSync(clock, String(start));
     junk.push(clock);
-    const { port, paths } = await boot(clock);
+    const { port, paths, token } = await boot(clock);
     const extra = "abc123";
-    const added = await ask(port, [extra], FAKE_PASS);
+    const added = await ask(port, [extra], token);
     expect(added.body.ok).toBe(true);
     writeFileSync(clock, String(start + 1500));
-    await ask(port, [extra], FAKE_PASS);
+    await ask(port, [extra], token);
     expect(requestedHexes(paths[paths.length - 1])).toContain(extra);
 
     writeFileSync(clock, String(start + 31 * 60 * 1000));

@@ -383,10 +383,11 @@ let mode: "finder" | "fleet" | "tac" | "editor" = "finder";
 let boardMode: "finder" | "fleet" | "tac" = "finder";
 let askEditor = false;
 let editorOk = false;
-let editorPassMem = "";
+let editorTokenMem = "";
 let sugKind: SuggestKind = "broken";
 const EDITOR_KEY = "atv_editor";
-const EDITOR_PASS_KEY = "atv_editor_pass";
+const EDITOR_TOKEN_KEY = "atv_editor_token";
+const EDITOR_LOCK_MSG = "Editor locked, sign in again";
 let edKind: "fleet" | "base" = "fleet";
 let edQuery = "";
 let edKey: string | null = null;
@@ -606,9 +607,23 @@ function rosterHexQuery(): string {
 }
 
 function editorHeaders(): Record<string, string> {
-  const pass = storedEditorPass();
-  if (!editorUnlocked() || !pass) return {};
-  return { "X-Editor-Pass": pass };
+  const token = storedEditorToken();
+  if (!editorUnlocked() || !token) return {};
+  return { "X-Editor-Token": token };
+}
+
+function lockEditorSession() {
+  editorOk = false;
+  editorTokenMem = "";
+  try {
+    sessionStorage.removeItem(EDITOR_KEY);
+    sessionStorage.removeItem(EDITOR_TOKEN_KEY);
+    sessionStorage.removeItem("atv_editor_pass");
+  } catch {
+    /* the lock still applies for this view */
+  }
+  const warn = $("trackWarn");
+  if (warn) warn.innerHTML = `<div class="stalewarn">${EDITOR_LOCK_MSG}</div>`;
 }
 
 function trackingWarning(reason: string | undefined, count: number): string {
@@ -630,6 +645,7 @@ async function pollAircraft() {
     if (!r.ok) throw new Error("HTTP " + r.status);
     const j = await r.json();
     if (!j || !Array.isArray(j.ac)) throw new Error("bad payload");
+    if (j.editorLocked) lockEditorSession();
     const now = Date.now();
     const ageSec = typeof j.ageSec === "number" ? j.ageSec : 0;
     for (const rec of j.ac || []) {
@@ -2882,20 +2898,21 @@ function setTacChips() {
   });
 }
 
-function storedEditorPass(): string {
-  if (editorPassMem) return editorPassMem;
+function storedEditorToken(): string {
+  if (editorTokenMem) return editorTokenMem;
   try {
-    editorPassMem = sessionStorage.getItem(EDITOR_PASS_KEY) || "";
+    sessionStorage.removeItem("atv_editor_pass");
+    editorTokenMem = sessionStorage.getItem(EDITOR_TOKEN_KEY) || "";
   } catch {
-    editorPassMem = "";
+    editorTokenMem = "";
   }
-  return editorPassMem;
+  return editorTokenMem;
 }
 
 function editorUnlocked(): boolean {
   if (editorOk) return true;
   try {
-    editorOk = sessionStorage.getItem(EDITOR_KEY) === "1" && !!storedEditorPass();
+    editorOk = sessionStorage.getItem(EDITOR_KEY) === "1" && !!storedEditorToken();
   } catch {
     editorOk = false;
   }
@@ -2934,9 +2951,10 @@ async function loadSuggestions() {
   const el = $("edNotes");
   if (!el || !editorUnlocked()) return;
   try {
-    const r = await fetch("/api/suggest", { headers: { "x-atv-pass": storedEditorPass() } });
+    const r = await fetch("/api/suggest", { headers: editorHeaders() });
     const j = (await r.json()) as { ok?: boolean; error?: string; notes?: { at?: string; kind?: string; note?: string; how?: string; where?: string }[] };
     if (!j.ok || !j.notes) {
+      if (j.error === EDITOR_LOCK_MSG) lockEditorSession();
       el.innerHTML = `<div class="edempty">${esc(j.error || "Could not load suggestions.")}</div>`;
       return;
     }
@@ -3304,20 +3322,21 @@ function bind() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ password: pass }),
       });
-      const j = (await r.json()) as { ok?: boolean; error?: string };
-      if (!r.ok || !j.ok) {
+      const j = (await r.json()) as { ok?: boolean; error?: string; token?: string };
+      if (!r.ok || !j.ok || !j.token) {
         $("edPassErr").textContent = j.error || "That password is not right.";
         return;
       }
+      editorTokenMem = j.token;
     } catch {
       $("edPassErr").textContent = "That password is not right.";
       return;
     }
     editorOk = true;
-    editorPassMem = pass;
     try {
       sessionStorage.setItem(EDITOR_KEY, "1");
-      sessionStorage.setItem(EDITOR_PASS_KEY, pass);
+      sessionStorage.setItem(EDITOR_TOKEN_KEY, editorTokenMem);
+      sessionStorage.removeItem("atv_editor_pass");
     } catch {
       /* the unlock still lasts for this view */
     }

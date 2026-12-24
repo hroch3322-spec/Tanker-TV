@@ -91,7 +91,7 @@ function stopApp(child) {
 
 async function aircraft(port, hex, pass) {
   const url = `http://127.0.0.1:${port}/api/aircraft?force=1&hexes=${hex}`;
-  const r = await fetch(url, { headers: pass ? { "X-Editor-Pass": pass } : {} });
+  const r = await fetch(url, { headers: pass ? { "X-Editor-Token": pass } : {} });
   return r.json();
 }
 
@@ -184,7 +184,12 @@ describe("aircraft feed gate", () => {
     expect(publicHits.length).toBe(0);
 
     await new Promise((resolve) => setTimeout(resolve, 5200));
-    await aircraft(port, "abcdee", "fake-editor-pass-do-not-use");
+    const login = await fetch(`http://127.0.0.1:${port}/api/editor-auth`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: "fake-editor-pass-do-not-use" }),
+    }).then((r) => r.json());
+    await aircraft(port, "abcdee", login.token);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(liveTimes.length).toBe(2);
     expect(livePaths[1]).toContain("abcdee");

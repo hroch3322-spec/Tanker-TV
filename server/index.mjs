@@ -2,6 +2,7 @@
  * ATV server: first-party proxy for ADS-B + NIFC so workers don't depend on
  * public CORS relays, plus Vite (dev) or static dist (prod) on one port.
  */
+import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -110,40 +111,72 @@ function considerExtras(extra, approved, now) {
 }
 
 const WRONG_PASS_LIMIT = 5;
-const WRONG_PASS_LOCK_MS = 60_000;
+const WRONG_PASS_WINDOW_MS = 60_000;
+const EDITOR_SESSION_MS = 12 * 60 * 60 * 1000;
 /**
- * One shared limit for every editor-password check.
- * The socket address is not used: behind a host such as Render, every visitor
- * can appear as the same proxy address, so a per-address limit would let one
- * guesser lock everyone or would not limit anyone. Forwarded headers such as
- * X-Forwarded-For are ignored because a visitor can fake them.
+ * Only /api/editor-auth checks the password. The limit is global because a
+ * proxy address is not a visitor identity, and forwarded headers can be faked.
+ * A signed-in browser uses a session token, so a login lock does not stop it.
  */
-const wrongPassword = { count: 0, lockedUntil: 0 };
+const wrongPassword = { times: [], lockedUntil: 0 };
+const editorSessions = new Map();
+
+function passwordStamp() {
+  return createHash("sha256").update(editorPass()).digest("hex");
+}
 
 function passwordLocked() {
-  return wrongPassword.lockedUntil > nowMs();
+  const now = nowMs();
+  if (wrongPassword.lockedUntil && now >= wrongPassword.lockedUntil) {
+    wrongPassword.lockedUntil = 0;
+    wrongPassword.times = [];
+  }
+  wrongPassword.times = wrongPassword.times.filter((at) => now - at < WRONG_PASS_WINDOW_MS);
+  return wrongPassword.lockedUntil > now;
 }
 
 /** Returns true only when the password is checked and matches. A lock skips the check. */
 function checkEditorPassword(got) {
   if (passwordLocked()) return false;
   if (passMatches(got)) {
-    wrongPassword.count = 0;
+    wrongPassword.times = [];
     wrongPassword.lockedUntil = 0;
     return true;
   }
-  wrongPassword.count += 1;
-  if (wrongPassword.count >= WRONG_PASS_LIMIT) {
-    wrongPassword.lockedUntil = nowMs() + WRONG_PASS_LOCK_MS;
+  wrongPassword.times.push(nowMs());
+  if (wrongPassword.times.length >= WRONG_PASS_LIMIT) {
+    wrongPassword.lockedUntil = nowMs() + WRONG_PASS_WINDOW_MS;
   }
   return false;
 }
 
-/** Password comes from a header, never the address. A bad password does not block positions. */
-function editorApproved(req) {
-  const raw = req.headers["x-editor-pass"];
+function issueEditorSession() {
+  const token = randomBytes(32).toString("hex");
+  editorSessions.set(token, { expires: nowMs() + EDITOR_SESSION_MS, stamp: passwordStamp() });
+  return token;
+}
+
+function sessionApproved(req) {
+  const raw = req.headers["x-editor-token"];
   if (typeof raw !== "string" || !raw.trim()) return false;
-  return checkEditorPassword(raw);
+  const token = raw.trim();
+  const row = editorSessions.get(token);
+  if (!row) return false;
+  if (row.expires <= nowMs() || row.stamp !== passwordStamp()) {
+    editorSessions.delete(token);
+    return false;
+  }
+  return true;
+}
+
+/** A bad or expired token is not a password guess and does not block positions. */
+function editorApproved(req) {
+  return sessionApproved(req);
+}
+
+function editorTokenRejected(req) {
+  const raw = req.headers["x-editor-token"];
+  return typeof raw === "string" && !!raw.trim() && !sessionApproved(req);
 }
 
 /** adsb.fi allows about one request a second. adsb.lol's free day is 500 requests, so it is the backup. */
@@ -859,7 +892,7 @@ async function postEditorAuth(req, res) {
     json(res, 401, { ok: false, error: "That password is not right." });
     return;
   }
-  json(res, 200, { ok: true });
+  json(res, 200, { ok: true, token: issueEditorSession() });
 }
 
 function listSuggest(req, res) {
@@ -867,13 +900,8 @@ function listSuggest(req, res) {
     json(res, 503, { ok: false, error: "The editor password is not set on this server." });
     return;
   }
-  const pass = req.headers["x-atv-pass"] || "";
-  if (passwordLocked()) {
-    json(res, 429, { ok: false, error: "Too many wrong passwords. Try again in a minute." });
-    return;
-  }
-  if (!checkEditorPassword(pass)) {
-    json(res, 401, { ok: false, error: "That password is not right." });
+  if (!sessionApproved(req)) {
+    json(res, 401, { ok: false, error: "Editor locked, sign in again" });
     return;
   }
   if (!existsSync(SUGGEST_FILE)) {
@@ -912,6 +940,7 @@ async function handleApi(req, res) {
       body.untrackedReason = rejected.reason;
       body.untrackedCount = rejected.count;
     }
+    if (editorTokenRejected(req)) body.editorLocked = true;
     json(res, body.ok || body.stale ? 200 : 502, body);
     return true;
   }
