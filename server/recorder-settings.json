@@ -8,6 +8,8 @@
   "perimeterPageSize": 2000,
   "retainDays": 7,
   "cleanupEveryMs": 3600000,
+  "compressRetryMs": 3600000,
+  "futureSlackMs": 30000,
   "fireEveryMs": 300000,
   "tfrEveryMs": 600000,
   "memoryHoldMs": 600000,

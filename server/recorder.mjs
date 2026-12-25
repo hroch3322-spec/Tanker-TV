@@ -158,17 +158,22 @@ export function decodePoint(line, hex) {
 }
 
 function readPointFile(file, hex) {
-  if (!existsSync(file)) return [];
+  const result = readPointFileResult(file, hex);
+  return result.ok ? result.points : [];
+}
+
+function readPointFileResult(file, hex) {
+  if (!existsSync(file)) return { ok: true, points: [] };
   try {
     let text;
     if (file.endsWith(".gz") || file.endsWith(".gz.tmp")) text = gunzipSync(readFileSync(file)).toString("utf8");
     else text = readFileSync(file, "utf8");
     const lines = text.split("\n");
     if (lines.length && lines[lines.length - 1] === "") lines.pop();
-    else if (!file.endsWith(".gz") && lines.length) lines.pop();
-    return lines.map((line) => decodePoint(line, hex)).filter(Boolean);
-  } catch {
-    return [];
+    else if (!file.endsWith(".gz") && !file.endsWith(".gz.tmp") && lines.length) lines.pop();
+    return { ok: true, points: lines.map((line) => decodePoint(line, hex)).filter(Boolean) };
+  } catch (e) {
+    return { ok: false, points: [], error: e };
   }
 }
 
@@ -187,11 +192,15 @@ function fileEndsWithNewline(file) {
 }
 
 function repairTail(file) {
-  if (!existsSync(file) || file.endsWith(".gz")) return;
-  if (fileEndsWithNewline(file)) return;
-  const buf = readFileSync(file);
-  const last = buf.lastIndexOf(10);
-  writeFileSync(file, last >= 0 ? buf.subarray(0, last + 1) : Buffer.alloc(0));
+  try {
+    if (!existsSync(file) || file.endsWith(".gz") || file.endsWith(".bad")) return;
+    if (fileEndsWithNewline(file)) return;
+    const buf = readFileSync(file);
+    const last = buf.lastIndexOf(10);
+    writeFileSync(file, last >= 0 ? buf.subarray(0, last + 1) : Buffer.alloc(0));
+  } catch {
+    // A repair must never throw into the save path.
+  }
 }
 
 function pointKey(point) {
@@ -453,6 +462,9 @@ export function createRecorder(opts) {
     cleanupAt: 0,
     stateAt: 0,
     pending: [],
+    compressRetry: new Map(),
+    badArchives: [],
+    futureSkipped: 0,
     pollStarts: [],
     loopTimer: null,
     sideTimer: null,
@@ -475,6 +487,12 @@ export function createRecorder(opts) {
     if (!mem.error) mem.errorSince = nowMs();
     mem.error = msg;
     mem.writable = false;
+  }
+
+  function noteSoftError(err) {
+    const msg = String(err && err.message ? err.message : err);
+    if (!mem.error) mem.errorSince = nowMs();
+    mem.error = msg;
   }
 
   function clearError() {
@@ -532,6 +550,7 @@ export function createRecorder(opts) {
     }
     mem.lastSave = state.lastSave || null;
     for (const [hex, point] of Object.entries(state.lastByHex || {})) {
+      if (!point || point.t > nowMs() + settings.futureSlackMs) continue;
       mem.lastByHex.set(hex, point);
       mem.lastObserved.set(hex, point);
     }
@@ -548,7 +567,7 @@ export function createRecorder(opts) {
           const point = rows[rows.length - 1];
           if (point && (!last || point.t >= last.t)) last = point;
         }
-        if (!last) continue;
+        if (!last || last.t > nowMs() + settings.futureSlackMs) continue;
         const prev = mem.lastByHex.get(hex);
         if (!prev || last.t >= prev.t) {
           mem.lastByHex.set(hex, last);
@@ -654,9 +673,13 @@ export function createRecorder(opts) {
       return true;
     } catch (e) {
       noteError(e);
-      repairAllTails();
       queueWrite(item);
       dropExpiredPending();
+      try {
+        repairTail(pointPath(point.hex, pacificDay(point.t)));
+      } catch {
+        // Queue already holds the point.
+      }
       return false;
     }
   }
@@ -717,6 +740,10 @@ export function createRecorder(opts) {
     for (const rec of body.ac) {
       const point = pointFromRec(rec, body, now, body.source || body.feed);
       if (!point) continue;
+      if (point.t > now + settings.futureSlackMs) {
+        mem.futureSkipped += 1;
+        continue;
+      }
       if (rosterHexes && !rosterHexes.has(point.hex)) continue;
       seen.add(point.hex);
       considerAircraft(point);
@@ -764,8 +791,8 @@ export function createRecorder(opts) {
       mem.lastSave = nowMs();
     } catch (e) {
       noteError(e);
-      repairAllTails();
       queueWrite(item);
+      repairTail(file);
     }
   }
 
@@ -896,7 +923,10 @@ export function createRecorder(opts) {
         if (!name.endsWith(".pts")) continue;
         const day = name.slice(0, 10);
         if (day >= today) continue;
-        out.push({ hex, day, file: join(dir, name) });
+        const file = join(dir, name);
+        const retryAt = mem.compressRetry.get(file) || 0;
+        if (retryAt && nowMs() < retryAt) continue;
+        out.push({ hex, day, file });
       }
     }
     return out;
@@ -906,6 +936,14 @@ export function createRecorder(opts) {
     const file = item.file;
     const gz = file + ".gz";
     if (existsSync(file)) repairTail(file);
+    if (existsSync(gz)) {
+      const archived = readPointFileResult(gz, item.hex);
+      if (!archived.ok) {
+        renameSync(gz, gz + ".bad");
+        if (!mem.badArchives.includes(gz + ".bad")) mem.badArchives.push(gz + ".bad");
+        throw new Error("damaged archive " + gz);
+      }
+    }
     const merged = mergePoints([readPointFile(gz, item.hex), readPointFile(file, item.hex)]);
     const text = merged.map((point) => encodePoint(point)).join("\n") + (merged.length ? "\n" : "");
     const tmp = gz + ".tmp";
@@ -923,8 +961,15 @@ export function createRecorder(opts) {
   function compressNextFinishedDay() {
     const next = finishedDayFiles()[0];
     if (!next) return false;
-    compressOneDay(next);
-    return true;
+    try {
+      compressOneDay(next);
+      mem.compressRetry.delete(next.file);
+      return true;
+    } catch (e) {
+      noteSoftError(e);
+      mem.compressRetry.set(next.file, nowMs() + settings.compressRetryMs);
+      return false;
+    }
   }
 
   function cleanup() {
@@ -941,6 +986,7 @@ export function createRecorder(opts) {
           for (const name of readdirSync(dir)) {
             const day = name.slice(0, 10);
             if (day < cutoffDay) rmSync(join(dir, name));
+            else if (name.endsWith(".bad") && day < cutoffDay) rmSync(join(dir, name));
           }
         }
       }
@@ -1031,7 +1077,11 @@ export function createRecorder(opts) {
     }
     await refreshPerimeters();
     cleanup();
-    compressNextFinishedDay();
+    try {
+      compressNextFinishedDay();
+    } catch (e) {
+      noteSoftError(e);
+    }
     if (!mem.stateAt || nowMs() - mem.stateAt >= settings.stateEveryMs) persistState();
   }
 
@@ -1081,9 +1131,13 @@ export function createRecorder(opts) {
     };
     const side = () => {
       if (mem.stopped) return;
-      sideTick().finally(() => {
-        if (!mem.stopped) mem.sideTimer = setTimeout(side, 1000);
-      });
+      sideTick()
+        .catch((e) => {
+          noteSoftError(e);
+        })
+        .finally(() => {
+          if (!mem.stopped) mem.sideTimer = setTimeout(side, 1000);
+        });
     };
     loop();
     side();
@@ -1111,6 +1165,9 @@ export function createRecorder(opts) {
       errorSince: mem.errorSince,
       pointsLost: mem.lostPoints,
       pendingPoints: mem.pending.filter((p) => p.kind === "point").length,
+      futureSkipped: mem.futureSkipped,
+      badArchives: mem.badArchives.slice(),
+      compressWaiting: mem.compressRetry.size,
       diskUsedBytes: disk.diskUsedBytes,
       diskUsedPercent: disk.diskUsedPercent,
       diskWarning: disk.diskWarning,
@@ -1122,13 +1179,28 @@ export function createRecorder(opts) {
     };
   }
 
+  function quarantineBad(file) {
+    const bad = file + ".bad";
+    try {
+      if (existsSync(file)) renameSync(file, bad);
+      if (!mem.badArchives.includes(bad)) mem.badArchives.push(bad);
+    } catch (e) {
+      noteSoftError(e);
+    }
+  }
+
   function listPointFiles(hex) {
     const dir = join(pointsDir, hex);
-    if (!existsSync(dir)) return [];
-    return readdirSync(dir)
-      .filter((n) => n.endsWith(".pts") || n.endsWith(".pts.gz"))
-      .map((n) => join(dir, n))
-      .sort();
+    try {
+      if (!existsSync(dir)) return [];
+      return readdirSync(dir)
+        .filter((n) => n.endsWith(".pts") || n.endsWith(".pts.gz"))
+        .map((n) => join(dir, n))
+        .sort();
+    } catch (e) {
+      noteSoftError(e);
+      return [];
+    }
   }
 
   function readHistory(hex, from, to) {
@@ -1136,7 +1208,12 @@ export function createRecorder(opts) {
     const toMs = to == null || to === "" ? Infinity : Number.isFinite(Number(to)) ? Number(to) : Date.parse(to);
     const out = [];
     for (const file of listPointFiles(hex)) {
-      for (const point of readPointFile(file, hex)) {
+      const result = readPointFileResult(file, hex);
+      if (!result.ok) {
+        if (file.endsWith(".gz")) quarantineBad(file);
+        continue;
+      }
+      for (const point of result.points) {
         if (point.t >= fromMs && point.t <= toMs) out.push(point);
       }
     }
