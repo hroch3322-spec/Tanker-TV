@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { clientKey, createGuessLimit, safeNext } from "./app-lock.mjs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -271,4 +272,139 @@ describe("app lock", () => {
     expect(readFileSync(file, "utf8")).toContain("Lock note");
     expect(existsSync(join(ROOT, "uploads", "suggestions.jsonl"))).toBe(false);
   }, 20000);
+
+  it("blocks 300 wrong guesses that change a fake first address", async () => {
+    const port = await boot();
+    let blockedAt = 0;
+    let rejected = 0;
+    for (let i = 0; i < 300; i++) {
+      const r = await fetch(`http://127.0.0.1:${port}/api/app-auth`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Forwarded-For": `203.0.113.${i % 200}, 198.51.100.40`,
+        },
+        body: JSON.stringify({ password: "nope" }),
+      });
+      if (r.status === 429) {
+        blockedAt = i + 1;
+        break;
+      }
+      expect(r.status).toBe(401);
+      rejected += 1;
+    }
+    expect(rejected).toBe(5);
+    expect(blockedAt).toBe(6);
+
+    const cfPort = port;
+    let cfBlocked = 0;
+    for (let i = 0; i < 20; i++) {
+      const r = await fetch(`http://127.0.0.1:${cfPort}/api/app-auth`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.77",
+          "X-Forwarded-For": `192.0.2.${i}, 198.51.100.88`,
+        },
+        body: JSON.stringify({ password: "nope" }),
+      });
+      if (r.status === 429) {
+        cfBlocked = i + 1;
+        break;
+      }
+      expect(r.status).toBe(401);
+    }
+    expect(cfBlocked).toBe(6);
+  }, 30000);
+
+  it("lets the right password in during the global slowdown and leaves a signed-in TV alone", async () => {
+    const port = await boot();
+    const signed = await signIn(port);
+    expect(signed.status).toBe(200);
+    for (let i = 0; i < 50; i++) {
+      const r = await fetch(`http://127.0.0.1:${port}/api/app-auth`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Forwarded-For": `198.51.100.${i + 1}`,
+        },
+        body: JSON.stringify({ password: "nope" }),
+      });
+      expect(r.status).toBe(401);
+    }
+    const started = Date.now();
+    const slow = fetch(`http://127.0.0.1:${port}/api/app-auth`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forwarded-For": "203.0.113.50" },
+      body: JSON.stringify({ password: APP_PASS }),
+    });
+    const tvStarted = Date.now();
+    const tv = await fetch(`http://127.0.0.1:${port}/api/aircraft`, { headers: { Cookie: signed.cookie } });
+    expect(tv.status).toBe(200);
+    expect(Date.now() - tvStarted).toBeLessThan(1500);
+    const opened = await slow;
+    expect(opened.status).toBe(200);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(2900);
+  }, 20000);
+
+  it("keeps an expired editor session separate from an app sign-out", async () => {
+    const clock = join(mkdtempSync(join(tmpdir(), "atv-lock-clock-")), "clock");
+    const start = Date.now();
+    writeFileSync(clock, String(start));
+    const port = await boot({ ATV_CLOCK_FILE: clock });
+    const signed = await signIn(port);
+    const editor = await fetch(`http://127.0.0.1:${port}/api/editor-auth`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: signed.cookie },
+      body: JSON.stringify({ password: EDITOR_PASS }),
+    });
+    expect(editor.status).toBe(200);
+    const token = (await editor.json()).token;
+    writeFileSync(clock, String(start + 13 * 60 * 60 * 1000));
+    const suggest = await fetch(`http://127.0.0.1:${port}/api/suggest`, {
+      headers: { Cookie: signed.cookie, "X-Editor-Token": token },
+    });
+    expect(suggest.status).toBe(401);
+    expect(await suggest.json()).toEqual({ ok: false, error: "Editor locked, sign in again" });
+    const aircraft = await fetch(`http://127.0.0.1:${port}/api/aircraft`, {
+      headers: { Cookie: signed.cookie, "X-Editor-Token": token },
+    });
+    expect(aircraft.status).toBe(200);
+    const body = await aircraft.json();
+    expect(body.editorLocked).toBe(true);
+  }, 20000);
+
+  it("rejects redirect tricks and keeps a shared link on this site", async () => {
+    const port = await boot();
+    const tricks = [
+      "/\t/evil.com",
+      "//evil.com",
+      "/\\evil.com",
+      "https://evil.com",
+      "/\n/evil.com",
+      "/\\\\evil.com",
+    ];
+    for (const next of tricks) {
+      expect(safeNext(next), JSON.stringify(next)).toBe("/");
+      const form = await fetch(`http://127.0.0.1:${port}/api/app-auth`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ password: APP_PASS, next }),
+        redirect: "manual",
+      });
+      expect(form.status, JSON.stringify(next)).toBe(303);
+      expect(form.headers.get("location"), JSON.stringify(next)).toBe("/");
+    }
+    expect(safeNext("/?lat=38.8000&lon=-105.0000&fire=Bear")).toBe("/?lat=38.8000&lon=-105.0000&fire=Bear");
+    expect(clientKey({ headers: { "cf-connecting-ip": "198.51.100.9", "x-forwarded-for": "1.1.1.1, 198.51.100.8" }, socket: { remoteAddress: "127.0.0.1" } }, true)).toBe("198.51.100.9");
+    expect(clientKey({ headers: { "x-forwarded-for": "1.1.1.1, 198.51.100.8" }, socket: { remoteAddress: "127.0.0.1" } }, true)).toBe("198.51.100.8");
+    const limit = createGuessLimit({ addressCap: 3, waitCap: 2 });
+    for (let i = 0; i < 8; i++) limit.fail("addr-" + i, 1_000);
+    expect(limit.size()).toBe(3);
+    expect(limit.beginWait()).toBe(true);
+    expect(limit.beginWait()).toBe(true);
+    expect(limit.beginWait()).toBe(false);
+    limit.endWait();
+    expect(limit.beginWait()).toBe(true);
+  });
 });

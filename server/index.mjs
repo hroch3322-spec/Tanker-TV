@@ -979,7 +979,25 @@ async function postAppAuth(req, res) {
     json(res, 429, { ok: false, error: "Too many wrong passwords. Try again later." });
     return;
   }
-  if (!passwordMatches(passwordGot, password)) {
+  const matched = passwordMatches(passwordGot, password);
+  if (appGuesses.slowed(nowMs())) {
+    const slot = appGuesses.beginWait();
+    if (!slot && !matched) {
+      if (wantsHtml) {
+        res.writeHead(429, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+        res.end(signInPage({ missing: false, error: "Too many sign-in attempts. Try again later.", next }));
+        return;
+      }
+      json(res, 429, { ok: false, error: "Too many sign-in attempts. Try again later." });
+      return;
+    }
+    try {
+      await new Promise((resolve) => setTimeout(resolve, appGuesses.slowMs));
+    } finally {
+      if (slot) appGuesses.endWait();
+    }
+  }
+  if (!matched) {
     appGuesses.fail(key, nowMs());
     if (wantsHtml) {
       res.writeHead(401, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });

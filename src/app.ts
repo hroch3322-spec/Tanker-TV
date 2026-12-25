@@ -4,6 +4,7 @@ import fleetJson from "./data/fleet.json";
 import usTimezonesJson from "./data/us-timezones.json";
 import type { Base, FleetFilter, RankedBase, Tail } from "./types";
 import { rankingBriefing, parseShareQuery, shareQuery } from "./lib/briefing";
+import { isAppSignInRequired } from "./lib/appSession";
 import { doiPayCodes, fsAssistLabel } from "./lib/paycodes";
 import { buildTacReport, formatTacReport, GACCS, typeCountText, type TacBaseRow, type TacShip } from "./lib/tac";
 import { terminatorCollection } from "./lib/terminator";
@@ -436,10 +437,31 @@ let ac: Record<string, AcRec> = {},
   timer: ReturnType<typeof setInterval> | null = null;
 let fleetPollMs = 5000;
 
+let returningToSignIn = false;
+
+async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const r = await fetch(input, init);
+  if (r.status !== 401) return r;
+  let body: unknown = null;
+  try {
+    body = await r.clone().json();
+  } catch {
+    body = null;
+  }
+  if (!isAppSignInRequired(r.status, body)) return r;
+  if (!returningToSignIn) {
+    returningToSignIn = true;
+    const next = location.pathname + location.search + location.hash || "/";
+    location.replace(next);
+  }
+  await new Promise(() => {});
+  return r;
+}
+
 async function checkEditorSession() {
   if (!editorUnlocked()) return;
   try {
-    const r = await fetch("/api/suggest", { headers: editorHeaders(), cache: "no-store" });
+    const r = await apiFetch("/api/suggest", { headers: editorHeaders(), cache: "no-store" });
     if (r.status === 401) lockEditorSession();
   } catch {
     /* a missed check leaves the current editor screen alone */
@@ -682,7 +704,7 @@ async function pollAircraft() {
   try {
     const c = new AbortController();
     const to = setTimeout(() => c.abort(), 12000);
-    const r = await fetch("/api/aircraft" + rosterHexQuery(), {
+    const r = await apiFetch("/api/aircraft" + rosterHexQuery(), {
       cache: "no-store",
       signal: c.signal,
       headers: editorHeaders(),
@@ -738,7 +760,7 @@ async function pollFires() {
   try {
     const c = new AbortController();
     const to = setTimeout(() => c.abort(), 18000);
-    const r = await fetch("/api/fires", { cache: "no-store", signal: c.signal }).finally(() =>
+    const r = await apiFetch("/api/fires", { cache: "no-store", signal: c.signal }).finally(() =>
       clearTimeout(to),
     );
     if (!r.ok) throw new Error("HTTP " + r.status);
@@ -896,7 +918,7 @@ async function loadTfrs(layer: L.GeoJSON) {
     appendBoundsNote();
   }
   try {
-    const r = await fetch("/api/tfrs", { cache: "no-store" });
+    const r = await apiFetch("/api/tfrs", { cache: "no-store" });
     const j = (await r.json()) as {
       ok?: boolean;
       features?: GeoJSON.Feature[];
@@ -919,7 +941,7 @@ async function loadTfrs(layer: L.GeoJSON) {
 async function loadBounds(kind: BoundKind, layer: L.GeoJSON) {
   if (boundsReady[kind]) return;
   try {
-    const r = await fetch("/api/bounds/" + kind, { cache: "no-store" });
+    const r = await apiFetch("/api/bounds/" + kind, { cache: "no-store" });
     const j = (await r.json()) as { ok?: boolean; features?: GeoJSON.Feature[]; error?: string };
     if (!r.ok || !j.ok || !j.features?.length) throw new Error(j.error || "no features");
     layer.clearLayers();
@@ -3046,7 +3068,7 @@ async function lookupReg() {
   const btn = document.getElementById("edLookup") as HTMLButtonElement | null;
   if (btn) btn.disabled = true;
   try {
-    const r = await fetch("/api/reg?n=" + encodeURIComponent(n), { cache: "no-store" });
+    const r = await apiFetch("/api/reg?n=" + encodeURIComponent(n), { cache: "no-store" });
     const j = await r.json();
     if (!j || !j.ok) {
       if (errEl) errEl.textContent = (j && j.error) || "Registry lookup failed.";
@@ -3165,7 +3187,7 @@ async function fetchTraceDay(hex: string, off: number, onStatus?: (s: string) =>
   if (key in histCache) return histCache[key] as { timestamp: number; trace: unknown[] } | null;
   if (onStatus) onStatus("proxy…");
   try {
-    const r = await fetch(`/api/trace?hex=${hex}&off=${off}`, { cache: "no-store" });
+    const r = await apiFetch(`/api/trace?hex=${hex}&off=${off}`, { cache: "no-store" });
     const j = await r.json();
     if (!j || !j.ok || !Array.isArray(j.trace)) throw new Error("no trace");
     histCache[key] = j;
@@ -3463,7 +3485,7 @@ async function loadSuggestions() {
   const el = $("edNotes");
   if (!el || !editorUnlocked()) return;
   try {
-    const r = await fetch("/api/suggest", { headers: editorHeaders() });
+    const r = await apiFetch("/api/suggest", { headers: editorHeaders() });
     const j = (await r.json()) as { ok?: boolean; error?: string; notes?: { at?: string; kind?: string; note?: string; how?: string; where?: string }[] };
     if (!j.ok || !j.notes) {
       if (j.error === EDITOR_LOCK_MSG) lockEditorSession();
@@ -3846,7 +3868,7 @@ function bind() {
     const pass = ($("edPass") as HTMLInputElement).value;
     $("edPassErr").textContent = "";
     try {
-      const r = await fetch("/api/editor-auth", {
+      const r = await apiFetch("/api/editor-auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ password: pass }),
@@ -3916,7 +3938,7 @@ function bind() {
     $("sugToast").textContent = "";
     if (err) return;
     try {
-      const r = await fetch("/api/suggest", {
+      const r = await apiFetch("/api/suggest", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

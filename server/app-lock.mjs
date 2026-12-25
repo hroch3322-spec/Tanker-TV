@@ -7,6 +7,11 @@ const COOKIE = "atv_app";
 const SESSION_MS = 90 * 24 * 60 * 60 * 1000;
 const GUESS_LIMIT = 5;
 const GUESS_WINDOW_MS = 15 * 60 * 1000;
+const ADDRESS_CAP = 1000;
+const GLOBAL_WRONG = 50;
+const SLOW_MS = 3000;
+const WAIT_CAP = 8;
+const KEY_MAX = 128;
 
 export function appPassword(env = process.env) {
   const raw = env.ATV_APP_PASSWORD;
@@ -76,8 +81,23 @@ export function readCookie(req, name = COOKIE) {
 
 export function safeNext(raw) {
   const next = String(raw || "/");
-  if (!next.startsWith("/") || next.startsWith("//") || next.includes("\\") || /[\r\n]/.test(next)) return "/";
-  return next;
+  if (/[\u0000-\u001F\u007F]/.test(next)) return "/";
+  try {
+    const base = "https://tankertv.invalid";
+    const url = new URL(next, base);
+    if (url.origin !== base || url.username || url.password) return "/";
+    const path = url.pathname + url.search + url.hash;
+    if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\")) return "/";
+    return path;
+  } catch {
+    return "/";
+  }
+}
+
+function cleanKey(value) {
+  const key = String(value || "").trim();
+  if (!key || key.length > KEY_MAX || /[\u0000-\u001F\u007F]/.test(key)) return "";
+  return key;
 }
 
 function htmlAttr(value) {
@@ -108,16 +128,47 @@ export function wantsSecure(req, prod) {
 
 export function clientKey(req, prod) {
   if (prod) {
+    const cf = cleanKey(req.headers["cf-connecting-ip"]);
+    if (cf) return cf;
     const fwd = req.headers["x-forwarded-for"];
-    if (typeof fwd === "string" && fwd.trim()) return fwd.split(",")[0].trim();
+    if (typeof fwd === "string" && fwd.trim()) {
+      const parts = fwd.split(",").map((part) => cleanKey(part)).filter(Boolean);
+      if (parts.length) return parts[parts.length - 1];
+    }
   }
-  return req.socket?.remoteAddress || "unknown";
+  return cleanKey(req.socket?.remoteAddress) || "unknown";
 }
 
-export function createGuessLimit() {
+export function createGuessLimit(opts = {}) {
+  const addressCap = opts.addressCap || ADDRESS_CAP;
+  const globalWrong = opts.globalWrong || GLOBAL_WRONG;
+  const slowMs = opts.slowMs ?? SLOW_MS;
+  const waitCap = opts.waitCap || WAIT_CAP;
   const hits = new Map();
+  const wrongAt = [];
+  let waiting = 0;
+
+  function prune(now) {
+    for (const [key, row] of hits) {
+      if (now - row.start >= GUESS_WINDOW_MS) hits.delete(key);
+    }
+    while (wrongAt.length && now - wrongAt[0] >= GUESS_WINDOW_MS) wrongAt.shift();
+    while (wrongAt.length > 200) wrongAt.shift();
+  }
+
+  function remember(key, row) {
+    if (!hits.has(key)) {
+      while (hits.size >= addressCap) {
+        const oldest = hits.keys().next().value;
+        hits.delete(oldest);
+      }
+    }
+    hits.set(key, row);
+  }
+
   return {
     blocked(key, now) {
+      prune(now);
       const row = hits.get(key);
       if (!row) return false;
       if (now - row.start >= GUESS_WINDOW_MS) {
@@ -127,12 +178,33 @@ export function createGuessLimit() {
       return row.count >= GUESS_LIMIT;
     },
     fail(key, now) {
+      prune(now);
       const row = hits.get(key);
-      if (!row || now - row.start >= GUESS_WINDOW_MS) hits.set(key, { start: now, count: 1 });
+      if (!row || now - row.start >= GUESS_WINDOW_MS) remember(key, { start: now, count: 1 });
       else row.count += 1;
+      wrongAt.push(now);
     },
     clear(key) {
       hits.delete(key);
+    },
+    slowed(now) {
+      prune(now);
+      return wrongAt.length >= globalWrong;
+    },
+    slowMs,
+    beginWait() {
+      if (waiting >= waitCap) return false;
+      waiting += 1;
+      return true;
+    },
+    endWait() {
+      if (waiting > 0) waiting -= 1;
+    },
+    size() {
+      return hits.size;
+    },
+    waiting() {
+      return waiting;
     },
   };
 }
