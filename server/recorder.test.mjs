@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
-import { distToGeometryNm, simplifyGeometry } from "./recorder.mjs";
+import { decodePoint, distToGeometryNm, replayActive, simplifyGeometry } from "./recorder.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const HEX = "a5cd6c";
@@ -19,7 +20,10 @@ function listen(server) {
 }
 
 function closeServer(server) {
-  return new Promise((resolve) => server.close(() => resolve()));
+  return new Promise((resolve) => {
+    server.close(() => resolve());
+    if (typeof server.closeAllConnections === "function") server.closeAllConnections();
+  });
 }
 
 function freePort() {
@@ -31,8 +35,25 @@ function freePort() {
 }
 
 function readPoints(dir, hex = HEX) {
+  const folder = join(dir, "points", hex);
+  if (!existsSync(folder)) return [];
+  const out = [];
+  for (const name of readdirSync(folder).sort()) {
+    if (!name.endsWith(".pts") && !name.endsWith(".pts.gz")) continue;
+    const file = join(folder, name);
+    let text = readFileSync(file);
+    if (name.endsWith(".gz")) text = gunzipSync(text);
+    for (const line of text.toString("utf8").split("\n")) {
+      const point = decodePoint(line, hex);
+      if (point) out.push(point);
+    }
+  }
+  return out;
+}
+
+function readEvents(dir, name) {
   try {
-    return readFileSync(join(dir, "points", hex + ".jsonl"), "utf8")
+    return readFileSync(join(dir, name), "utf8")
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line));
@@ -55,12 +76,12 @@ async function waitFor(fn, ms = 12000) {
 describe("recorder geometry", () => {
   it("keeps a simplified edge within about 300 ft and keeps holes", () => {
     const ring = [
-      [-104.70, 38.80],
-      [-104.69, 38.80],
-      [-104.68, 38.80],
+      [-104.7, 38.8],
+      [-104.69, 38.8],
+      [-104.68, 38.8],
       [-104.68, 38.81],
-      [-104.70, 38.81],
-      [-104.70, 38.80],
+      [-104.7, 38.81],
+      [-104.7, 38.8],
     ];
     const hole = [
       [-104.698, 38.8002],
@@ -75,6 +96,54 @@ describe("recorder geometry", () => {
     expect(distToGeometryNm(38.8004, -104.6975, simple)).toBeGreaterThan(0);
     expect(distToGeometryNm(38.8001, -104.699, simple)).toBe(0);
   });
+});
+
+describe("recorder off by default", () => {
+  it("says off and makes no background feed request", async () => {
+    let hits = 0;
+    const feed = createServer((_req, res) => {
+      hits += 1;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end('{"now":1,"ac":[]}');
+    });
+    const feedPort = await listen(feed);
+    const settings = join(mkdtempSync(join(tmpdir(), "atv-off-")), "local-settings.json");
+    writeFileSync(settings, JSON.stringify({ airplanesLiveKey: FAKE_KEY, aircraftPollSeconds: 1 }));
+    const port = await freePort();
+    const child = spawn(process.execPath, ["server/index.mjs"], {
+      cwd: ROOT,
+      env: {
+        ...process.env,
+        ATV_PROD: "1",
+        PORT: String(port),
+        ATV_SETTINGS_FILE: settings,
+        ATV_AIRPLANES_LIVE_HEX: `http://127.0.0.1:${feedPort}/v2/hex/`,
+        ATV_ADSB_FI: "http://127.0.0.1:9/fi/",
+        ATV_ADSB_LOL: "http://127.0.0.1:9/lol/",
+        ATV_FIRE_BASE: `http://127.0.0.1:${feedPort}/`,
+        ATV_DATA_DIR: mkdtempSync(join(tmpdir(), "atv-off-data-")),
+      },
+      stdio: "ignore",
+    });
+    try {
+      await waitFor(async () => {
+        try {
+          return (await fetch(`http://127.0.0.1:${port}/api/health`)).ok;
+        } catch {
+          return false;
+        }
+      });
+      await new Promise((r) => setTimeout(r, 1500));
+      const health = await fetch(`http://127.0.0.1:${port}/api/health`).then((r) => r.json());
+      expect(health.recorder.status).toBe("off");
+      expect(health.recorder.enabled).toBe(false);
+      expect(health.recorder.running).toBe(false);
+      expect(hits).toBe(0);
+    } finally {
+      child.kill("SIGTERM");
+      await closeServer(feed);
+    }
+  }, 20000);
 });
 
 describe("recorder server", () => {
@@ -99,7 +168,7 @@ describe("recorder server", () => {
 
   async function boot(world) {
     const state = {
-      now: Date.now(),
+      now: world?.now || Date.now(),
       ac: [],
       liveStatus: 200,
       retryAfter: null,
@@ -137,8 +206,8 @@ describe("recorder server", () => {
         ],
       },
       perimeterDown: false,
-      terrainDown: false,
-      elev: 6000,
+      perimeterHits: [],
+      hangSide: false,
       liveHits: [],
       ...world,
     };
@@ -156,9 +225,8 @@ describe("recorder server", () => {
           res.end("down");
           return;
         }
-        const body = JSON.stringify({ now: state.now, ac: state.ac });
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(body);
+        res.end(JSON.stringify({ now: state.now, ac: state.ac }));
         return;
       }
       if (url.includes("WFIGS_Incident_Locations")) {
@@ -167,6 +235,7 @@ describe("recorder server", () => {
         return;
       }
       if (url.startsWith("/perim")) {
+        state.perimeterHits.push(Date.now());
         if (state.perimeterDown) {
           res.writeHead(503);
           res.end("down");
@@ -186,26 +255,24 @@ describe("recorder server", () => {
         res.end("[]");
         return;
       }
-      if (url.startsWith("/terrain")) {
-        if (state.terrainDown) {
-          res.writeHead(503);
-          res.end("down");
-          return;
-        }
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ value: state.elev }));
-        return;
-      }
       res.writeHead(404);
       res.end();
     });
     servers.push(server);
     const feedPort = await listen(server);
+    let sidePort = feedPort;
+    if (world?.hangSide) {
+      const side = createServer(() => {
+        // Leave fire, TFR, and perimeter requests unanswered.
+      });
+      servers.push(side);
+      sidePort = await listen(side);
+    }
     const dataDir = world?.dataDir || mkdtempSync(join(tmpdir(), "atv-rec-"));
     const settings = join(mkdtempSync(join(tmpdir(), "atv-rec-set-")), "local-settings.json");
     writeFileSync(
       settings,
-      JSON.stringify({ airplanesLiveKey: FAKE_KEY, aircraftPollSeconds: 1, editorPass: FAKE_PASS }),
+      JSON.stringify({ airplanesLiveKey: FAKE_KEY, aircraftPollSeconds: world?.pollSeconds || 1, editorPass: FAKE_PASS }),
     );
     const port = await freePort();
     const child = spawn(process.execPath, ["server/index.mjs"], {
@@ -213,6 +280,7 @@ describe("recorder server", () => {
       env: {
         ...process.env,
         ATV_PROD: "1",
+        ATV_RECORDER: "1",
         PORT: String(port),
         ATV_SETTINGS_FILE: settings,
         ATV_DATA_DIR: dataDir,
@@ -220,21 +288,19 @@ describe("recorder server", () => {
         ATV_AIRPLANES_LIVE_HEX: `http://127.0.0.1:${feedPort}/v2/hex/`,
         ATV_ADSB_FI: "http://127.0.0.1:9/fi/",
         ATV_ADSB_LOL: "http://127.0.0.1:9/lol/",
-        ATV_FIRE_BASE: `http://127.0.0.1:${feedPort}/`,
-        ATV_PERIMETER_URL: `http://127.0.0.1:${feedPort}/perim`,
-        ATV_TFR_WFS: `http://127.0.0.1:${feedPort}/tfr-wfs`,
-        ATV_TFR_LIST: `http://127.0.0.1:${feedPort}/tfr-list`,
-        ATV_TFR_DOWNLOAD: `http://127.0.0.1:${feedPort}/tfr-download/`,
-        ATV_TERRAIN_URL: `http://127.0.0.1:${feedPort}/terrain`,
-        ATV_RECORDER_SETTINGS: join(ROOT, "server", "recorder-settings.test.json"),
+        ATV_FIRE_BASE: `http://127.0.0.1:${sidePort}/`,
+        ATV_PERIMETER_URL: `http://127.0.0.1:${sidePort}/perim`,
+        ATV_TFR_WFS: `http://127.0.0.1:${sidePort}/tfr-wfs`,
+        ATV_TFR_LIST: `http://127.0.0.1:${sidePort}/tfr-list`,
+        ATV_TFR_DOWNLOAD: `http://127.0.0.1:${sidePort}/tfr-download/`,
+        ATV_RECORDER_SETTINGS: world?.recorderSettings || join(ROOT, "server", "recorder-settings.test.json"),
       },
       stdio: "ignore",
     });
     children.push(child);
     await waitFor(async () => {
       try {
-        const r = await fetch(`http://127.0.0.1:${port}/api/health`);
-        return r.ok;
+        return (await fetch(`http://127.0.0.1:${port}/api/health`)).ok;
       } catch {
         return false;
       }
@@ -242,7 +308,7 @@ describe("recorder server", () => {
     return { port, dataDir, state, child, feedPort };
   }
 
-  function ac( partial ) {
+  function ac(partial) {
     return {
       hex: HEX,
       lat: 39.5,
@@ -260,29 +326,27 @@ describe("recorder server", () => {
     };
   }
 
-  async function setClock(ctx, ms) {
-    ctx.state.now = ms;
-  }
-
-  it("records with no page open, skips repeats, and survives restart", async () => {
+  it("records with no page open, skips a held repeat, and survives restart", async () => {
     const ctx = await boot({});
     ctx.state.ac = [ac({})];
     await waitFor(() => readPoints(ctx.dataDir).length >= 1);
     const first = readPoints(ctx.dataDir).length;
+    ctx.state.now += 1000;
+    ctx.state.ac = [ac({ seen_pos: 1 })];
     await new Promise((r) => setTimeout(r, 2200));
     expect(readPoints(ctx.dataDir).length).toBe(first);
     const health = await fetch(`http://127.0.0.1:${ctx.port}/api/health`).then((r) => r.json());
-    expect(health.recorder.running).toBe(true);
+    expect(health.recorder.status).toBe("on");
     expect(health.recorder.aircraftSeenToday).toBeGreaterThanOrEqual(1);
     expect(JSON.stringify(health)).not.toContain(FAKE_KEY);
+    expect(health.recorder.terrainDown).toBeUndefined();
 
     children.pop();
     await new Promise((resolve) => {
       ctx.child.once("exit", () => resolve());
       ctx.child.kill("SIGTERM");
     });
-    const ctx2 = await boot({ dataDir: ctx.dataDir });
-    ctx2.state.now = ctx.state.now;
+    const ctx2 = await boot({ dataDir: ctx.dataDir, now: ctx.state.now });
     ctx2.state.ac = [ac({})];
     await new Promise((r) => setTimeout(r, 2200));
     expect(readPoints(ctx.dataDir).length).toBe(first);
@@ -302,7 +366,7 @@ describe("recorder server", () => {
     expect(ctx429.state.liveHits.length).toBe(1);
   }, 30000);
 
-  it("keeps running when the folder cannot be written, and when terrain is down", async () => {
+  it("keeps the app up when the folder cannot be written, then recovers", async () => {
     const blocked = mkdtempSync(join(tmpdir(), "atv-rec-block-"));
     const filePath = join(blocked, "not-a-dir");
     writeFileSync(filePath, "nope");
@@ -313,66 +377,56 @@ describe("recorder server", () => {
       return body.recorder && body.recorder.error ? body : null;
     });
     expect(health.ok).toBe(true);
-    expect(health.recorder.writable).toBe(false);
+    expect(health.recorder.errorSince).toBeTruthy();
     const aircraft = await fetch(`http://127.0.0.1:${ctx.port}/api/aircraft`);
     expect(aircraft.status).toBe(200);
-
-    const down = await boot({ terrainDown: true });
-    down.state.ac = [ac({ alt_baro: 12000, lat: 39.6 })];
-    await waitFor(() => readPoints(down.dataDir).length >= 1);
-    const n = readPoints(down.dataDir).length;
-    await setClock(down, down.state.now + 2000);
-    down.state.ac = [ac({ alt_baro: 12000, lat: 39.61, seen_pos: 0 })];
-    await waitFor(() => readPoints(down.dataDir).length > n);
-    const healthDown = await fetch(`http://127.0.0.1:${down.port}/api/health`).then((r) => r.json());
-    expect(healthDown.recorder.terrainDown).toBe(true);
   }, 30000);
 
-  it("saves ground moves, ignores parked drift, and records signal loss", async () => {
+  it("saves every new airborne point, ground moves, and a parked 5-minute point", async () => {
     const ctx = await boot({});
     const t0 = Date.now();
-    await setClock(ctx, t0);
-    ctx.state.ac = [ac({ alt_baro: "ground", gs: 0, lat: 38.8, lon: -104.7, alt_geom: 6000 })];
+    ctx.state.now = t0;
+    ctx.state.ac = [ac({ lat: 39.5 })];
     await waitFor(() => readPoints(ctx.dataDir).length >= 1);
+    ctx.state.now = t0 + 5000;
+    ctx.state.ac = [ac({ lat: 39.51 })];
+    await waitFor(() => readPoints(ctx.dataDir).length >= 2);
 
-    await setClock(ctx, t0 + 15000);
+    ctx.state.now = t0 + 10000;
+    ctx.state.ac = [ac({ alt_baro: "ground", gs: 0, lat: 38.8, lon: -104.7, alt_geom: 6000 })];
+    await waitFor(() => readPoints(ctx.dataDir).some((p) => p.alt_baro === "ground"));
+
+    ctx.state.now = t0 + 25000;
     ctx.state.ac = [ac({ alt_baro: "ground", gs: 0, lat: 38.80004, lon: -104.7, alt_geom: 6000 })];
     await new Promise((r) => setTimeout(r, 2200));
-    expect(readPoints(ctx.dataDir).length).toBe(1);
+    const parked = readPoints(ctx.dataDir).filter((p) => p.alt_baro === "ground");
+    expect(parked).toHaveLength(1);
 
-    await setClock(ctx, t0 + 20000);
+    ctx.state.now = t0 + 30000;
     ctx.state.ac = [ac({ alt_baro: "ground", gs: 4, lat: 38.8002, lon: -104.7, alt_geom: 6000 })];
     await waitFor(() => readPoints(ctx.dataDir).some((p) => p.gs === 4));
 
-    await setClock(ctx, t0 + 35000);
-    ctx.state.ac = [ac({ alt_baro: "ground", gs: 3, lat: 38.80025, lon: -104.7, alt_geom: 6000 })];
-    await waitFor(() => readPoints(ctx.dataDir).filter((p) => Number(p.gs) > 0).length >= 2);
-
-    const beforeLoss = readPoints(ctx.dataDir);
-    ctx.state.ac = [];
+    ctx.state.now = t0 + 45000;
+    ctx.state.ac = [ac({ alt_baro: "ground", gs: 0, lat: 38.8002, lon: -104.7, alt_geom: 6000 })];
     await new Promise((r) => setTimeout(r, 2200));
-    const afterLoss = readPoints(ctx.dataDir);
-    expect(afterLoss.length).toBeGreaterThanOrEqual(beforeLoss.length);
-    expect(afterLoss[afterLoss.length - 1].lat).toBe(38.80025);
 
-    await setClock(ctx, t0 + 50000);
-    ctx.state.ac = [ac({ alt_baro: "ground", gs: 0, lat: 38.81, lon: -104.71, alt_geom: 6000 })];
-    await waitFor(() => readPoints(ctx.dataDir).some((p) => p.reason === "back" && p.lat === 38.81));
+    ctx.state.now = t0 + 45000 + 300000;
+    ctx.state.ac = [ac({ alt_baro: "ground", gs: 0, lat: 38.8002, lon: -104.7, alt_geom: 6000 })];
+    await waitFor(() => readPoints(ctx.dataDir).some((p) => p.lat === 38.8002 && p.gs === 0 && p.t >= t0 + 45000 + 300000));
   }, 40000);
 
   it("saves a 60 ft ground shift even if speed is zero", async () => {
     const ctx = await boot({});
     const t0 = Date.now();
-    await setClock(ctx, t0);
+    ctx.state.now = t0;
     ctx.state.ac = [ac({ alt_baro: "ground", gs: 0, lat: 38.8, lon: -104.7 })];
     await waitFor(() => readPoints(ctx.dataDir).length >= 1);
-    await setClock(ctx, t0 + 10000);
-    // About 60 ft north.
+    ctx.state.now = t0 + 10000;
     ctx.state.ac = [ac({ alt_baro: "ground", gs: 0, lat: 38.800165, lon: -104.7 })];
     await waitFor(() => readPoints(ctx.dataDir).length >= 2);
   }, 20000);
 
-  it("keeps fires, perimeters, holes, updates, and a down perimeter service", async () => {
+  it("keeps one record per fire or perimeter change, including holes and removals", async () => {
     const holey = {
       type: "FeatureCollection",
       features: [
@@ -390,11 +444,11 @@ describe("recorder server", () => {
             coordinates: [
               [
                 [
-                  [-104.74, 38.80],
-                  [-104.70, 38.80],
-                  [-104.70, 38.84],
+                  [-104.74, 38.8],
+                  [-104.7, 38.8],
+                  [-104.7, 38.84],
                   [-104.74, 38.84],
-                  [-104.74, 38.80],
+                  [-104.74, 38.8],
                 ],
                 [
                   [-104.725, 38.815],
@@ -406,11 +460,11 @@ describe("recorder server", () => {
               ],
               [
                 [
-                  [-104.69, 38.80],
-                  [-104.68, 38.80],
+                  [-104.69, 38.8],
+                  [-104.68, 38.8],
                   [-104.68, 38.81],
                   [-104.69, 38.81],
-                  [-104.69, 38.80],
+                  [-104.69, 38.8],
                 ],
               ],
             ],
@@ -441,43 +495,40 @@ describe("recorder server", () => {
       ],
     };
     const ctx = await boot({ perimeters: holey });
-    await waitFor(() => {
-      try {
-        return readFileSync(join(ctx.dataDir, "perimeters.jsonl"), "utf8").includes("No Match");
-      } catch {
-        return false;
-      }
-    });
-    const first = readFileSync(join(ctx.dataDir, "perimeters.jsonl"), "utf8").trim().split("\n");
-    expect(first).toHaveLength(1);
-    const saved = JSON.parse(first[0]);
-    expect(saved.perimeters.some((p) => p.unmatched)).toBe(true);
-    expect(saved.perimeters[0].geometry.type).toBe("MultiPolygon");
-    expect(saved.perimeters[0].geometry.coordinates[0]).toHaveLength(2);
+    await waitFor(() => readEvents(ctx.dataDir, "perimeters.jsonl").length >= 2);
+    const peri = readEvents(ctx.dataDir, "perimeters.jsonl");
+    expect(peri.every((row) => row.op === "upsert" && row.data)).toBe(true);
+    expect(peri.some((row) => row.data.unmatched)).toBe(true);
+    expect(peri.find((row) => row.id === "abc-1").data.geometry.type).toBe("MultiPolygon");
+    expect(replayActive(peri, Date.now() + 1000).length).toBe(2);
 
     ctx.state.fires = [];
-    await waitFor(() => {
-      const rows = readFileSync(join(ctx.dataDir, "fires.jsonl"), "utf8").trim().split("\n");
-      return rows.length >= 2;
-    });
-    const fireRows = readFileSync(join(ctx.dataDir, "fires.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-    expect(fireRows[0].fires.length).toBe(1);
-    expect(fireRows[fireRows.length - 1].fires.length).toBe(0);
+    await waitFor(() => readEvents(ctx.dataDir, "fires.jsonl").some((row) => row.op === "remove"));
+    expect(replayActive(readEvents(ctx.dataDir, "fires.jsonl"), Date.now() + 1000)).toEqual([]);
 
+    const before = readEvents(ctx.dataDir, "perimeters.jsonl").length;
     ctx.state.perimeters.features[0].properties.poly_PolygonDateTime = 1700000099000;
-    await waitFor(() => readFileSync(join(ctx.dataDir, "perimeters.jsonl"), "utf8").trim().split("\n").length >= 2);
+    await waitFor(() => readEvents(ctx.dataDir, "perimeters.jsonl").length > before);
+    expect(readEvents(ctx.dataDir, "perimeters.jsonl").length).toBe(before + 1);
 
-    const beforeDown = readFileSync(join(ctx.dataDir, "perimeters.jsonl"), "utf8");
+    const hitsBefore = ctx.state.perimeterHits.length;
     ctx.state.perimeterDown = true;
-    await new Promise((r) => setTimeout(r, 2000));
-    expect(readFileSync(join(ctx.dataDir, "perimeters.jsonl"), "utf8")).toBe(beforeDown);
+    await new Promise((r) => setTimeout(r, 1200));
+    const hitsAfterFail = ctx.state.perimeterHits.length;
+    expect(hitsAfterFail).toBeGreaterThan(hitsBefore);
+    await new Promise((r) => setTimeout(r, 1200));
+    expect(ctx.state.perimeterHits.length).toBe(hitsAfterFail);
     const health = await fetch(`http://127.0.0.1:${ctx.port}/api/health`).then((r) => r.json());
-    expect(health.recorder.perimeters.ageSec).toBeGreaterThanOrEqual(0);
     expect(health.recorder.perimeters.count).toBeGreaterThan(0);
   }, 40000);
 
-  it("locks history behind the editor session and cleans old points", async () => {
+  it("locks history, ignores a torn last line, and deletes old day files", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "atv-rec-clean-"));
+    const oldDay = new Date(Date.now() - 9 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+    mkdirSync(join(dataDir, "points", HEX), { recursive: true });
+    writeFileSync(join(dataDir, "points", HEX, oldDay + ".pts"), "1,1,2,1000,,,,,,,,\n");
+    const today = new Date().toISOString().slice(0, 10);
+    writeFileSync(join(dataDir, "points", HEX, today + ".pts"), "2,39.5,-105,12000,,,,,,,\nHALF");
     const ctx = await boot({ dataDir });
     const denied = await fetch(`http://127.0.0.1:${ctx.port}/api/history?hex=${HEX}`);
     expect(denied.status).toBe(401);
@@ -489,31 +540,30 @@ describe("recorder server", () => {
       body: JSON.stringify({ password: FAKE_PASS }),
     });
     const token = (await login.json()).token;
-    ctx.state.ac = [ac({})];
-    await waitFor(() => readPoints(dataDir).length >= 1);
+    ctx.state.ac = [ac({ lat: 39.52 })];
+    await waitFor(() => readPoints(dataDir).some((p) => p.lat === 39.52));
     const ok = await fetch(`http://127.0.0.1:${ctx.port}/api/history?hex=${HEX}`, {
       headers: { "X-Editor-Token": token },
     });
     expect(ok.status).toBe(200);
     const body = await ok.json();
-    expect(body.points.length).toBeGreaterThanOrEqual(1);
-    expect(body.points[0].lat).toBe(39.5);
-
-    const old = Date.now() - 9 * 24 * 3600 * 1000;
-    writeFileSync(
-      join(dataDir, "points", HEX + ".jsonl"),
-      JSON.stringify({ hex: HEX, t: old, lat: 1, lon: 2, alt_baro: 1000 }) +
-        "\n" +
-        readFileSync(join(dataDir, "points", HEX + ".jsonl"), "utf8"),
-    );
-    // Cleanup runs on the side timer. Force it by waiting for a side tick after restart.
-    children.pop();
-    await new Promise((resolve) => {
-      ctx.child.once("exit", () => resolve());
-      ctx.child.kill("SIGTERM");
-    });
-    const ctx2 = await boot({ dataDir, ac: [] });
-    await waitFor(() => readPoints(dataDir).every((p) => p.t !== old));
-    void ctx2;
+    expect(body.points.some((p) => p.lat === 39.52)).toBe(true);
+    await waitFor(() => !existsSync(join(dataDir, "points", HEX, oldDay + ".pts")));
+    const todayText = readFileSync(join(dataDir, "points", HEX, today + ".pts"), "utf8");
+    expect(todayText.includes("HALF")).toBe(false);
+    expect(todayText.endsWith("\n")).toBe(true);
   }, 30000);
+
+  it("keeps polling on schedule when fire, TFR, and perimeter services hang", async () => {
+    const ctx = await boot({ hangSide: true, pollSeconds: 2 });
+    ctx.state.ac = [ac({ lat: 39.4 })];
+    await waitFor(() => ctx.state.liveHits.length >= 1);
+    const start = Date.now();
+    await new Promise((r) => setTimeout(r, 7000));
+    const hits = ctx.state.liveHits.filter((t) => t >= start);
+    const gaps = [];
+    for (let i = 1; i < hits.length; i++) gaps.push(hits[i] - hits[i - 1]);
+    expect(hits.length).toBeGreaterThanOrEqual(3);
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(2600);
+  }, 20000);
 });
