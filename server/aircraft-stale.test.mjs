@@ -1,3 +1,4 @@
+import "./test-fetch.mjs";
 import { spawn } from "node:child_process";
 import { mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -64,7 +65,8 @@ async function waitForHealth(port) {
 function startApp(env) {
   return spawn(process.execPath, ["server/index.mjs"], {
     cwd: ROOT,
-    env: { ...process.env, ...env, ATV_PROD: "1", ATV_RECORDER: "0" },
+    env: { ...process.env, ...env, ATV_PROD: "1",
+      ATV_APP_PASSWORD: "fake-app-pass-do-not-use", ATV_RECORDER: "0" },
     stdio: "ignore",
   });
 }

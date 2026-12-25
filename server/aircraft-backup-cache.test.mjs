@@ -1,3 +1,4 @@
+import "./test-fetch.mjs";
 import { spawn } from "node:child_process";
 import { mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -92,6 +93,7 @@ describe("backup feed cache", () => {
       env: {
         ...process.env,
         ATV_PROD: "1",
+      ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
         PORT: String(port),
         ATV_SETTINGS_FILE: settings,
         ATV_CLOCK_FILE: clock,
@@ -136,6 +138,7 @@ describe("backup feed cache", () => {
       env: {
         ...process.env,
         ATV_PROD: "1",
+      ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
         PORT: String(port),
         ATV_ADSB_FI: `http://127.0.0.1:${publicPort}/fi/`,
         ATV_ADSB_LOL: `http://127.0.0.1:${publicPort}/lol/`,
@@ -173,6 +176,7 @@ describe("backup feed cache", () => {
       env: {
         ...process.env,
         ATV_PROD: "1",
+      ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
         PORT: String(port),
         ATV_SETTINGS_FILE: settings,
         ATV_AIRPLANES_LIVE_HEX: `http://127.0.0.1:${livePort}/v2/hex/`,

@@ -1,3 +1,4 @@
+import "./test-fetch.mjs";
 /**
  * Fake-feed load checks for the recorder. Does not call airplanes.live.
  */
@@ -114,6 +115,7 @@ async function pollGapTest(hangSide) {
     env: {
       ...process.env,
       ATV_PROD: "1",
+      ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
       ATV_RECORDER: "1",
       PORT: String(port),
       ATV_SETTINGS_FILE: settings,
@@ -210,6 +212,7 @@ async function weekPageTest() {
     env: {
       ...process.env,
       ATV_PROD: "1",
+      ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
       ATV_RECORDER: "1",
       PORT: String(port),
       ATV_SETTINGS_FILE: settings,
@@ -383,6 +386,7 @@ async function pacificMidnightTest() {
     env: {
       ...process.env,
       ATV_PROD: "1",
+      ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
       ATV_RECORDER: "1",
       PORT: String(port),
       ATV_SETTINGS_FILE: settings,
@@ -489,6 +493,7 @@ async function compressFreezeTest() {
     env: {
       ...process.env,
       ATV_PROD: "1",
+      ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
       ATV_RECORDER: "1",
       PORT: String(port),
       ATV_SETTINGS_FILE: settings,

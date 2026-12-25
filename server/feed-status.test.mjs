@@ -1,3 +1,4 @@
+import "./test-fetch.mjs";
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -46,7 +47,8 @@ describe("fleet feed status", () => {
     const port = await freePort();
     child = spawn(process.execPath, ["server/index.mjs"], {
       cwd: ROOT,
-      env: { ...process.env, ATV_PROD: "1", ATV_RECORDER: "0", PORT: String(port), ...env },
+      env: { ...process.env, ATV_PROD: "1",
+      ATV_APP_PASSWORD: "fake-app-pass-do-not-use", ATV_RECORDER: "0", PORT: String(port), ...env },
       stdio: "ignore",
     });
     const deadline = Date.now() + 15000;

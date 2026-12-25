@@ -3812,6 +3812,21 @@ function bind() {
     render();
     startFleetPoll();
   };
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) location.reload();
+  });
+  $("appSignOut").onclick = async () => {
+    try {
+      if (window.caches) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((key) => caches.delete(key)));
+      }
+    } catch {
+      // Sign out still continues if the cache cannot be cleared.
+    }
+    await fetch("/api/app-logout", { method: "POST", cache: "no-store" });
+    location.reload();
+  };
   $("mEdit").onclick = () => {
     $("suggestBox").hidden = true;
     $("suggestBtn").setAttribute("aria-expanded", "false");

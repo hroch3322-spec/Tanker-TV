@@ -1,3 +1,4 @@
+import "./test-fetch.mjs";
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -83,6 +84,7 @@ describe("extra hex cap", () => {
     const env = {
       ...process.env,
       ATV_PROD: "1",
+      ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
       ATV_SETTINGS_FILE: settings,
       EDITOR_PASS: FAKE_PASS,
       ATV_AIRPLANES_LIVE_HEX: `http://127.0.0.1:${feedPort}/v2/hex/`,

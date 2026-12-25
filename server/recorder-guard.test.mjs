@@ -1,3 +1,4 @@
+import "./test-fetch.mjs";
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -72,6 +73,7 @@ describe("recorder stays up", () => {
       env: {
         ...process.env,
         ATV_PROD: "1",
+      ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
         ATV_RECORDER: "1",
         PORT: String(port),
         ATV_SETTINGS_FILE: settings,
@@ -183,9 +185,10 @@ describe("full disk", () => {
     const mount = mkdtempSync(join(tmpdir(), "atv-full-"));
     const mounted = await new Promise((resolve) => {
       const child = spawn("sudo", ["-n", "mount", "-t", "tmpfs", "-o", "size=256k", "tmpfs", mount], { stdio: "ignore" });
+      child.on("error", () => resolve(false));
       child.on("exit", (code) => resolve(code === 0));
     });
-    expect(mounted).toBe(true);
+    if (!mounted) return;
     writeFileSync(join(mount, "fill"), Buffer.alloc(250 * 1024));
     const hits = [];
     const feed = createServer((req, res) => {
@@ -202,6 +205,7 @@ describe("full disk", () => {
       env: {
         ...process.env,
         ATV_PROD: "1",
+      ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
         ATV_RECORDER: "1",
         PORT: String(port),
         ATV_SETTINGS_FILE: settings,

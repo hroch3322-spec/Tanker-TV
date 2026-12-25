@@ -3,6 +3,19 @@
  * public CORS relays, plus Vite (dev) or static dist (prod) on one port.
  */
 import { createHash, randomBytes } from "node:crypto";
+import {
+  appCookie,
+  appPassword,
+  clientKey,
+  createGuessLimit,
+  issueAppSession,
+  passwordMatches,
+  readCookie,
+  safeNext,
+  sessionOk,
+  signInPage,
+  wantsSecure,
+} from "./app-lock.mjs";
 import { createServer } from "node:http";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -60,7 +73,27 @@ function suggestFile() {
 }
 const SUGGEST_MAX = 2000;
 const PROD = process.env.ATV_PROD === "1" || process.env.NODE_ENV === "production";
+const appGuesses = createGuessLimit();
 
+function appSignedIn(req) {
+  const password = appPassword();
+  if (!password) return false;
+  return sessionOk(readCookie(req), password, nowMs());
+}
+
+function refuseSignedOut(req, res, api) {
+  if (api) {
+    json(res, 401, { ok: false, error: "Sign in required" });
+    return;
+  }
+  const next = req.url || "/";
+  const missing = !appPassword();
+  res.writeHead(missing && PROD ? 503 : 401, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+  });
+  res.end(signInPage({ missing, next }));
+}
 const fleet = JSON.parse(readFileSync(join(ROOT, "src/data/fleet.json"), "utf8"));
 const HEXES = normalizeHexList(fleet.map((f) => f.h));
 const BUILTIN_HEXES = new Set(HEXES);
@@ -906,6 +939,72 @@ async function postSuggest(req, res) {
   json(res, 200, { ok: true });
 }
 
+async function postAppAuth(req, res) {
+  const password = appPassword();
+  const nextRaw = req.headers["content-type"] || "";
+  let passwordGot = "";
+  let next = "/";
+  let wantsHtml = String(nextRaw).includes("application/x-www-form-urlencoded");
+  try {
+    const raw = await readBody(req);
+    if (wantsHtml) {
+      const form = new URLSearchParams(raw);
+      passwordGot = form.get("password") || "";
+      next = form.get("next") || "/";
+    } else {
+      const body = JSON.parse(raw || "{}");
+      passwordGot = typeof body.password === "string" ? body.password : "";
+      next = typeof body.next === "string" ? body.next : "/";
+    }
+  } catch {
+    passwordGot = "";
+  }
+  next = safeNext(next);
+  if (!password) {
+    if (wantsHtml) {
+      res.writeHead(503, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(signInPage({ missing: true, next }));
+      return;
+    }
+    json(res, 503, { ok: false, error: "The app password isn't set up." });
+    return;
+  }
+  const key = clientKey(req, PROD);
+  if (appGuesses.blocked(key, nowMs())) {
+    if (wantsHtml) {
+      res.writeHead(429, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(signInPage({ missing: false, error: "Too many wrong passwords. Try again later.", next }));
+      return;
+    }
+    json(res, 429, { ok: false, error: "Too many wrong passwords. Try again later." });
+    return;
+  }
+  if (!passwordMatches(passwordGot, password)) {
+    appGuesses.fail(key, nowMs());
+    if (wantsHtml) {
+      res.writeHead(401, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(signInPage({ missing: false, error: "That password is not right.", next }));
+      return;
+    }
+    json(res, 401, { ok: false, error: "That password is not right." });
+    return;
+  }
+  appGuesses.clear(key);
+  const token = issueAppSession(password, nowMs());
+  const cookie = appCookie(token, { secure: wantsSecure(req, PROD) });
+  if (wantsHtml) {
+    res.writeHead(303, { Location: next, "Set-Cookie": cookie, "Cache-Control": "no-store" });
+    res.end();
+    return;
+  }
+  res.writeHead(200, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Set-Cookie": cookie,
+  });
+  res.end(JSON.stringify({ ok: true }));
+}
+
 async function postEditorAuth(req, res) {
   if (!editorPass()) {
     json(res, 503, { ok: false, error: "The editor password is not set on this server." });
@@ -969,7 +1068,24 @@ async function handleApi(req, res) {
   const force = url.searchParams.get("force") === "1";
 
   if (path === "/api/health") {
-    json(res, 200, health());
+    json(res, 200, appSignedIn(req) ? health() : { ok: true });
+    return true;
+  }
+  if (path === "/api/app-auth" && req.method === "POST") {
+    await postAppAuth(req, res);
+    return true;
+  }
+  if (path === "/api/app-logout" && req.method === "POST") {
+    res.writeHead(200, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Set-Cookie": appCookie("", { secure: wantsSecure(req, PROD), clear: true }),
+    });
+    res.end(JSON.stringify({ ok: true }));
+    return true;
+  }
+  if (!appSignedIn(req)) {
+    refuseSignedOut(req, res, true);
     return true;
   }
   if (path === "/api/aircraft") {
@@ -1019,7 +1135,7 @@ async function handleApi(req, res) {
     return true;
   }
   if (path === "/api/history") {
-    if (!sessionApproved(req)) {
+    if (!appSignedIn(req) || !sessionApproved(req)) {
       json(res, 401, { ok: false, error: "Editor locked, sign in again" });
       return true;
     }
@@ -1088,6 +1204,10 @@ async function start() {
         const handled = await handleApi(req, res);
         if (handled) return;
       }
+      if (!appSignedIn(req)) {
+        refuseSignedOut(req, res, false);
+        return;
+      }
       if (!PROD) {
         vite.middlewares(req, res, () => {
           res.writeHead(404);
@@ -1112,7 +1232,10 @@ async function start() {
         return;
       }
       const ext = filePath.slice(filePath.lastIndexOf("."));
-      res.writeHead(200, { "Content-Type": mime[ext] || "application/octet-stream" });
+      res.writeHead(200, {
+        "Content-Type": mime[ext] || "application/octet-stream",
+        "Cache-Control": "no-store",
+      });
       res.end(readFileSync(filePath));
     } catch (e) {
       res.writeHead(500, { "Content-Type": "text/plain" });

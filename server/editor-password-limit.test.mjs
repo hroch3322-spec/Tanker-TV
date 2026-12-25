@@ -1,3 +1,4 @@
+import "./test-fetch.mjs";
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -78,6 +79,7 @@ describe("editor password limit", () => {
       ...process.env,
       EDITOR_PASS: "",
       ATV_PROD: "1",
+      ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
       PORT: String(port),
       ATV_SETTINGS_FILE: settingsPath,
       ATV_ADSB_FI: `http://127.0.0.1:${feedPort}/fi/`,
