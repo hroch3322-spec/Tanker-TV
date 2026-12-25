@@ -1,6 +1,7 @@
 /**
  * Background recorder: roster positions, fires, TFRs, and perimeters.
  * Distances and times come from recorder-settings.json.
+ * Recording runs only when ATV_RECORDER=1.
  */
 import { createHash } from "node:crypto";
 import {
@@ -12,18 +13,23 @@ import {
   renameSync,
   rmSync,
   statSync,
+  statfsSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gunzipSync, gzipSync } from "node:zlib";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_SETTINGS = join(HERE, "recorder-settings.json");
 const R_NM = 3440.065;
 
+export function recorderEnabled(env = process.env) {
+  return env.ATV_RECORDER === "1";
+}
+
 export function loadRecorderSettings(path = process.env.ATV_RECORDER_SETTINGS || DEFAULT_SETTINGS) {
-  const raw = JSON.parse(readFileSync(path, "utf8"));
-  return raw;
+  return JSON.parse(readFileSync(path, "utf8"));
 }
 
 function rad(d) {
@@ -65,37 +71,121 @@ function ensureDir(dir) {
 }
 
 function dirBytes(dir) {
-  if (!existsSync(dir)) return 0;
-  let total = 0;
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name);
-    const st = statSync(path);
-    total += st.isDirectory() ? dirBytes(path) : st.size;
-  }
-  return total;
-}
-
-function readJson(file, fallback) {
   try {
-    return JSON.parse(readFileSync(file, "utf8"));
+    if (!existsSync(dir) || !statSync(dir).isDirectory()) return 0;
+    let total = 0;
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      const st = statSync(path);
+      total += st.isDirectory() ? dirBytes(path) : st.size;
+    }
+    return total;
   } catch {
-    return fallback;
+    return 0;
   }
 }
 
-function readJsonl(file) {
+function utcDay(ms) {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+function dayStartMs(day) {
+  return Date.parse(day + "T00:00:00.000Z");
+}
+
+/** Compact point line. Empty fields stay blank. */
+export function encodePoint(point) {
+  const alt = point.alt_baro === "ground" ? "ground" : point.alt_baro == null ? "" : String(point.alt_baro);
+  return [
+    point.t,
+    point.lat,
+    point.lon,
+    alt,
+    point.alt_geom == null ? "" : point.alt_geom,
+    point.gs == null ? "" : point.gs,
+    point.track == null ? "" : point.track,
+    point.vr == null ? "" : point.vr,
+    point.source || "",
+    point.nic == null ? "" : point.nic,
+    point.nac_p == null ? "" : point.nac_p,
+    point.rc == null ? "" : point.rc,
+  ].join(",");
+}
+
+export function decodePoint(line, hex) {
+  const raw = String(line || "").trim();
+  if (!raw) return null;
+  const p = raw.split(",");
+  if (p.length < 4) return null;
+  const t = Number(p[0]);
+  const lat = Number(p[1]);
+  const lon = Number(p[2]);
+  if (!Number.isFinite(t) || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  const num = (v) => (v === "" || v == null ? null : Number(v));
+  const point = {
+    hex,
+    t,
+    lat,
+    lon,
+    alt_baro: p[3] === "ground" ? "ground" : p[3] === "" ? null : Number(p[3]),
+    alt_geom: num(p[4]),
+    gs: num(p[5]),
+    track: num(p[6]),
+    vr: num(p[7]),
+    source: p[8] || null,
+  };
+  if (p[9] !== "" && p[9] != null) point.nic = Number(p[9]);
+  if (p[10] !== "" && p[10] != null) point.nac_p = Number(p[10]);
+  if (p[11] !== "" && p[11] != null) point.rc = Number(p[11]);
+  return point;
+}
+
+function readPointFile(file, hex) {
   if (!existsSync(file)) return [];
-  return readFileSync(file, "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      try {
-        return JSON.parse(line);
-      } catch {
-        return null;
-      }
-    })
-    .filter(Boolean);
+  let text;
+  if (file.endsWith(".gz")) text = gunzipSync(readFileSync(file)).toString("utf8");
+  else text = readFileSync(file, "utf8");
+  const lines = text.split("\n");
+  if (lines.length && lines[lines.length - 1] === "") lines.pop();
+  else if (!file.endsWith(".gz") && lines.length) lines.pop();
+  return lines.map((line) => decodePoint(line, hex)).filter(Boolean);
+}
+
+function repairTail(file) {
+  if (!existsSync(file) || file.endsWith(".gz")) return;
+  const buf = readFileSync(file);
+  if (!buf.length || buf[buf.length - 1] === 10) return;
+  const last = buf.lastIndexOf(10);
+  writeFileSync(file, last >= 0 ? buf.subarray(0, last + 1) : Buffer.alloc(0));
+}
+
+function readEvents(file) {
+  if (!existsSync(file)) return [];
+  const text = readFileSync(file, "utf8");
+  const lines = text.split("\n");
+  if (lines.length && lines[lines.length - 1] !== "") {
+    // Drop a crash-torn last line.
+  }
+  const complete = text.endsWith("\n") ? lines.filter(Boolean) : lines.slice(0, -1).filter(Boolean);
+  const rows = [];
+  for (const line of complete) {
+    try {
+      rows.push(JSON.parse(line));
+    } catch {
+      // Skip a bad line.
+    }
+  }
+  return rows;
+}
+
+export function replayActive(events, atMs) {
+  const active = new Map();
+  for (const ev of events) {
+    if (!ev || ev.t > atMs) break;
+    if (ev.op === "remove") active.delete(ev.id);
+    else if (ev.op === "upsert") active.set(ev.id, ev.data);
+  }
+  return [...active.values()];
 }
 
 /** Local meters from a lat/lon origin, good enough for a few hundred feet. */
@@ -195,12 +285,9 @@ function distToRingNm(lat, lon, ring) {
   for (let i = 1; i < ring.length; i++) {
     const a = ring[i - 1];
     const b = ring[i];
-    const steps = 8;
-    for (let s = 0; s <= steps; s++) {
-      const t = s / steps;
-      const lon2 = a[0] + (b[0] - a[0]) * t;
-      const lat2 = a[1] + (b[1] - a[1]) * t;
-      const d = distNM(lat, lon, lat2, lon2);
+    for (let s = 0; s <= 8; s++) {
+      const t = s / 8;
+      const d = distNM(lat, lon, a[1] + (b[1] - a[1]) * t, a[0] + (b[0] - a[0]) * t);
       if (d < best) best = d;
     }
   }
@@ -215,10 +302,7 @@ export function distToGeometryNm(lat, lon, geom) {
   }
   let best = Infinity;
   for (const rings of polys) {
-    for (const ring of rings) {
-      const d = distToRingNm(lat, lon, ring);
-      if (d < best) best = d;
-    }
+    for (const ring of rings) best = Math.min(best, distToRingNm(lat, lon, ring));
   }
   return best;
 }
@@ -259,16 +343,16 @@ function pointFromRec(rec, payload, now, source) {
     track: rec.track != null ? rec.track : null,
     vr: rec.baro_rate != null ? rec.baro_rate : rec.geom_rate != null ? rec.geom_rate : null,
     source: source || null,
+    hex,
   };
   if (rec.nic != null) point.nic = rec.nic;
   if (rec.nac_p != null) point.nac_p = rec.nac_p;
   if (rec.rc != null) point.rc = rec.rc;
-  point.hex = hex;
   return point;
 }
 
-function samePosition(a, b) {
-  return a && b && a.t === b.t && a.lat === b.lat && a.lon === b.lon;
+function sameLatLon(a, b) {
+  return a && b && a.lat === b.lat && a.lon === b.lon;
 }
 
 export function createRecorder(opts) {
@@ -282,42 +366,46 @@ export function createRecorder(opts) {
   const rosterHexes = opts.rosterHexes ? new Set([...opts.rosterHexes].map((h) => String(h).toLowerCase())) : null;
   const pollMsOf = opts.pollMsOf;
   const perimeterUrl = opts.perimeterUrl;
-  const terrainUrl = opts.terrainUrl;
 
   const pointsDir = join(dataDir, "points");
   const stateFile = join(dataDir, "state.json");
   const firesFile = join(dataDir, "fires.jsonl");
   const tfrsFile = join(dataDir, "tfrs.jsonl");
   const perimetersFile = join(dataDir, "perimeters.jsonl");
-  const terrainFile = join(dataDir, "terrain.json");
 
   const mem = {
     running: false,
     writable: false,
     error: null,
+    errorSince: null,
+    lostPoints: 0,
     lastSave: null,
     seenToday: new Set(),
     seenDay: "",
     lastByHex: new Map(),
     lastObserved: new Map(),
     lost: new Set(),
-    fires: [],
-    firesKnown: false,
-    perimeters: [],
+    fires: new Map(),
+    tfrs: new Map(),
+    perimeters: new Map(),
+    fireHash: new Map(),
+    tfrHash: new Map(),
+    periHash: new Map(),
     perimeterAt: 0,
+    perimeterNextTry: 0,
     perimeterError: null,
-    terrain: {},
-    terrainDown: false,
     fireAt: 0,
     tfrAt: 0,
+    cleanupAt: 0,
+    stateAt: 0,
+    pending: [],
+    pollStarts: [],
     loopTimer: null,
     sideTimer: null,
-    stopped: false,
+    pollBusy: false,
+    stopped: true,
+    nextPollAt: 0,
   };
-
-  function utcDay(ms) {
-    return new Date(ms).toISOString().slice(0, 10);
-  }
 
   function markSeen(hex, ms) {
     const day = utcDay(ms);
@@ -328,9 +416,21 @@ export function createRecorder(opts) {
     mem.seenToday.add(hex);
   }
 
-  function setError(err) {
+  function noteError(err) {
+    const msg = String(err && err.message ? err.message : err);
+    if (!mem.error) mem.errorSince = nowMs();
+    mem.error = msg;
     mem.writable = false;
-    mem.error = String(err && err.message ? err.message : err);
+  }
+
+  function clearError() {
+    mem.error = null;
+    mem.errorSince = null;
+    mem.writable = true;
+  }
+
+  function pointPath(hex, day) {
+    return join(pointsDir, hex, day + ".pts");
   }
 
   function openStorage() {
@@ -340,28 +440,71 @@ export function createRecorder(opts) {
       const probe = join(dataDir, ".write-test");
       writeFileSync(probe, "ok");
       rmSync(probe);
-      mem.writable = true;
-      mem.error = null;
-      const state = readJson(stateFile, { lastByHex: {}, lastSave: null });
-      mem.lastSave = state.lastSave || null;
-      for (const [hex, point] of Object.entries(state.lastByHex || {})) {
-        mem.lastByHex.set(hex, point);
-        mem.lastObserved.set(hex, point);
-      }
-      mem.terrain = readJson(terrainFile, {});
-      const fireVers = readJsonl(firesFile);
-      if (fireVers.length) {
-        mem.fires = fireVers[fireVers.length - 1].fires || [];
-        mem.firesKnown = true;
-      }
-      const periVers = readJsonl(perimetersFile);
-      if (periVers.length) {
-        const last = periVers[periVers.length - 1];
-        mem.perimeters = last.perimeters || [];
-        mem.perimeterAt = last.savedAt || 0;
-      }
+      repairAllTails();
+      loadStateAndFiles();
+      clearError();
     } catch (e) {
-      setError(e);
+      noteError(e);
+    }
+  }
+
+  function repairAllTails() {
+    if (!existsSync(pointsDir)) return;
+    for (const hex of readdirSync(pointsDir)) {
+      const dir = join(pointsDir, hex);
+      if (!statSync(dir).isDirectory()) continue;
+      for (const name of readdirSync(dir)) {
+        if (name.endsWith(".pts")) repairTail(join(dir, name));
+      }
+    }
+    for (const file of [firesFile, tfrsFile, perimetersFile]) repairTail(file);
+  }
+
+  function loadStateAndFiles() {
+    mem.fires = new Map();
+    mem.tfrs = new Map();
+    mem.perimeters = new Map();
+    mem.fireHash = new Map();
+    mem.tfrHash = new Map();
+    mem.periHash = new Map();
+    for (const ev of readEvents(firesFile)) applyEvent(mem.fires, mem.fireHash, ev);
+    for (const ev of readEvents(tfrsFile)) applyEvent(mem.tfrs, mem.tfrHash, ev);
+    for (const ev of readEvents(perimetersFile)) applyEvent(mem.perimeters, mem.periHash, ev);
+    const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : { lastByHex: {}, lastSave: null };
+    mem.lastSave = state.lastSave || null;
+    for (const [hex, point] of Object.entries(state.lastByHex || {})) {
+      mem.lastByHex.set(hex, point);
+      mem.lastObserved.set(hex, point);
+    }
+    if (existsSync(pointsDir)) {
+      for (const hex of readdirSync(pointsDir)) {
+        const dir = join(pointsDir, hex);
+        if (!statSync(dir).isDirectory()) continue;
+        const days = readdirSync(dir)
+          .filter((n) => n.endsWith(".pts") || n.endsWith(".pts.gz"))
+          .sort();
+        const lastName = days[days.length - 1];
+        if (!lastName) continue;
+        const rows = readPointFile(join(dir, lastName), hex);
+        const last = rows[rows.length - 1];
+        if (!last) continue;
+        const prev = mem.lastByHex.get(hex);
+        if (!prev || last.t >= prev.t) {
+          mem.lastByHex.set(hex, last);
+          mem.lastObserved.set(hex, last);
+        }
+      }
+    }
+  }
+
+  function applyEvent(map, hashes, ev) {
+    if (!ev || !ev.id) return;
+    if (ev.op === "remove") {
+      map.delete(ev.id);
+      hashes.delete(ev.id);
+    } else if (ev.op === "upsert") {
+      map.set(ev.id, ev.data);
+      hashes.set(ev.id, ev.hash || hashOf(ev.data));
     }
   }
 
@@ -369,100 +512,100 @@ export function createRecorder(opts) {
     if (!mem.writable) return;
     const lastByHex = {};
     for (const [hex, point] of mem.lastByHex) lastByHex[hex] = point;
-    atomicWrite(stateFile, JSON.stringify({ lastSave: mem.lastSave, lastByHex }));
+    try {
+      atomicWrite(stateFile, JSON.stringify({ lastSave: mem.lastSave, lastByHex }));
+      mem.stateAt = nowMs();
+    } catch (e) {
+      noteError(e);
+    }
   }
 
-  function savePoint(point, reason) {
-    if (!mem.writable) return false;
-    const prev = mem.lastByHex.get(point.hex);
-    if (samePosition(prev, point)) return false;
-    const row = { ...point, reason: reason || undefined };
-    delete row.hex;
+  function queueWrite(item) {
+    mem.pending.push({ ...item, queuedAt: nowMs() });
+  }
+
+  function dropExpiredPending() {
+    const cutoff = nowMs() - settings.memoryHoldMs;
+    const keep = [];
+    for (const item of mem.pending) {
+      if (item.queuedAt < cutoff) {
+        if (item.kind === "point") mem.lostPoints += 1;
+      } else keep.push(item);
+    }
+    mem.pending = keep;
+  }
+
+  function writeItem(item) {
+    if (item.kind === "point") {
+      const point = item.point;
+      const day = utcDay(point.t);
+      const dir = join(pointsDir, point.hex);
+      ensureDir(dir);
+      const file = pointPath(point.hex, day);
+      repairTail(file);
+      appendFileSync(file, encodePoint(point) + "\n");
+      return;
+    }
+    repairTail(item.file);
+    appendFileSync(item.file, JSON.stringify(item.event) + "\n");
+  }
+
+  function flushPending() {
+    dropExpiredPending();
+    if (!mem.pending.length) {
+      if (!mem.writable) {
+        try {
+          ensureDir(dataDir);
+          ensureDir(pointsDir);
+          const probe = join(dataDir, ".write-test");
+          writeFileSync(probe, "ok");
+          rmSync(probe);
+          clearError();
+        } catch (e) {
+          noteError(e);
+          return;
+        }
+      }
+      return;
+    }
+    const left = [];
+    for (const item of mem.pending) {
+      try {
+        writeItem(item);
+        mem.lastSave = nowMs();
+        clearError();
+      } catch (e) {
+        noteError(e);
+        left.push(item);
+      }
+    }
+    mem.pending = left;
+  }
+
+  function savePoint(point) {
+    mem.lastByHex.set(point.hex, point);
+    const item = { kind: "point", point };
     try {
-      appendFileSync(join(pointsDir, point.hex + ".jsonl"), JSON.stringify({ hex: point.hex, ...row }) + "\n");
-      mem.lastByHex.set(point.hex, point);
+      if (!mem.writable) throw new Error(mem.error || "storage not writable");
+      writeItem(item);
       mem.lastSave = nowMs();
-      persistState();
+      if (mem.pending.length) flushPending();
       return true;
     } catch (e) {
-      setError(e);
+      noteError(e);
+      queueWrite(item);
+      dropExpiredPending();
       return false;
     }
   }
 
-  function terrainKey(lat, lon) {
-    const d = settings.terrainCacheDecimals;
-    return lat.toFixed(d) + "," + lon.toFixed(d);
+  function isRepeat(prev, point) {
+    if (!prev) return false;
+    if (!sameLatLon(prev, point)) return false;
+    return Math.abs(point.t - prev.t) <= settings.repeatWindowMs;
   }
 
-  async function elevationFt(lat, lon) {
-    const key = terrainKey(lat, lon);
-    if (mem.terrain[key] != null) return mem.terrain[key];
-    if (!terrainUrl || !fetchJson) return null;
-    try {
-      const url =
-        terrainUrl +
-        (terrainUrl.includes("?") ? "&" : "?") +
-        "x=" +
-        encodeURIComponent(lon) +
-        "&y=" +
-        encodeURIComponent(lat) +
-        "&wkid=4326&units=Feet";
-      const body = await fetchJson(url, settings.terrainTimeoutMs);
-      const value = body && (body.value != null ? Number(body.value) : Number(body.elevation));
-      if (!Number.isFinite(value) || value < -1500) {
-        mem.terrainDown = true;
-        return null;
-      }
-      mem.terrain[key] = value;
-      mem.terrainDown = false;
-      if (mem.writable) {
-        try {
-          atomicWrite(terrainFile, JSON.stringify(mem.terrain));
-        } catch (e) {
-          setError(e);
-        }
-      }
-      return value;
-    } catch {
-      mem.terrainDown = true;
-      return null;
-    }
-  }
-
-  async function aglFt(point) {
-    if (point.alt_baro === "ground") return 0;
-    const elev = await elevationFt(point.lat, point.lon);
-    if (elev == null) return null;
-    if (point.alt_geom != null && Number.isFinite(Number(point.alt_geom))) {
-      return Number(point.alt_geom) - elev;
-    }
-    if (point.alt_baro != null && Number.isFinite(Number(point.alt_baro))) {
-      return Number(point.alt_baro) - elev;
-    }
-    return null;
-  }
-
-  function matchingPerimeter(irwin) {
-    const id = normIrwin(irwin);
-    if (!id) return null;
-    return mem.perimeters.find((p) => p.irwin && p.irwin === id) || null;
-  }
-
-  function nearFire(lat, lon) {
-    if (!mem.firesKnown) return true;
-    for (const fire of mem.fires) {
-      const peri = matchingPerimeter(fire.irwin);
-      if (peri && peri.geometry) {
-        if (distToGeometryNm(lat, lon, peri.geometry) <= settings.fireNearNm) return true;
-      } else if (fire.la != null && fire.lo != null) {
-        if (distNM(lat, lon, fire.la, fire.lo) <= settings.fireNearNm) return true;
-      }
-    }
-    return false;
-  }
-
-  async function considerAircraft(point) {
+  function considerAircraft(point) {
     markSeen(point.hex, point.t);
     const prevObs = mem.lastObserved.get(point.hex);
     const prevSaved = mem.lastByHex.get(point.hex);
@@ -474,27 +617,19 @@ export function createRecorder(opts) {
     const cameBack = mem.lost.has(point.hex);
     if (cameBack) mem.lost.delete(point.hex);
 
-    if (point.t < prevSaved?.t) return;
-    if (prevSaved && point.t === prevSaved.t) return;
+    if (isRepeat(prevSaved, point) && !transition) return;
     if (!prevSaved || transition || cameBack) {
-      savePoint(point, cameBack ? "back" : transition ? "change" : "first");
+      savePoint(point);
       return;
     }
-
-    if (!airborne) {
-      const moving = Number(point.gs) > 0;
-      const moved = distFt(prevSaved.lat, prevSaved.lon, point.lat, point.lon, settings.feetPerNm) >= settings.groundMoveFt;
-      const parkedDue = point.t - prevSaved.t >= settings.parkedEveryMs;
-      if (moving || moved || parkedDue) savePoint(point, moving ? "ground-move" : moved ? "ground-shift" : "parked");
+    if (airborne) {
+      savePoint(point);
       return;
     }
-
-    const agl = await aglFt(point);
-    const every =
-      agl == null || agl < settings.airborneAglFt || nearFire(point.lat, point.lon);
-    if (every || point.t - prevSaved.t >= settings.cruiseEveryMs) {
-      savePoint(point, every ? "airborne-detail" : "cruise");
-    }
+    const moving = Number(point.gs) > 0;
+    const moved = distFt(prevSaved.lat, prevSaved.lon, point.lat, point.lon, settings.feetPerNm) >= settings.groundMoveFt;
+    const parkedDue = point.t - prevSaved.t >= settings.parkedEveryMs;
+    if (moving || moved || parkedDue) savePoint(point);
   }
 
   function markLosses(seenHexes) {
@@ -503,12 +638,13 @@ export function createRecorder(opts) {
       if (mem.lost.has(hex)) continue;
       mem.lost.add(hex);
       const saved = mem.lastByHex.get(hex);
-      if (!samePosition(saved, point)) savePoint(point, "lost");
+      if (!saved || saved.t !== point.t || saved.lat !== point.lat || saved.lon !== point.lon) savePoint(point);
     }
   }
 
-  async function recordAircraft(body) {
+  function recordAircraft(body) {
     if (!body || body.stale || !body.ok || !Array.isArray(body.ac)) return;
+    flushPending();
     const now = nowMs();
     const seen = new Set();
     for (const rec of body.ac) {
@@ -516,40 +652,63 @@ export function createRecorder(opts) {
       if (!point) continue;
       if (rosterHexes && !rosterHexes.has(point.hex)) continue;
       seen.add(point.hex);
-      await considerAircraft(point);
+      considerAircraft(point);
     }
     markLosses(seen);
   }
 
-  function firesFromPayload(features) {
-    return (features || [])
-      .filter((f) => f && f.geometry)
-      .map((f) => {
-        const at = f.attributes || f.properties || {};
-        const irwin = at.IrwinID || at.IrwinId || at.attr_IrwinID || at.irwin || null;
-        const la = f.geometry.y != null ? f.geometry.y : f.geometry.coordinates ? f.geometry.coordinates[1] : null;
-        const lo = f.geometry.x != null ? f.geometry.x : f.geometry.coordinates ? f.geometry.coordinates[0] : null;
-        return {
-          n: at.IncidentName || at.poly_IncidentName || "Unnamed",
-          irwin: irwin,
-          la,
-          lo,
-        };
-      });
+  function fireFromFeature(f) {
+    const at = f.attributes || f.properties || {};
+    const irwin = at.IrwinID || at.IrwinId || at.attr_IrwinID || at.irwin || null;
+    const la = f.geometry.y != null ? f.geometry.y : f.geometry.coordinates ? f.geometry.coordinates[1] : null;
+    const lo = f.geometry.x != null ? f.geometry.x : f.geometry.coordinates ? f.geometry.coordinates[0] : null;
+    const data = {
+      n: at.IncidentName || at.poly_IncidentName || "Unnamed",
+      irwin,
+      la,
+      lo,
+    };
+    const id = normIrwin(irwin) || "fire:" + hashOf([data.n, la, lo]).slice(0, 16);
+    return { id, data };
   }
 
-  function saveVersion(file, key, payload) {
-    if (!mem.writable) return;
-    const rows = readJsonl(file);
-    const last = rows[rows.length - 1];
-    const hash = hashOf(payload);
-    if (last && last.hash === hash) return;
-    const row = { savedAt: nowMs(), hash, [key]: payload };
+  function tfrId(feature) {
+    const p = feature.properties || {};
+    return String(p.notam || p.NOTAM_KEY || hashOf(feature.geometry).slice(0, 16));
+  }
+
+  function appendEvent(file, map, hashes, id, data) {
+    const hash = data == null ? null : hashOf(data);
+    const prev = hashes.get(id) || null;
+    if (data == null) {
+      if (!map.has(id)) return;
+      map.delete(id);
+      hashes.delete(id);
+    } else {
+      if (prev === hash) return;
+      map.set(id, data);
+      hashes.set(id, hash);
+    }
+    const event = { t: nowMs(), op: data == null ? "remove" : "upsert", id, hash, data };
+    const item = { kind: "event", file, event };
     try {
-      appendFileSync(file, JSON.stringify(row) + "\n");
+      if (!mem.writable) throw new Error(mem.error || "storage not writable");
+      writeItem(item);
       mem.lastSave = nowMs();
     } catch (e) {
-      setError(e);
+      noteError(e);
+      queueWrite(item);
+    }
+  }
+
+  function syncMap(file, map, hashes, next) {
+    const seen = new Set();
+    for (const row of next) {
+      seen.add(row.id);
+      appendEvent(file, map, hashes, row.id, row.data);
+    }
+    for (const id of [...map.keys()]) {
+      if (!seen.has(id)) appendEvent(file, map, hashes, id, null);
     }
   }
 
@@ -558,12 +717,10 @@ export function createRecorder(opts) {
     try {
       const body = await getFires(true);
       if (!body || !body.ok || body.stale) return;
-      const fires = firesFromPayload(body.features);
-      mem.fires = fires;
-      mem.firesKnown = true;
-      saveVersion(firesFile, "fires", fires);
+      const next = (body.features || []).filter((f) => f && f.geometry).map(fireFromFeature);
+      syncMap(firesFile, mem.fires, mem.fireHash, next);
     } catch {
-      // Keep the last saved fire list.
+      // Keep the last saved fires.
     }
   }
 
@@ -572,19 +729,20 @@ export function createRecorder(opts) {
     try {
       const body = await getTfrs();
       if (!body || !body.ok || body.stale) return;
-      saveVersion(tfrsFile, "tfrs", body.features || []);
+      const next = (body.features || []).map((f) => ({ id: tfrId(f), data: f }));
+      syncMap(tfrsFile, mem.tfrs, mem.tfrHash, next);
     } catch {
-      // Keep the last saved TFR list.
+      // Keep the last saved TFRs.
     }
   }
 
-  function perimeterFromFeature(feature, fires) {
+  function perimeterFromFeature(feature) {
     const props = feature.properties || feature.attributes || {};
     const irwinRaw = props.poly_IRWINID || props.attr_IrwinID || props.IrwinID || "";
     const irwin = normIrwin(irwinRaw);
-    const match = irwin && fires.find((f) => normIrwin(f.irwin) === irwin);
+    const match = irwin && [...mem.fires.values()].some((f) => normIrwin(f.irwin) === irwin);
     const mapped = props.poly_PolygonDateTime || props.poly_DateCurrent || null;
-    return {
+    const data = {
       name: props.poly_IncidentName || props.attr_IncidentName || "",
       irwin: irwin || null,
       acres: props.poly_GISAcres != null ? props.poly_GISAcres : props.poly_Acres_AutoCalc,
@@ -594,10 +752,14 @@ export function createRecorder(opts) {
       unmatched: !match,
       geometry: simplifyGeometry(feature.geometry, settings.perimeterSimplifyFt),
     };
+    const id = irwin || "peri:" + hashOf([data.name, data.geometry]).slice(0, 16);
+    return { id, data };
   }
 
   async function refreshPerimeters() {
     if (!perimeterUrl || !fetchJson) return;
+    const now = nowMs();
+    if (mem.perimeterNextTry && now < mem.perimeterNextTry) return;
     try {
       const features = [];
       let offset = 0;
@@ -621,77 +783,131 @@ export function createRecorder(opts) {
         if (!more || !batch.length) break;
         offset += batch.length;
       }
-      const perimeters = features.filter((f) => f && f.geometry).map((f) => perimeterFromFeature(f, mem.fires));
-      mem.perimeters = perimeters;
+      const next = features.filter((f) => f && f.geometry).map(perimeterFromFeature);
+      syncMap(perimetersFile, mem.perimeters, mem.periHash, next);
       mem.perimeterAt = nowMs();
       mem.perimeterError = null;
-      const shapeKey = perimeters.map((p) => ({ irwin: p.irwin, mappedAt: p.mappedAt, geometry: p.geometry }));
-      if (mem.writable) {
-        const rows = readJsonl(perimetersFile);
-        const last = rows[rows.length - 1];
-        const hash = hashOf(shapeKey);
-        if (!last || last.hash !== hash) {
-          try {
-            appendFileSync(
-              perimetersFile,
-              JSON.stringify({ savedAt: nowMs(), hash, perimeters }) + "\n",
-            );
-            mem.lastSave = nowMs();
-          } catch (e) {
-            setError(e);
-          }
-        }
-      }
+      mem.perimeterNextTry = nowMs() + settings.perimeterEveryMs;
     } catch (e) {
       mem.perimeterError = e && e.message ? e.message : "perimeter service down";
+      mem.perimeterNextTry = nowMs() + settings.perimeterRetryMs;
     }
   }
 
-  function rewriteJsonl(file, rows) {
-    if (!mem.writable) return;
-    atomicWrite(file, rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : ""));
+  function compressFinishedDays() {
+    if (!existsSync(pointsDir)) return;
+    const today = utcDay(nowMs());
+    for (const hex of readdirSync(pointsDir)) {
+      const dir = join(pointsDir, hex);
+      if (!statSync(dir).isDirectory()) continue;
+      for (const name of readdirSync(dir)) {
+        if (!name.endsWith(".pts")) continue;
+        const day = name.slice(0, 10);
+        if (day >= today) continue;
+        const file = join(dir, name);
+        repairTail(file);
+        const gz = file + ".gz";
+        writeFileSync(gz, gzipSync(readFileSync(file)));
+        rmSync(file);
+      }
+    }
   }
 
   function cleanup() {
-    if (!mem.writable) return;
-    const cutoff = nowMs() - settings.cleanupDays * 24 * 3600 * 1000;
+    const now = nowMs();
+    if (mem.cleanupAt && now - mem.cleanupAt < settings.cleanupEveryMs) return;
+    mem.cleanupAt = now;
+    if (!mem.writable && !existsSync(dataDir)) return;
     try {
+      compressFinishedDays();
+      const cutoffDay = utcDay(now - settings.retainDays * 24 * 3600 * 1000);
       if (existsSync(pointsDir)) {
-        for (const name of readdirSync(pointsDir)) {
-          if (!name.endsWith(".jsonl")) continue;
-          const file = join(pointsDir, name);
-          const keep = readJsonl(file).filter((p) => Number(p.t) >= cutoff);
-          rewriteJsonl(file, keep);
+        for (const hex of readdirSync(pointsDir)) {
+          const dir = join(pointsDir, hex);
+          if (!statSync(dir).isDirectory()) continue;
+          for (const name of readdirSync(dir)) {
+            const day = name.slice(0, 10);
+            if (day < cutoffDay) rmSync(join(dir, name));
+          }
         }
       }
-      for (const file of [firesFile, tfrsFile, perimetersFile]) {
-        const rows = readJsonl(file);
-        if (!rows.length) continue;
-        let active = rows[0];
-        for (const row of rows) {
-          if (row.savedAt <= cutoff) active = row;
-          else break;
-        }
-        const keep = rows.filter((row) => row.savedAt >= cutoff || row === active);
-        rewriteJsonl(file, keep);
-      }
+      compactEvents(firesFile, mem.fires, mem.fireHash, now);
+      compactEvents(tfrsFile, mem.tfrs, mem.tfrHash, now);
+      compactEvents(perimetersFile, mem.perimeters, mem.periHash, now);
     } catch (e) {
-      setError(e);
+      noteError(e);
+    }
+  }
+
+  function compactEvents(file, map, hashes, now) {
+    if (!existsSync(file)) return;
+    const cutoff = now - settings.retainDays * 24 * 3600 * 1000;
+    const events = readEvents(file);
+    const before = events.filter((ev) => ev.t < cutoff);
+    const after = events.filter((ev) => ev.t >= cutoff);
+    const kept = [];
+    const active = replayActive(before, cutoff - 1);
+    const ids = new Set();
+    for (const data of active) {
+      const id =
+        data.irwin != null || data.n
+          ? normIrwin(data.irwin) || null
+          : null;
+      void id;
+    }
+    // Replay ids from the events themselves so removals stay reconstructable.
+    const live = new Map();
+    for (const ev of before) {
+      if (ev.op === "remove") live.delete(ev.id);
+      else live.set(ev.id, ev);
+    }
+    for (const ev of live.values()) kept.push(ev);
+    kept.push(...after);
+    atomicWrite(file, kept.map((ev) => JSON.stringify(ev)).join("\n") + (kept.length ? "\n" : ""));
+    void map;
+    void hashes;
+    void ids;
+  }
+
+  function diskInfo() {
+    try {
+      const st = statfsSync(dataDir);
+      const total = Number(st.blocks) * Number(st.bsize);
+      const free = Number(st.bavail) * Number(st.bsize);
+      const usedPct = total ? Math.round(((total - free) / total) * 1000) / 10 : null;
+      return {
+        diskUsedBytes: existsSync(dataDir) ? dirBytes(dataDir) : 0,
+        diskTotalBytes: total,
+        diskFreeBytes: free,
+        diskUsedPercent: usedPct,
+        diskWarning: usedPct != null && usedPct >= settings.diskWarnPercent,
+      };
+    } catch {
+      return {
+        diskUsedBytes: existsSync(dataDir) ? dirBytes(dataDir) : 0,
+        diskTotalBytes: null,
+        diskFreeBytes: null,
+        diskUsedPercent: null,
+        diskWarning: false,
+      };
     }
   }
 
   async function aircraftTick() {
-    if (mem.stopped) return;
+    if (mem.stopped) return null;
     try {
       const body = await getAircraft();
-      await recordAircraft(body);
+      recordAircraft(body);
+      return body;
     } catch {
       // Keep looping. A failed poll is not a saved point.
+      return null;
     }
   }
 
   async function sideTick() {
     if (mem.stopped) return;
+    flushPending();
     if (!mem.fireAt || nowMs() - mem.fireAt >= settings.fireEveryMs) {
       mem.fireAt = nowMs();
       await refreshFires();
@@ -700,28 +916,60 @@ export function createRecorder(opts) {
       mem.tfrAt = nowMs();
       await refreshTfrs();
     }
-    if (!mem.perimeterAt || nowMs() - mem.perimeterAt >= settings.perimeterEveryMs) {
-      await refreshPerimeters();
-    }
+    await refreshPerimeters();
     cleanup();
+    if (!mem.stateAt || nowMs() - mem.stateAt >= settings.stateEveryMs) persistState();
   }
 
   function start() {
-    if (process.env.ATV_RECORDER !== "1") return;
+    if (!recorderEnabled()) return;
     openStorage();
     mem.running = true;
     mem.stopped = false;
     cleanup();
     const poll = Math.max(1000, Number(pollMsOf ? pollMsOf() : 5000) || 5000);
-    const loop = async () => {
-      if (mem.stopped) return;
-      await aircraftTick();
-      mem.loopTimer = setTimeout(loop, poll);
+    let lastPollStart = 0;
+    const arm = (ms) => {
+      if (mem.loopTimer) clearTimeout(mem.loopTimer);
+      mem.loopTimer = setTimeout(loop, ms);
     };
-    const side = async () => {
+    const loop = () => {
       if (mem.stopped) return;
-      await sideTick();
-      mem.sideTimer = setTimeout(side, Math.min(settings.fireEveryMs, 15000));
+      const now = Date.now();
+      if (mem.pollBusy) {
+        arm(100);
+        return;
+      }
+      if (lastPollStart && now - lastPollStart < poll) {
+        arm(poll - (now - lastPollStart));
+        return;
+      }
+      lastPollStart = now;
+      mem.pollStarts.push(now);
+      if (mem.pollStarts.length > 200) mem.pollStarts.shift();
+      mem.pollBusy = true;
+      aircraftTick()
+        .then((body) => {
+          mem.pollBusy = false;
+          if (body && body.cached && !mem.stopped) {
+            // This slot did not fetch. Do not treat it as the start of the next wait.
+            lastPollStart = 0;
+            arm(100);
+          } else if (!mem.stopped) {
+            // Start a little after the poll interval so the feed cache has expired.
+            arm(Math.max(0, poll + 150 - (Date.now() - lastPollStart)));
+          }
+        })
+        .catch(() => {
+          mem.pollBusy = false;
+          if (!mem.stopped) arm(poll);
+        });
+    };
+    const side = () => {
+      if (mem.stopped) return;
+      sideTick().finally(() => {
+        if (!mem.stopped) mem.sideTimer = setTimeout(side, 1000);
+      });
     };
     loop();
     side();
@@ -732,30 +980,59 @@ export function createRecorder(opts) {
     mem.running = false;
     if (mem.loopTimer) clearTimeout(mem.loopTimer);
     if (mem.sideTimer) clearTimeout(mem.sideTimer);
+    persistState();
   }
 
   function health() {
+    const on = recorderEnabled();
+    const disk = diskInfo();
     return {
-      running: mem.running && process.env.ATV_RECORDER !== "0",
+      enabled: on,
+      status: on && mem.running ? "on" : "off",
+      running: on && mem.running,
       lastSave: mem.lastSave,
       aircraftSeenToday: mem.seenToday.size,
-      diskUsedBytes: mem.writable ? dirBytes(dataDir) : 0,
       writable: mem.writable,
       error: mem.error,
-      terrainDown: mem.terrainDown,
+      errorSince: mem.errorSince,
+      pointsLost: mem.lostPoints,
+      pendingPoints: mem.pending.filter((p) => p.kind === "point").length,
+      diskUsedBytes: disk.diskUsedBytes,
+      diskUsedPercent: disk.diskUsedPercent,
+      diskWarning: disk.diskWarning,
       perimeters: {
-        count: mem.perimeters.length,
+        count: mem.perimeters.size,
         ageSec: mem.perimeterAt ? Math.round((nowMs() - mem.perimeterAt) / 1000) : null,
         lastError: mem.perimeterError,
       },
     };
   }
 
+  function listPointFiles(hex) {
+    const dir = join(pointsDir, hex);
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir)
+      .filter((n) => n.endsWith(".pts") || n.endsWith(".pts.gz"))
+      .map((n) => join(dir, n))
+      .sort();
+  }
+
   function readHistory(hex, from, to) {
-    const file = join(pointsDir, hex + ".jsonl");
     const fromMs = from == null || from === "" ? 0 : Number.isFinite(Number(from)) ? Number(from) : Date.parse(from);
     const toMs = to == null || to === "" ? Infinity : Number.isFinite(Number(to)) ? Number(to) : Date.parse(to);
-    return readJsonl(file).filter((p) => p.t >= fromMs && p.t <= toMs);
+    const out = [];
+    for (const file of listPointFiles(hex)) {
+      for (const point of readPointFile(file, hex)) {
+        if (point.t >= fromMs && point.t <= toMs) out.push(point);
+      }
+    }
+    return out;
+  }
+
+  function activeAt(kind, at) {
+    const file = kind === "fires" ? firesFile : kind === "tfrs" ? tfrsFile : perimetersFile;
+    const atMs = at == null || at === "" ? nowMs() : Number.isFinite(Number(at)) ? Number(at) : Date.parse(at);
+    return replayActive(readEvents(file), atMs);
   }
 
   return {
@@ -763,6 +1040,7 @@ export function createRecorder(opts) {
     stop,
     health,
     readHistory,
+    activeAt,
     recordAircraft,
     refreshFires,
     refreshTfrs,

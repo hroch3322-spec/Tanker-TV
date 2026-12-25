@@ -405,7 +405,7 @@ async function loadAircraft() {
       airplanesNextTry = now + settings.pollMs;
       try {
         const j = await callAirplanesLive(hexes, settings);
-        acState.at = nowMs();
+        acState.at = now;
         acState.payload = j;
         acState.source = "api.airplanes.live";
         acState.lastError = null;
@@ -447,7 +447,7 @@ async function loadAircraft() {
       if (!r.ok) throw new Error("HTTP " + r.status);
       const j = await r.json();
       if (!j || !Array.isArray(j.ac)) throw new Error("bad payload");
-      acState.at = nowMs();
+      acState.at = now;
       acState.payload = j;
       acState.source = host;
       acState.lastError = errors.length ? errors.join("; ") : null;
@@ -729,7 +729,6 @@ const recorder = createRecorder({
   perimeterUrl:
     process.env.ATV_PERIMETER_URL ||
     FIRE_BASE + "WFIGS_Interagency_Perimeters_Current/FeatureServer/0/query",
-  terrainUrl: process.env.ATV_TERRAIN_URL || "https://epqs.nationalmap.gov/v1/json",
 });
 
 function health() {
