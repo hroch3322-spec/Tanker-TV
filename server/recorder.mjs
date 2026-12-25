@@ -649,7 +649,12 @@ export function createRecorder(opts) {
       return;
     }
     const left = [];
+    let failed = false;
     for (const item of mem.pending) {
+      if (failed) {
+        left.push(item);
+        continue;
+      }
       try {
         writeItem(item);
         mem.lastSave = nowMs();
@@ -657,6 +662,7 @@ export function createRecorder(opts) {
       } catch (e) {
         noteError(e);
         left.push(item);
+        failed = true;
       }
     }
     mem.pending = left;
