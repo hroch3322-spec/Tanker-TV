@@ -110,7 +110,8 @@ describe("pacific day files", () => {
         },
       });
       crashing.openStorage();
-      expect(() => crashing.compressNextFinishedDay()).toThrow(/crash/);
+      expect(crashing.compressNextFinishedDay()).toBe(false);
+      expect(crashing.health().error).toMatch(/crash/);
       const recovered = createRecorder({ dataDir, settings: settings(), nowMs: () => now, rosterHexes: [HEX] });
       recovered.openStorage();
       recovered.compressNextFinishedDay();
