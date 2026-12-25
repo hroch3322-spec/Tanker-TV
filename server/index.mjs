@@ -983,6 +983,7 @@ async function postAppAuth(req, res) {
   if (appGuesses.slowed(nowMs())) {
     const slot = appGuesses.beginWait();
     if (!slot && !matched) {
+      appGuesses.fail(key, nowMs());
       if (wantsHtml) {
         res.writeHead(429, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
         res.end(signInPage({ missing: false, error: "Too many sign-in attempts. Try again later.", next }));

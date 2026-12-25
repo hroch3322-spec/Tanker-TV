@@ -317,6 +317,68 @@ describe("app lock", () => {
     expect(cfBlocked).toBe(6);
   }, 30000);
 
+  it("counts wrong guesses refused while every slowdown wait spot is taken", async () => {
+    const port = await boot();
+    for (let i = 0; i < 50; i++) {
+      const r = await fetch(`http://127.0.0.1:${port}/api/app-auth`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Forwarded-For": `198.51.100.${i + 1}`,
+        },
+        body: JSON.stringify({ password: "nope" }),
+      });
+      expect(r.status).toBe(401);
+    }
+    const holders = [];
+    for (let i = 0; i < 8; i++) {
+      holders.push(
+        fetch(`http://127.0.0.1:${port}/api/app-auth`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Forwarded-For": `203.0.113.${i + 1}`,
+          },
+          body: JSON.stringify({ password: "nope" }),
+        }),
+      );
+    }
+    await new Promise((r) => setTimeout(r, 200));
+    let refused = 0;
+    for (let i = 0; i < 100; i++) {
+      const r = await fetch(`http://127.0.0.1:${port}/api/app-auth`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Forwarded-For": "192.0.2.80",
+        },
+        body: JSON.stringify({ password: "nope" }),
+      });
+      expect([401, 429]).toContain(r.status);
+      if (r.status === 429) refused += 1;
+    }
+    expect(refused).toBeGreaterThan(0);
+    await Promise.all(holders);
+    const blocked = await fetch(`http://127.0.0.1:${port}/api/app-auth`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Forwarded-For": "192.0.2.80",
+      },
+      body: JSON.stringify({ password: APP_PASS }),
+    });
+    expect(blocked.status).toBe(429);
+    const other = await fetch(`http://127.0.0.1:${port}/api/app-auth`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Forwarded-For": "192.0.2.81",
+      },
+      body: JSON.stringify({ password: APP_PASS }),
+    });
+    expect(other.status).toBe(200);
+  }, 30000);
+
   it("lets the right password in during the global slowdown and leaves a signed-in TV alone", async () => {
     const port = await boot();
     const signed = await signIn(port);
