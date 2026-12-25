@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
-import { decodePoint, distToGeometryNm, pacificDay, replayActive, simplifyGeometry } from "./recorder.mjs";
+import { decodePoint, distToGeometryNm, pacificDay, recorderEnabled, replayActive, simplifyGeometry } from "./recorder.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const HEX = "a5cd6c";
@@ -100,6 +100,14 @@ describe("recorder geometry", () => {
 });
 
 describe("recorder off by default", () => {
+  it("turns recording on only in the live Render file", () => {
+    const yaml = readFileSync(join(ROOT, "render.yaml"), "utf8");
+    expect(yaml).toMatch(/key: ATV_RECORDER\n\s+value: "1"/);
+    expect(recorderEnabled({})).toBe(false);
+    expect(recorderEnabled({ ATV_RECORDER: "0" })).toBe(false);
+    expect(recorderEnabled({ ATV_RECORDER: "1" })).toBe(true);
+  });
+
   it("says off and makes no background feed request", async () => {
     let hits = 0;
     const feed = createServer((_req, res) => {
