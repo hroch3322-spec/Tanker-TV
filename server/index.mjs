@@ -52,7 +52,12 @@ function passMatches(got) {
   const expected = editorPass();
   return !!expected && typeof got === "string" && got.trim().toLowerCase() === expected.toLowerCase();
 }
-const SUGGEST_FILE = join(ROOT, "uploads", "suggestions.jsonl");
+function dataDir() {
+  return (process.env.ATV_DATA_DIR || "").trim() || join(ROOT, "data");
+}
+function suggestFile() {
+  return join(dataDir(), "suggestions.jsonl");
+}
 const SUGGEST_MAX = 2000;
 const PROD = process.env.ATV_PROD === "1" || process.env.NODE_ENV === "production";
 
@@ -889,7 +894,7 @@ async function postSuggest(req, res) {
     });
     return;
   }
-  mkdirSync(join(ROOT, "uploads"), { recursive: true });
+  mkdirSync(dataDir(), { recursive: true });
   const row = {
     at: new Date().toISOString(),
     kind,
@@ -897,7 +902,7 @@ async function postSuggest(req, res) {
     how: kind === "broken" ? how : "",
     where: kind === "add" ? where : "",
   };
-  appendFileSync(SUGGEST_FILE, JSON.stringify(row) + "\n");
+  appendFileSync(suggestFile(), JSON.stringify(row) + "\n");
   json(res, 200, { ok: true });
 }
 
@@ -940,11 +945,11 @@ function listSuggest(req, res) {
     json(res, 401, { ok: false, error: "Editor locked, sign in again" });
     return;
   }
-  if (!existsSync(SUGGEST_FILE)) {
+  if (!existsSync(suggestFile())) {
     json(res, 200, { ok: true, notes: [] });
     return;
   }
-  const notes = readFileSync(SUGGEST_FILE, "utf8")
+  const notes = readFileSync(suggestFile(), "utf8")
     .split("\n")
     .filter(Boolean)
     .map((line) => {
