@@ -707,7 +707,7 @@ export function createRecorder(opts) {
   }
 
   function start() {
-    if (process.env.ATV_RECORDER === "0") return;
+    if (process.env.ATV_RECORDER !== "1") return;
     openStorage();
     mem.running = true;
     mem.stopped = false;
