@@ -6,10 +6,13 @@
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   renameSync,
   rmSync,
   statSync,
@@ -85,12 +88,26 @@ function dirBytes(dir) {
   }
 }
 
-function utcDay(ms) {
-  return new Date(ms).toISOString().slice(0, 10);
+const PACIFIC = "America/Los_Angeles";
+
+/** Calendar day in Pacific time. Daylight saving is handled by the time zone. */
+export function pacificDay(ms) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: PACIFIC,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(ms));
 }
 
-function dayStartMs(day) {
-  return Date.parse(day + "T00:00:00.000Z");
+function addPacificDays(day, delta) {
+  const [year, month, date] = day.split("-").map(Number);
+  const utc = Date.UTC(year, month - 1, date + delta, 12, 0, 0);
+  return pacificDay(utc);
+}
+
+function utcDay(ms) {
+  return pacificDay(ms);
 }
 
 /** Compact point line. Empty fields stay blank. */
@@ -142,21 +159,58 @@ export function decodePoint(line, hex) {
 
 function readPointFile(file, hex) {
   if (!existsSync(file)) return [];
-  let text;
-  if (file.endsWith(".gz")) text = gunzipSync(readFileSync(file)).toString("utf8");
-  else text = readFileSync(file, "utf8");
-  const lines = text.split("\n");
-  if (lines.length && lines[lines.length - 1] === "") lines.pop();
-  else if (!file.endsWith(".gz") && lines.length) lines.pop();
-  return lines.map((line) => decodePoint(line, hex)).filter(Boolean);
+  try {
+    let text;
+    if (file.endsWith(".gz") || file.endsWith(".gz.tmp")) text = gunzipSync(readFileSync(file)).toString("utf8");
+    else text = readFileSync(file, "utf8");
+    const lines = text.split("\n");
+    if (lines.length && lines[lines.length - 1] === "") lines.pop();
+    else if (!file.endsWith(".gz") && lines.length) lines.pop();
+    return lines.map((line) => decodePoint(line, hex)).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function fileEndsWithNewline(file) {
+  if (!existsSync(file) || file.endsWith(".gz")) return true;
+  const size = statSync(file).size;
+  if (!size) return true;
+  const fd = openSync(file, "r");
+  try {
+    const buf = Buffer.alloc(1);
+    readSync(fd, buf, 0, 1, size - 1);
+    return buf[0] === 10;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function repairTail(file) {
   if (!existsSync(file) || file.endsWith(".gz")) return;
+  if (fileEndsWithNewline(file)) return;
   const buf = readFileSync(file);
-  if (!buf.length || buf[buf.length - 1] === 10) return;
   const last = buf.lastIndexOf(10);
   writeFileSync(file, last >= 0 ? buf.subarray(0, last + 1) : Buffer.alloc(0));
+}
+
+function pointKey(point) {
+  return point.t + "," + point.lat + "," + point.lon;
+}
+
+function mergePoints(lists) {
+  const seen = new Set();
+  const out = [];
+  for (const list of lists) {
+    for (const point of list) {
+      const key = pointKey(point);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(point);
+    }
+  }
+  out.sort((a, b) => a.t - b.t || a.lat - b.lat || a.lon - b.lon);
+  return out;
 }
 
 function readEvents(file) {
@@ -470,7 +524,12 @@ export function createRecorder(opts) {
     for (const ev of readEvents(firesFile)) applyEvent(mem.fires, mem.fireHash, ev);
     for (const ev of readEvents(tfrsFile)) applyEvent(mem.tfrs, mem.tfrHash, ev);
     for (const ev of readEvents(perimetersFile)) applyEvent(mem.perimeters, mem.periHash, ev);
-    const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : { lastByHex: {}, lastSave: null };
+    let state = { lastByHex: {}, lastSave: null };
+    try {
+      if (existsSync(stateFile)) state = JSON.parse(readFileSync(stateFile, "utf8"));
+    } catch {
+      state = { lastByHex: {}, lastSave: null };
+    }
     mem.lastSave = state.lastSave || null;
     for (const [hex, point] of Object.entries(state.lastByHex || {})) {
       mem.lastByHex.set(hex, point);
@@ -483,10 +542,12 @@ export function createRecorder(opts) {
         const days = readdirSync(dir)
           .filter((n) => n.endsWith(".pts") || n.endsWith(".pts.gz"))
           .sort();
-        const lastName = days[days.length - 1];
-        if (!lastName) continue;
-        const rows = readPointFile(join(dir, lastName), hex);
-        const last = rows[rows.length - 1];
+        let last = null;
+        for (const name of days) {
+          const rows = readPointFile(join(dir, name), hex);
+          const point = rows[rows.length - 1];
+          if (point && (!last || point.t >= last.t)) last = point;
+        }
         if (!last) continue;
         const prev = mem.lastByHex.get(hex);
         if (!prev || last.t >= prev.t) {
@@ -538,15 +599,15 @@ export function createRecorder(opts) {
   function writeItem(item) {
     if (item.kind === "point") {
       const point = item.point;
-      const day = utcDay(point.t);
+      const day = pacificDay(point.t);
       const dir = join(pointsDir, point.hex);
       ensureDir(dir);
       const file = pointPath(point.hex, day);
-      repairTail(file);
+      if (existsSync(file) && !fileEndsWithNewline(file)) repairTail(file);
       appendFileSync(file, encodePoint(point) + "\n");
       return;
     }
-    repairTail(item.file);
+    if (existsSync(item.file) && !fileEndsWithNewline(item.file)) repairTail(item.file);
     appendFileSync(item.file, JSON.stringify(item.event) + "\n");
   }
 
@@ -593,6 +654,7 @@ export function createRecorder(opts) {
       return true;
     } catch (e) {
       noteError(e);
+      repairAllTails();
       queueWrite(item);
       dropExpiredPending();
       return false;
@@ -617,6 +679,11 @@ export function createRecorder(opts) {
     const cameBack = mem.lost.has(point.hex);
     if (cameBack) mem.lost.delete(point.hex);
 
+    if ((prevSaved && point.t < prevSaved.t) || (prevObs && point.t < prevObs.t)) {
+      if (prevObs) mem.lastObserved.set(point.hex, prevObs);
+      if (cameBack) mem.lost.add(point.hex);
+      return;
+    }
     if (isRepeat(prevSaved, point) && !transition) return;
     if (!prevSaved || transition || cameBack) {
       savePoint(point);
@@ -638,7 +705,7 @@ export function createRecorder(opts) {
       if (mem.lost.has(hex)) continue;
       mem.lost.add(hex);
       const saved = mem.lastByHex.get(hex);
-      if (!saved || saved.t !== point.t || saved.lat !== point.lat || saved.lon !== point.lon) savePoint(point);
+      if (!isRepeat(saved, point) && (!saved || point.t >= saved.t)) savePoint(point);
     }
   }
 
@@ -697,6 +764,7 @@ export function createRecorder(opts) {
       mem.lastSave = nowMs();
     } catch (e) {
       noteError(e);
+      repairAllTails();
       queueWrite(item);
     }
   }
@@ -729,8 +797,16 @@ export function createRecorder(opts) {
     try {
       const body = await getTfrs();
       if (!body || !body.ok || body.stale) return;
-      const next = (body.features || []).map((f) => ({ id: tfrId(f), data: f }));
-      syncMap(tfrsFile, mem.tfrs, mem.tfrHash, next);
+      const groups = new Map();
+      for (const feature of body.features || []) {
+        const id = tfrId(feature);
+        if (!groups.has(id)) groups.set(id, { id, data: { notam: id, areas: [] } });
+        groups.get(id).data.areas.push(feature);
+      }
+      for (const group of groups.values()) {
+        group.data.areas.sort((a, b) => hashOf(a).localeCompare(hashOf(b)));
+      }
+      syncMap(tfrsFile, mem.tfrs, mem.tfrHash, [...groups.values()]);
     } catch {
       // Keep the last saved TFRs.
     }
@@ -783,8 +859,23 @@ export function createRecorder(opts) {
         if (!more || !batch.length) break;
         offset += batch.length;
       }
-      const next = features.filter((f) => f && f.geometry).map(perimeterFromFeature);
-      syncMap(perimetersFile, mem.perimeters, mem.periHash, next);
+      const groups = new Map();
+      for (const feature of features.filter((f) => f && f.geometry)) {
+        const row = perimeterFromFeature(feature);
+        if (!groups.has(row.id)) {
+          groups.set(row.id, { id: row.id, data: { ...row.data, parts: [] } });
+        }
+        const group = groups.get(row.id);
+        group.data.parts.push(row.data);
+        if (row.data.mappedAt != null && (group.data.mappedAt == null || row.data.mappedAt > group.data.mappedAt)) {
+          group.data.mappedAt = row.data.mappedAt;
+        }
+      }
+      for (const group of groups.values()) {
+        group.data.parts.sort((a, b) => hashOf(a.geometry).localeCompare(hashOf(b.geometry)));
+        group.data.geometry = group.data.parts[0]?.geometry || null;
+      }
+      syncMap(perimetersFile, mem.perimeters, mem.periHash, [...groups.values()]);
       mem.perimeterAt = nowMs();
       mem.perimeterError = null;
       mem.perimeterNextTry = nowMs() + settings.perimeterEveryMs;
@@ -794,9 +885,10 @@ export function createRecorder(opts) {
     }
   }
 
-  function compressFinishedDays() {
-    if (!existsSync(pointsDir)) return;
-    const today = utcDay(nowMs());
+  function finishedDayFiles() {
+    const out = [];
+    if (!existsSync(pointsDir)) return out;
+    const today = pacificDay(nowMs());
     for (const hex of readdirSync(pointsDir)) {
       const dir = join(pointsDir, hex);
       if (!statSync(dir).isDirectory()) continue;
@@ -804,13 +896,35 @@ export function createRecorder(opts) {
         if (!name.endsWith(".pts")) continue;
         const day = name.slice(0, 10);
         if (day >= today) continue;
-        const file = join(dir, name);
-        repairTail(file);
-        const gz = file + ".gz";
-        writeFileSync(gz, gzipSync(readFileSync(file)));
-        rmSync(file);
+        out.push({ hex, day, file: join(dir, name) });
       }
     }
+    return out;
+  }
+
+  function compressOneDay(item) {
+    const file = item.file;
+    const gz = file + ".gz";
+    if (existsSync(file)) repairTail(file);
+    const merged = mergePoints([readPointFile(gz, item.hex), readPointFile(file, item.hex)]);
+    const text = merged.map((point) => encodePoint(point)).join("\n") + (merged.length ? "\n" : "");
+    const tmp = gz + ".tmp";
+    writeFileSync(tmp, gzipSync(Buffer.from(text, "utf8")));
+    if (opts.onCompressStep) opts.onCompressStep("wrote-temp", item);
+    const back = readPointFile(tmp, item.hex);
+    if (back.length !== merged.length) throw new Error("compressed point count did not match");
+    if (opts.onCompressStep) opts.onCompressStep("verified", item);
+    renameSync(tmp, gz);
+    if (opts.onCompressStep) opts.onCompressStep("renamed", item);
+    if (existsSync(file)) rmSync(file);
+    if (opts.onCompressStep) opts.onCompressStep("deleted-pts", item);
+  }
+
+  function compressNextFinishedDay() {
+    const next = finishedDayFiles()[0];
+    if (!next) return false;
+    compressOneDay(next);
+    return true;
   }
 
   function cleanup() {
@@ -819,8 +933,7 @@ export function createRecorder(opts) {
     mem.cleanupAt = now;
     if (!mem.writable && !existsSync(dataDir)) return;
     try {
-      compressFinishedDays();
-      const cutoffDay = utcDay(now - settings.retainDays * 24 * 3600 * 1000);
+      const cutoffDay = addPacificDays(pacificDay(now), -(settings.retainDays + 1));
       if (existsSync(pointsDir)) {
         for (const hex of readdirSync(pointsDir)) {
           const dir = join(pointsDir, hex);
@@ -841,7 +954,7 @@ export function createRecorder(opts) {
 
   function compactEvents(file, map, hashes, now) {
     if (!existsSync(file)) return;
-    const cutoff = now - settings.retainDays * 24 * 3600 * 1000;
+    const cutoff = now - (settings.retainDays + 1) * 24 * 3600 * 1000;
     const events = readEvents(file);
     const before = events.filter((ev) => ev.t < cutoff);
     const after = events.filter((ev) => ev.t >= cutoff);
@@ -918,6 +1031,7 @@ export function createRecorder(opts) {
     }
     await refreshPerimeters();
     cleanup();
+    compressNextFinishedDay();
     if (!mem.stateAt || nowMs() - mem.stateAt >= settings.stateEveryMs) persistState();
   }
 
@@ -1026,7 +1140,7 @@ export function createRecorder(opts) {
         if (point.t >= fromMs && point.t <= toMs) out.push(point);
       }
     }
-    return out;
+    return mergePoints([out]).filter((point) => point.t >= fromMs && point.t <= toMs);
   }
 
   function activeAt(kind, at) {
@@ -1046,6 +1160,7 @@ export function createRecorder(opts) {
     refreshTfrs,
     refreshPerimeters,
     cleanup,
+    compressNextFinishedDay,
     openStorage,
     settings,
     mem,
