@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
-import { decodePoint, distToGeometryNm, replayActive, simplifyGeometry } from "./recorder.mjs";
+import { decodePoint, distToGeometryNm, pacificDay, replayActive, simplifyGeometry } from "./recorder.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const HEX = "a5cd6c";
@@ -524,10 +524,10 @@ describe("recorder server", () => {
 
   it("locks history, ignores a torn last line, and deletes old day files", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "atv-rec-clean-"));
-    const oldDay = new Date(Date.now() - 9 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+    const oldDay = pacificDay(Date.now() - 10 * 24 * 3600 * 1000);
     mkdirSync(join(dataDir, "points", HEX), { recursive: true });
     writeFileSync(join(dataDir, "points", HEX, oldDay + ".pts"), "1,1,2,1000,,,,,,,,\n");
-    const today = new Date().toISOString().slice(0, 10);
+    const today = pacificDay(Date.now());
     writeFileSync(join(dataDir, "points", HEX, today + ".pts"), "2,39.5,-105,12000,,,,,,,\nHALF");
     const ctx = await boot({ dataDir });
     const denied = await fetch(`http://127.0.0.1:${ctx.port}/api/history?hex=${HEX}`);
