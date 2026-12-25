@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: atv-airtanker-vector
+    name: tanker-tv
     runtime: docker
     plan: starter
     healthCheckPath: /api/health
