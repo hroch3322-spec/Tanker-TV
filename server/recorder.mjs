@@ -1490,6 +1490,24 @@ export function createRecorder(opts) {
     return mergePoints([out]).filter((point) => point.t >= fromMs && point.t <= toMs);
   }
 
+  function lastPointBefore(hex, beforeMs) {
+    const files = listPointFiles(hex);
+    const beforeDay = addPacificDays(pacificDay(beforeMs), -1);
+    let newest = null;
+    for (const file of files) {
+      const day = file.slice(file.lastIndexOf("/") + 1, file.lastIndexOf("/") + 11);
+      if (day < beforeDay) newest = file;
+    }
+    if (!newest) return null;
+    const result = readPointFileResult(newest, hex);
+    if (!result.ok) return null;
+    let last = null;
+    for (const point of result.points) {
+      if (point.t < beforeMs && (!last || point.t >= last.t)) last = point;
+    }
+    return last;
+  }
+
   function firstRecorded(hex) {
     for (const file of listPointFiles(hex)) {
       const result = readPointFileResult(file, hex);
@@ -1560,6 +1578,7 @@ export function createRecorder(opts) {
     stop,
     health,
     readHistory,
+    lastPointBefore,
     firstRecorded,
     activeAt,
     archiveOpens() {

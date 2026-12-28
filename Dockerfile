@@ -14,5 +14,6 @@ RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/server ./server
 COPY --from=build /app/src/data ./src/data
+COPY --from=build /app/src/lib/tz-shared.mjs ./src/lib/tz-shared.mjs
 EXPOSE 43147
 CMD ["node", "server/index.mjs"]

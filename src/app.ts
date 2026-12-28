@@ -87,6 +87,7 @@ import { advanceDwell, positionAgeWithSnapshot, positionIsNewer, positionTimeMs 
 import { selfTest } from "./lib/selftest";
 import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
+import { daySummary as historyDaySummary, histItemLine } from "./lib/historyView";
 import { HOUSE_CLOSED, HOUSE_OPEN, baseHouseColor, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "./lib/mapdates";
 import { cleanDaysOff, daysOffOutsideMap, daysOffToSave, likelyOldDaysOffDamage, patternDaysOff, sameDaysOff } from "./lib/daysOff";
 import { cruiseTas, typicalCruiseKt } from "./lib/cruise";
@@ -3348,6 +3349,7 @@ type HistState = {
   shown: number;
   open: string | null;
   days: Record<string, { loading?: boolean; error?: boolean; html?: string; summary?: string }>;
+  showAll: Record<string, boolean>;
   firstRecorded: number | null;
   recordingStarted: string | null;
   limits: HistoryLimits;
@@ -3381,50 +3383,66 @@ function dayBounds(dayKey: string) {
   return { from: start - 86400000, to: start + 2 * 86400000 };
 }
 
-async function loadHistoryDay(dayKey: string) {
+function minuteLabel(mins: number) {
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return h ? h + "h" + String(m).padStart(2, "0") : m + " min";
+}
+
+function daySummary(day: { legs?: number; groundMoves?: number; possibleMoves?: number; minutes?: number }) {
+  return historyDaySummary(day);
+}
+
+function itemHtml(item: Record<string, unknown>, showAll: boolean) {
+  if (item.kind === "leg" || item.kind === "unseen") {
+    return `<div class="histleg">${esc(histItemLine(item))}</div>`;
+  }
+  if (item.kind === "ground" && item.unknownTime) {
+    return `<div class="histmove">Ground move · ${esc(String(item.place))} · exact time unknown (between ${esc(String(item.startClock))} and ${esc(String(item.endClock))} ${esc(String(item.zoneShort))})</div>`;
+  }
+  if (item.kind === "ground") {
+    const about = item.aboutStart ? "about " : "";
+    return `<div class="histmove">Ground move · ${about}${esc(String(item.startClock))} to ${esc(String(item.endClock))} ${esc(String(item.zoneShort))} · ${esc(String(item.place))} · ${esc(String(item.feet))} ft</div>`;
+  }
+  if (item.kind === "possible" && !showAll) return "";
+  return `<div class="histmaybe">Possible move · ${esc(String(item.startClock))} to ${esc(String(item.endClock))} ${esc(String(item.zoneShort))} · ${esc(String(item.place))} · ${esc(String(item.feet))} ft</div>`;
+}
+
+async function loadHistoryDays(start: string, count: number) {
   if (!histState) return;
   const state = histState;
-  state.days[dayKey] = { loading: true };
-  paintHistory();
-  const span = dayBounds(dayKey);
   try {
-    const r = await apiFetch(
-      `/api/history?hex=${state.hex}&from=${span.from}&to=${span.to}`,
-      { cache: "no-store" },
-    );
+    const r = await apiFetch(`/api/legs?hex=${state.hex}&days=${count}&start=${start}`, { cache: "no-store" });
     const j = await r.json();
-    if (!r.ok || !j || !j.ok || !Array.isArray(j.points)) throw new Error(j?.error || "history");
-    state.firstRecorded = j.firstRecorded ?? null;
-    state.recordingStarted = j.recordingStarted ?? null;
-    state.limits = histLimits(j.limits);
-    const points = j.points as HistoryPoint[];
-    const legs = buildHistoryLegs(points, state.limits, B).filter((leg) => localDayKey(leg.start.t, startZone(leg.origin || leg.start, B)) === dayKey);
-    const lastSeen = points.length ? points[points.length - 1].t : null;
-    let html = "";
-    if (!legs.length) {
-      const dayStart = Date.parse(dayKey + "T00:00:00-07:00");
-      const dayEnd = dayStart + 86400000;
-      const pointsThatDay = points.filter((p) => p.t >= dayStart && p.t < dayEnd).length;
-      html = `<div class="hint">${emptyDayMessage({
-        dayKey,
-        firstRecorded: state.firstRecorded,
-        recordingStarted: state.recordingStarted,
-        pointsThatDay,
-      })}</div>`;
-    } else {
-      const total = dayTotalMs(legs);
-      html = `<div class="hint">${legs.length} leg${legs.length === 1 ? "" : "s"} · ${durationLabel(total)}</div>`;
-      for (const leg of legs) html += `<div class="histleg">${esc(legLine(leg, B, state.limits, Date.now(), lastSeen))}</div>`;
+    if (!r.ok || !j || !j.ok || !Array.isArray(j.days)) throw new Error("legs");
+    for (const day of j.days) {
+      const items = Array.isArray(day.items) ? day.items : [];
+      let html = "";
+      if (!items.length) html = `<div class="hint">${esc(day.empty || "No signal that day")}</div>`;
+      else {
+        let possibleShown = 0;
+        const possibleCount = items.filter((item: { kind?: string }) => item.kind === "possible").length;
+        for (const item of items) {
+          if (item.kind === "possible") {
+            possibleShown += 1;
+            if (possibleShown > 5 && !state.showAll[day.day]) continue;
+          }
+          html += itemHtml(item, true);
+        }
+        if (possibleCount > 5 && !state.showAll[day.day]) html += `<button type="button" class="histmore" data-all="${esc(day.day)}">Show all</button>`;
+      }
+      state.days[day.day] = { html, summary: daySummary(day) };
     }
-    const total = dayTotalMs(legs);
-    state.days[dayKey] = {
-      html,
-      summary: legs.length ? `${legs.length} leg${legs.length === 1 ? "" : "s"} · ${durationLabel(total)}` : "",
-    };
   } catch {
-    state.days[dayKey] = { error: true };
+    for (const key of recentDayKeys(state.shown)) {
+      if (!state.days[key]?.html) state.days[key] = { error: true };
+    }
   }
   if (histState === state) paintHistory();
+}
+
+async function loadHistoryDay(dayKey: string) {
+  await loadHistoryDays(dayKey, 1);
 }
 
 function paintHistory() {
@@ -3443,7 +3461,7 @@ function paintHistory() {
         body = `<div class="hint">History unavailable right now <button type="button" class="histretry" data-day="${key}">Try again</button></div>`;
       else body = day.html || "";
     }
-    const label = day?.summary ? `${dayLabel(key)} · ${day.summary}` : dayLabel(key);
+    const label = day?.summary ? `${dayLabel(key)} · ${day.summary}` : day ? dayLabel(key) : dayLabel(key);
     rows += `<button type="button" class="histdaybtn" data-day="${key}">${label}</button>${open ? `<div class="histdaybody">${body}</div>` : ""}`;
   }
   const more = `<button type="button" class="histmore">Show earlier days</button>`;
@@ -3472,17 +3490,24 @@ function paintHistory() {
     btn.onclick = () => {
       const key = btn.dataset.day || "";
       state.open = state.open === key ? null : key;
-      if (state.open && shouldReloadDay(key, recentDayKeys(1)[0], !!state.days[key]?.html)) void loadHistoryDay(key);
+      if (state.open && shouldReloadDay(key, recentDayKeys(1)[0], !!state.days[key]?.html)) void loadHistoryDays(key, 1);
       else paintHistory();
     };
   });
   el.querySelectorAll<HTMLButtonElement>(".histretry").forEach((btn) => {
     btn.onclick = () => void loadHistoryDay(btn.dataset.day || "");
   });
-  const moreBtn = el.querySelector<HTMLButtonElement>(".histmore");
+  el.querySelectorAll<HTMLButtonElement>("[data-all]").forEach((btn) => {
+    btn.onclick = () => {
+      state.showAll[btn.dataset.all || ""] = true;
+      void loadHistoryDays(btn.dataset.all || "", 1);
+    };
+  });
+  const moreBtn = el.querySelector<HTMLButtonElement>(".histmore:not([data-all])");
   if (moreBtn) moreBtn.onclick = () => {
+    const start = recentDayKeys(state.shown + 1)[state.shown];
     state.shown += 7;
-    paintHistory();
+    void loadHistoryDays(start, 7);
   };
 }
 
@@ -3505,13 +3530,14 @@ async function showHistory(hex: string, id = "") {
     shown: 7,
     open: today,
     days: {},
+    showAll: {},
     firstRecorded: null,
     recordingStarted: null,
     limits: histLimits(),
   };
   paintHistory();
   $("histPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
-  await loadHistoryDay(today);
+  await loadHistoryDays(today, 7);
 }
 
 function setTacChips() {

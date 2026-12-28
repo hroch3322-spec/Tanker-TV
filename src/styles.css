@@ -192,6 +192,8 @@ footer{margin-top:16px;font-size:11.5px;color:var(--muted);line-height:1.5}
 .histdaybody{padding:4px 2px 8px}
 .histmore{text-align:center}
 .histleg{font-family:var(--mono);font-size:12.5px;line-height:1.55;padding:6px 0;border-bottom:1px solid var(--panel)}
+.histmove{font-size:12.5px;line-height:1.55;padding:6px 0;border-bottom:1px solid var(--panel);color:#1d4f7a}
+.histmaybe{font-size:12.5px;line-height:1.55;padding:6px 0;border-bottom:1px dashed var(--line);color:var(--muted)}
 .histleg .wf{color:var(--fire);font-weight:700}
 .histleg .sub{color:var(--muted)}
 .histclose{float:right;border:1.5px solid var(--line);background:#fff;border-radius:7px;padding:5px 11px;font-weight:800;font-size:11.5px;letter-spacing:.06em;cursor:pointer}

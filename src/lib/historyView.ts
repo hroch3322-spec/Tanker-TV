@@ -193,6 +193,37 @@ export function legLine(leg: HistoryLeg, bases: PlaceBase[], limits: HistoryLimi
   return `${clockAt(leg.start.t, zone)} to ${clockAt(leg.end.t, zone)} ${zoneShort(leg.start.t, zone)} · ${from} to ${to} · ${durationLabel(leg.end.t - leg.start.t)}${gap}`;
 }
 
+export function daySummary(day: { legs?: number; groundMoves?: number; possibleMoves?: number; minutes?: number }) {
+  const bits: string[] = [];
+  if (day.legs) bits.push(day.legs + (day.legs === 1 ? " leg" : " legs"));
+  if (day.groundMoves) bits.push(day.groundMoves + (day.groundMoves === 1 ? " ground move" : " ground moves"));
+  if (!bits.length && day.possibleMoves) bits.push(day.possibleMoves + (day.possibleMoves === 1 ? " possible move" : " possible moves"));
+  let text = bits.join(", ");
+  if (day.minutes) {
+    const h = Math.floor(day.minutes / 60);
+    const m = day.minutes % 60;
+    text += (text ? " · " : "") + (h ? h + "h" + String(m).padStart(2, "0") : m + " min");
+  }
+  return text;
+}
+
+export function histItemLine(item: Record<string, unknown>) {
+  if (item.kind === "leg") {
+    const aboutStart = item.aboutStart ? "about " : "";
+    const aboutEnd = item.aboutEnd ? "about " : "";
+    const mark = item.takeoffNotSeen ? " · takeoff not seen" : item.landingNotSeen ? " · landing not seen" : item.gap ? " · signal gap" : "";
+    const mins = Number(item.minutes) || 0;
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    const minuteText = h ? h + "h" + String(m).padStart(2, "0") : m + " min";
+    return `${aboutStart}${item.startClock} to ${aboutEnd}${item.endClock} ${item.zoneShort} · ${item.from} to ${item.to} · ${minuteText}${mark}`;
+  }
+  if (item.kind === "unseen") {
+    return `Leg not seen · ${item.from} to ${item.to} · between ${item.startClock} and ${item.endClock} ${item.zoneShort}`;
+  }
+  return "";
+}
+
 export function emptyDayMessage(opts: {
   dayKey: string;
   firstRecorded: number | null;
@@ -200,7 +231,7 @@ export function emptyDayMessage(opts: {
   pointsThatDay: number;
 }) {
   if (!opts.recordingStarted || opts.dayKey < opts.recordingStarted) return "Not recorded yet";
-  if (opts.pointsThatDay > 0) return "No legs recorded";
+  if (opts.pointsThatDay > 0) return "No movement recorded";
   return "No signal that day";
 }
 
