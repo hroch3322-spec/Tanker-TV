@@ -312,6 +312,7 @@ function hasSpeed(point, settings) {
 
 function addGroundMoves(items, stretch, settings) {
   if (stretch.length < 2) return;
+  const listed = [];
   let i = 0;
   while (i < stretch.length) {
     if (!hasSpeed(stretch[i], settings)) {
@@ -347,16 +348,24 @@ function addGroundMoves(items, stretch, settings) {
     if (bestRow >= 2 && speedPts.length >= 2) {
       const before = items.length;
       emitSpeedMove(items, speedPts, stretch[Math.min(lastSpeed + 1, stretch.length - 1)], settings);
-      if (items.length > before && i > 0 && stretch[i].t - stretch[i - 1].t >= settings.taxiSitMs) items[items.length - 1].aboutStart = true;
+      if (items.length > before) {
+        listed.push({ start: i, end: lastSpeed });
+        if (i > 0 && stretch[i].t - stretch[i - 1].t >= settings.taxiSitMs) items[items.length - 1].aboutStart = true;
+      }
     }
     i = lastSpeed + 1;
   }
 
-  let anchor = 0;
-  while (anchor < stretch.length && hasSpeed(stretch[anchor], settings)) anchor += 1;
-  for (let n = anchor + 1; n < stretch.length; n++) {
-    if (hasSpeed(stretch[n], settings) || hasSpeed(stretch[anchor], settings)) {
-      if (!hasSpeed(stretch[n], settings)) anchor = n;
+  const insideListed = (index) => listed.some((move) => index >= move.start && index <= move.end);
+  let anchor = -1;
+  for (let n = 0; n < stretch.length; n++) {
+    if (insideListed(n)) {
+      anchor = -1;
+      continue;
+    }
+    if (hasSpeed(stretch[n], settings)) continue;
+    if (anchor < 0) {
+      anchor = n;
       continue;
     }
     const moved = distFt(stretch[anchor], stretch[n], settings.feetPerNm);
@@ -387,7 +396,7 @@ function emitSpeedMove(items, speedPts, endPoint, settings) {
     t: speedPts[0].t,
     day: dayKey(speedPts[0].t, zone),
     place: field ? field.code : placeName(speedPts[0], settings),
-    feet: Math.round(span >= settings.groundMoveMinFt ? span : reach),
+    feet: Math.round(reach),
     zoneShort: zoneShort(speedPts[0].t, zone),
     startClock: clockParts(speedPts[0].t, zone).text,
     endClock: clockParts(end.t, zone).text,

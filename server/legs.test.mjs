@@ -267,6 +267,77 @@ describe("server legs", () => {
     expect(leg.open).toBe(true);
   });
 
+  it("does not list a taxi again as a possible move", () => {
+    const t = Date.parse("2026-12-28T18:00:00Z");
+    const ft = (n) => n / 364000;
+    const parked = (at, north, gs = 0) => p(at, cos.la + ft(north), cos.lo, "ground", { gs, nac_p: 11, track: 0 });
+    const taxi = (at, from, to) => [
+      parked(at, from, 8),
+      parked(at + 30000, (from + to) / 2, 8),
+      parked(at + 60000, to, 8),
+    ];
+    const counts = (items) => ({
+      legs: items.filter((item) => item.kind === "leg").length,
+      ground: items.filter((item) => item.kind === "ground").length,
+      possible: items.filter((item) => item.kind === "possible").length,
+    });
+    expect(counts(buildDayItems([parked(t, 0), ...taxi(t + 60000, 0, 410), parked(t + 180000, 410)], settings))).toEqual({ legs: 0, ground: 1, possible: 0 });
+    expect(counts(buildDayItems([
+      parked(t, 0),
+      ...taxi(t + 60000, 0, 410),
+      parked(t + 180000, 410),
+      parked(t + 10 * 60000, 410),
+      ...taxi(t + 11 * 60000, 410, 900),
+      parked(t + 13 * 60000, 900),
+    ], settings))).toEqual({ legs: 0, ground: 2, possible: 0 });
+    expect(counts(buildDayItems([
+      p(t, cos.la, cos.lo, 2000),
+      parked(t + 60000, 0),
+      parked(t + 11 * 60000, 0),
+      ...taxi(t + 12 * 60000, 0, 700),
+      parked(t + 14 * 60000, 700),
+    ], settings))).toEqual({ legs: 1, ground: 1, possible: 0 });
+    expect(counts(buildDayItems([
+      parked(t, 0),
+      parked(t + 30000, 0, 8),
+      parked(t + 60000, 200, 8),
+      parked(t + 90000, 200),
+      parked(t + 150000, 200, 8),
+      parked(t + 180000, 500, 8),
+      parked(t + 240000, 500),
+    ], settings))).toEqual({ legs: 0, ground: 1, possible: 0 });
+    expect(counts(buildDayItems([
+      parked(t, 0),
+      ...taxi(t + 60000, 0, 410),
+      parked(t + 180000, 410),
+      parked(t + 180000 + 2 * 3600000, 900),
+    ], settings))).toEqual({ legs: 0, ground: 1, possible: 1 });
+    expect(counts(buildDayItems([
+      parked(t, 0),
+      parked(t + 30000, 80, 8),
+      parked(t + 90000, 400),
+    ], settings))).toEqual({ legs: 0, ground: 0, possible: 1 });
+  });
+
+  it("shows the farthest distance on an out and back taxi", () => {
+    const t = Date.parse("2026-12-28T18:00:00Z");
+    const ft = (n) => n / 364000;
+    const items = buildDayItems([
+      p(t, cos.la, cos.lo, "ground", { nac_p: 11 }),
+      p(t + 30000, cos.la, cos.lo, "ground", { gs: 8, nac_p: 11, track: 0 }),
+      p(t + 60000, cos.la + ft(1400), cos.lo, "ground", { gs: 8, nac_p: 11, track: 0 }),
+      p(t + 90000, cos.la + ft(2800), cos.lo, "ground", { gs: 8, nac_p: 11, track: 0 }),
+      p(t + 120000, cos.la + ft(1400), cos.lo, "ground", { gs: 8, nac_p: 11, track: 180 }),
+      p(t + 150000, cos.la + ft(100), cos.lo, "ground", { gs: 8, nac_p: 11, track: 180 }),
+      p(t + 180000, cos.la + ft(100), cos.lo, "ground", { nac_p: 11 }),
+    ], settings);
+    const ground = items.filter((item) => item.kind === "ground");
+    expect(ground).toHaveLength(1);
+    expect(ground[0].feet).toBeGreaterThan(2700);
+    expect(ground[0].feet).toBeLessThan(2900);
+    expect(items.filter((item) => item.kind === "possible")).toHaveLength(0);
+  });
+
   it("reads old points that have no squawk", () => {
     const t = Date.parse("2026-12-28T18:00:00Z");
     const items = buildDayItems([
