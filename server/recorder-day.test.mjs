@@ -163,11 +163,11 @@ describe("pacific day files", () => {
     expect(JSON.parse(text[0]).data.areas).toHaveLength(2);
   });
 
-  it("keeps one extra Pacific day so an old file is not deleted too soon", () => {
+  it("keeps tracks through the retention day and deletes older day files", () => {
     const dataDir = mkdtempSync(join(tmpdir(), "atv-keep-"));
     const now = Date.parse("2026-12-25T04:00:00.000Z"); // evening Dec 24 Pacific
-    const keepDay = pacificDay(now - 8 * 24 * 3600 * 1000);
-    const dropDay = pacificDay(now - 10 * 24 * 3600 * 1000);
+    const keepDay = pacificDay(now - 7 * 24 * 3600 * 1000);
+    const dropDay = pacificDay(now - 8 * 24 * 3600 * 1000);
     mkdirSync(join(dataDir, "points", HEX), { recursive: true });
     writeFileSync(join(dataDir, "points", HEX, keepDay + ".pts"), encodePoint({ t: now - 8 * 86400000, lat: 1, lon: 2, alt_baro: 1 }) + "\n");
     writeFileSync(join(dataDir, "points", HEX, dropDay + ".pts"), encodePoint({ t: now - 10 * 86400000, lat: 1, lon: 2, alt_baro: 1 }) + "\n");

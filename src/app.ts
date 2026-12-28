@@ -65,6 +65,19 @@ import {
   saveWatch,
 } from "./lib/fleetFilter";
 import { airportAt } from "./lib/airports";
+import {
+  buildHistoryLegs,
+  dayLabel,
+  dayTotalMs,
+  durationLabel,
+  emptyDayMessage,
+  shouldReloadDay,
+  legLine,
+  localDayKey,
+  startZone,
+  type HistoryLimits,
+  type HistoryPoint,
+} from "./lib/historyView";
 import { angDiff, brg, distNM, inAlaskaCoords, nearest } from "./lib/geo";
 import { matchFires, type FireQuery } from "./lib/fireSearch";
 import { tfrHover, tfrPopupHtml, type TfrProps } from "./lib/tfrCard";
@@ -2399,7 +2412,7 @@ function renderFleet() {
     const watching = customIds.has(s.fl.id);
     h += `<div class="arow ${selHex === s.fl.h ? "sel" : ""}" data-h="${s.fl.h}" data-id="${esc(s.fl.id)}">
       <div class="tno"><div class="n">${s.fl.id}</div><div class="cls">${esc(classLine(s.fl))}</div>
-        <button class="histbtn" data-hh="${s.fl.h}" ${hasHex(s.fl) ? "" : "disabled"}>HIST</button>
+        <button class="histbtn" data-hh="${s.fl.h || ""}" data-id="${esc(s.fl.id)}">HIST</button>
         <button class="watchbtn${watching ? " on" : ""}" data-watchrow="${esc(s.fl.id)}" title="Add to custom watchlist">${watching ? "WATCHING" : "WATCH"}</button></div>
       <div class="amain">
         <div class="aline1"><span class="st ${s.c.code}">${s.c.code === "fire" ? "ON FIRE TRAFFIC" : s.c.code === "base" ? "AT BASE" : s.c.code === "air" ? "AIRBORNE" : s.c.code === "gndoff" ? "GND OFF-BASE" : "NO SIGNAL"}</span>${s.c.persisted ? '<span class="st nosig">SHUT DOWN</span>' : ""}
@@ -2429,7 +2442,8 @@ function renderFleet() {
     (b as HTMLElement).onclick = (e) => {
       e.stopPropagation();
       const hex = (b as HTMLElement).dataset.hh as string;
-      if (hex) showHistory(hex);
+      const id = (b as HTMLElement).dataset.id as string;
+      showHistory(hex, id);
     };
   });
   document.querySelectorAll("[data-watchrow]").forEach((b) => {
@@ -3327,75 +3341,177 @@ function durStr(s: number) {
     m = Math.round((s % 3600) / 60);
   return h ? h + "h" + String(m).padStart(2, "0") : m + " min";
 }
-async function showHistory(hex: string) {
-  if (!hex || !/^[0-9a-f]{6}$/.test(hex)) return;
-  const fl = F.find((f) => f.h === hex);
-  if (!fl) return;
-  const el = $("histPanel");
-  el.innerHTML = `<div class="card"><button class="histclose" type="button">Close</button>
-    <div class="bname">${fl.id} · ${fl.r} — flight legs, last 4 days</div>
-    <div class="hint">Loading traces from ADS-B history…</div></div>`;
-  el.querySelector(".histclose")?.addEventListener("click", () => el.replaceChildren());
-  el.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  if (!fires.length) await pollFires();
-  const days = [];
-  const missing: number[] = [];
-  const fromBoard: number[] = [];
-  const hintEl = () => el.querySelector(".hint");
-  for (let off = 3; off >= 0; off--) {
-    const dl = off === 0 ? "today" : utcDay(off).m + "/" + utcDay(off).dd;
-    let j = await fetchTraceDay(hex, off, (s) => {
-      const he = hintEl();
-      if (he) he.textContent = "Loading " + dl + ": " + s;
-    });
-    if (!j) {
-      j = recordedDay(hex, off);
-      if (j) fromBoard.push(off);
-      else missing.push(off);
+type HistState = {
+  hex: string;
+  id: string;
+  reg: string;
+  shown: number;
+  open: string | null;
+  days: Record<string, { loading?: boolean; error?: boolean; html?: string; summary?: string }>;
+  firstRecorded: number | null;
+  recordingStarted: string | null;
+  limits: HistoryLimits;
+};
+
+let histState: HistState | null = null;
+
+function histLimits(raw?: Partial<HistoryLimits> | null): HistoryLimits {
+  return {
+    baseNearNm: raw?.baseNearNm ?? 3,
+    airportNearNm: raw?.airportNearNm ?? 3,
+    airborneNowMs: raw?.airborneNowMs ?? 600000,
+      legGapMs: raw?.legGapMs ?? 2700000,
+    parkNearNm: raw?.parkNearNm ?? 1.6,
+    parkMaxKt: raw?.parkMaxKt ?? 40,
+    parkMinMs: raw?.parkMinMs ?? 120000,
+    takeoffNearNm: raw?.takeoffNearNm ?? 10,
+    takeoffMaxKt: raw?.takeoffMaxKt ?? 450,
+  };
+}
+
+function recentDayKeys(count: number) {
+  const keys: string[] = [];
+  const now = Date.now();
+  for (let i = 0; i < count; i++) keys.push(localDayKey(now - i * 86400000, "America/Denver"));
+  return keys;
+}
+
+function dayBounds(dayKey: string) {
+  const start = Date.parse(dayKey + "T00:00:00-07:00");
+  return { from: start - 86400000, to: start + 2 * 86400000 };
+}
+
+async function loadHistoryDay(dayKey: string) {
+  if (!histState) return;
+  const state = histState;
+  state.days[dayKey] = { loading: true };
+  paintHistory();
+  const span = dayBounds(dayKey);
+  try {
+    const r = await apiFetch(
+      `/api/history?hex=${state.hex}&from=${span.from}&to=${span.to}`,
+      { cache: "no-store" },
+    );
+    const j = await r.json();
+    if (!r.ok || !j || !j.ok || !Array.isArray(j.points)) throw new Error(j?.error || "history");
+    state.firstRecorded = j.firstRecorded ?? null;
+    state.recordingStarted = j.recordingStarted ?? null;
+    state.limits = histLimits(j.limits);
+    const points = j.points as HistoryPoint[];
+    const legs = buildHistoryLegs(points, state.limits, B).filter((leg) => localDayKey(leg.start.t, startZone(leg.origin || leg.start, B)) === dayKey);
+    const lastSeen = points.length ? points[points.length - 1].t : null;
+    let html = "";
+    if (!legs.length) {
+      const dayStart = Date.parse(dayKey + "T00:00:00-07:00");
+      const dayEnd = dayStart + 86400000;
+      const pointsThatDay = points.filter((p) => p.t >= dayStart && p.t < dayEnd).length;
+      html = `<div class="hint">${emptyDayMessage({
+        dayKey,
+        firstRecorded: state.firstRecorded,
+        recordingStarted: state.recordingStarted,
+        pointsThatDay,
+      })}</div>`;
+    } else {
+      const total = dayTotalMs(legs);
+      html = `<div class="hint">${legs.length} leg${legs.length === 1 ? "" : "s"} · ${durationLabel(total)}</div>`;
+      for (const leg of legs) html += `<div class="histleg">${esc(legLine(leg, B, state.limits, Date.now(), lastSeen))}</div>`;
     }
-    days.push(j);
+    const total = dayTotalMs(legs);
+    state.days[dayKey] = {
+      html,
+      summary: legs.length ? `${legs.length} leg${legs.length === 1 ? "" : "s"} · ${durationLabel(total)}` : "",
+    };
+  } catch {
+    state.days[dayKey] = { error: true };
   }
+  if (histState === state) paintHistory();
+}
+
+function paintHistory() {
+  if (!histState) return;
+  const el = $("histPanel");
+  const state = histState;
+  const keys = recentDayKeys(state.shown);
+  let rows = "";
+  for (const key of keys) {
+    const open = state.open === key;
+    const day = state.days[key];
+    let body = "";
+    if (open) {
+      if (!day || day.loading) body = `<div class="hint">Loading…</div>`;
+      else if (day.error)
+        body = `<div class="hint">History unavailable right now <button type="button" class="histretry" data-day="${key}">Try again</button></div>`;
+      else body = day.html || "";
+    }
+    const label = day?.summary ? `${dayLabel(key)} · ${day.summary}` : dayLabel(key);
+    rows += `<button type="button" class="histdaybtn" data-day="${key}">${label}</button>${open ? `<div class="histdaybody">${body}</div>` : ""}`;
+  }
+  const more = `<button type="button" class="histmore">Show earlier days</button>`;
   const links =
     '<div class="histlinks" style="margin-top:8px;font-size:12px">Trace playback: ' +
     [3, 2, 1, 0]
       .map((off) => {
-        const d = utcDay(off);
-        return `<a target="_blank" rel="noopener" href="${TRACE_HOSTS[0]}/?icao=${hex}&showTrace=${d.y}-${d.m}-${d.dd}">${off === 0 ? "today" : d.m + "/" + d.dd}</a>`;
+        const d = new Date(Date.now() - off * 86400000);
+        const y = d.getUTCFullYear();
+        const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+        const dd = String(d.getUTCDate()).padStart(2, "0");
+        return `<a target="_blank" rel="noopener" href="https://globe.adsb.lol/?icao=${state.hex}&showTrace=${y}-${m}-${dd}">${off === 0 ? "today" : m + "/" + dd}</a>`;
       })
-      .join("") +
+      .join(" · ") +
     "</div>";
-  if (days.every((d) => !d)) {
+  el.innerHTML = `<div class="card"><button class="histclose" type="button">Close</button>
+    <div class="bname">${esc(state.id)} · ${esc(state.reg)} · history</div>
+    ${rows}${more}
+    <div class="hint">From ADS-B. Missing signal can hide movement.</div>
+    ${state.hex ? links : ""}</div>`;
+  el.querySelector(".histclose")?.addEventListener("click", () => {
+    histState = null;
+    el.replaceChildren();
+  });
+  el.querySelectorAll<HTMLButtonElement>(".histdaybtn").forEach((btn) => {
+    btn.onclick = () => {
+      const key = btn.dataset.day || "";
+      state.open = state.open === key ? null : key;
+      if (state.open && shouldReloadDay(key, recentDayKeys(1)[0], !!state.days[key]?.html)) void loadHistoryDay(key);
+      else paintHistory();
+    };
+  });
+  el.querySelectorAll<HTMLButtonElement>(".histretry").forEach((btn) => {
+    btn.onclick = () => void loadHistoryDay(btn.dataset.day || "");
+  });
+  const moreBtn = el.querySelector<HTMLButtonElement>(".histmore");
+  if (moreBtn) moreBtn.onclick = () => {
+    state.shown += 7;
+    paintHistory();
+  };
+}
+
+async function showHistory(hex: string, id = "") {
+  const fl = F.find((f) => (hex && f.h === hex) || (!hex && f.id === id));
+  if (!fl) return;
+  if (!hex || !/^[0-9a-f]{6}$/.test(hex)) {
+    const el = $("histPanel");
     el.innerHTML = `<div class="card"><button class="histclose" type="button">Close</button>
-      <div class="bname">${fl.id} · ${fl.r} — history</div>
-      <div class="hint">No trace data reachable and this board has no recorded positions for this aircraft yet. Use the playback links below — they open each day’s track on the globe viewer.</div>${links}</div>`;
+      <div class="bname">${esc(fl.id)} · ${esc(fl.r)} · history</div>
+      <div class="hint">Can't be tracked: no hex code</div></div>`;
     el.querySelector(".histclose")?.addEventListener("click", () => el.replaceChildren());
     return;
   }
-  const legs = buildLegs(days);
-  let h = "",
-    lastDay = "";
-  if (!legs.length) h = '<div class="hint">No flight legs found in the last 4 days — aircraft appears to have stayed on the ground.</div>';
-  for (const L of legs) {
-    const dl = dayLbl(L.start.t);
-    if (dl !== lastDay) {
-      h += `<div class="histday">${dl}</div>`;
-      lastDay = dl;
-    }
-    const worked = legFireDwell(L);
-    h += `<div class="histleg">${hhmm(L.start.t)} – ${hhmm(L.end.t)} · <b>${histPlace(L.origin)}</b> → <b>${L.open ? "(still airborne / signal end)" : histPlace(L.end)}</b> · ${durStr(L.end.t - L.start.t)}${L.gap ? ' <span class="sub">(signal gap — leg may continue)</span>' : ""}
-      ${worked.map((w) => `<div class="wf">⟳ worked ${esc(w.n)} ≈ ${w.min} min</div>`).join("")}</div>`;
-  }
-  const miss = missing.length
-    ? `<div class="hint" style="margin-top:6px">No data for: ${missing.map((o) => (o === 0 ? "today" : utcDay(o).m + "/" + utcDay(o).dd)).join(", ")} (archive blocked/purged and this board wasn’t running).</div>`
-    : "";
-  const rb = fromBoard.length
-    ? `<div class="hint" style="margin-top:6px">From this board’s own recording (partial coverage): ${fromBoard.map((o) => (o === 0 ? "today" : utcDay(o).m + "/" + utcDay(o).dd)).join(", ")}.</div>`
-    : "";
-  el.innerHTML = `<div class="card"><button class="histclose" type="button">Close</button>
-    <div class="bname">${fl.id} · ${fl.r} — flight legs, last 4 days</div>
-    <div class="hint">Times local · “worked” = 8+ min inside 8 NM of a current WFIGS incident (overflights don’t count). Fires no longer in WFIGS won’t be named.</div>
-    ${h}${rb}${miss}${links}</div>`;
-  el.querySelector(".histclose")?.addEventListener("click", () => el.replaceChildren());
+  const today = recentDayKeys(1)[0];
+  histState = {
+    hex,
+    id: fl.id,
+    reg: fl.r,
+    shown: 7,
+    open: today,
+    days: {},
+    firstRecorded: null,
+    recordingStarted: null,
+    limits: histLimits(),
+  };
+  paintHistory();
+  $("histPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  await loadHistoryDay(today);
 }
 
 function setTacChips() {

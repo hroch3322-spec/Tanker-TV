@@ -3,6 +3,7 @@
  * public CORS relays, plus Vite (dev) or static dist (prod) on one port.
  */
 import { createHash, randomBytes } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import {
   appCookie,
   appPassword,
@@ -1154,17 +1155,64 @@ async function handleApi(req, res) {
     return true;
   }
   if (path === "/api/history") {
-    if (!appSignedIn(req) || !sessionApproved(req)) {
-      json(res, 401, { ok: false, error: "Editor locked, sign in again" });
+    if (!appSignedIn(req)) {
+      json(res, 401, { ok: false, error: "Sign in required" });
       return true;
     }
     const hex = (url.searchParams.get("hex") || "").toLowerCase();
     if (!/^[0-9a-f]{6}$/.test(hex)) {
-      json(res, 400, { ok: false, error: "hex (6 hex chars) required" });
+      json(res, 400, { ok: false, error: "Enter a 6-character aircraft hex." });
       return true;
     }
-    const points = recorder.readHistory(hex, url.searchParams.get("from"), url.searchParams.get("to"));
-    json(res, 200, { ok: true, hex, points });
+    const fromRaw = url.searchParams.get("from");
+    const toRaw = url.searchParams.get("to");
+    const parseWhen = (raw) => {
+      if (raw == null || raw === "") return null;
+      const ms = Number.isFinite(Number(raw)) ? Number(raw) : Date.parse(raw);
+      return Number.isFinite(ms) ? ms : NaN;
+    };
+    const fromMs = parseWhen(fromRaw);
+    const toMs = parseWhen(toRaw);
+    if (Number.isNaN(fromMs) || Number.isNaN(toMs)) {
+      json(res, 400, { ok: false, error: "Enter a real start and end time." });
+      return true;
+    }
+    if (fromMs == null || toMs == null) {
+      json(res, 400, { ok: false, error: "Enter a start time and an end time." });
+      return true;
+    }
+    if (fromMs > toMs) {
+      json(res, 400, { ok: false, error: "The start time is after the end time." });
+      return true;
+    }
+    const maxMs = recorder.displayLimits().historyMaxDays * 24 * 3600 * 1000;
+    if (toMs - fromMs > maxMs) {
+      json(res, 400, { ok: false, error: "Ask for 4 days or less." });
+      return true;
+    }
+    const points = recorder.readHistory(hex, fromMs, toMs);
+    const body = {
+      ok: true,
+      hex,
+      from: fromMs,
+      to: toMs,
+      firstRecorded: recorder.firstRecorded(hex),
+      recordingStarted: recorder.oldestDay(),
+      limits: recorder.displayLimits(),
+      points,
+    };
+    const accept = String(req.headers["accept-encoding"] || "");
+    if (accept.includes("gzip")) {
+      const packed = gzipSync(JSON.stringify(body));
+      res.writeHead(200, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Content-Encoding": "gzip",
+      });
+      res.end(packed);
+      return true;
+    }
+    json(res, 200, body);
     return true;
   }
   if (path === "/api/trace") {

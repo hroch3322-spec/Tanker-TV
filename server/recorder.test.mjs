@@ -110,8 +110,8 @@ describe("recorder off by default", () => {
 
   it("says off and makes no background feed request", async () => {
     let hits = 0;
-    const feed = createServer((_req, res) => {
-      hits += 1;
+    const feed = createServer((req, res) => {
+      if (req.headers["user-agent"] !== "cursor-port-probe") hits += 1;
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end('{"now":1,"ac":[]}');
     });
@@ -561,21 +561,9 @@ describe("recorder server", () => {
     const today = pacificDay(Date.now());
     writeFileSync(join(dataDir, "points", HEX, today + ".pts"), "2,39.5,-105,12000,,,,,,,\nHALF");
     const ctx = await boot({ dataDir });
-    const denied = await fetch(`http://127.0.0.1:${ctx.port}/api/history?hex=${HEX}`);
-    expect(denied.status).toBe(401);
-    expect(await denied.json()).toEqual({ ok: false, error: "Editor locked, sign in again" });
-
-    const login = await fetch(`http://127.0.0.1:${ctx.port}/api/editor-auth`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: FAKE_PASS }),
-    });
-    const token = (await login.json()).token;
     ctx.state.ac = [ac({ lat: 39.52 })];
     await waitFor(() => readPoints(dataDir).some((p) => p.lat === 39.52));
-    const ok = await fetch(`http://127.0.0.1:${ctx.port}/api/history?hex=${HEX}`, {
-      headers: { "X-Editor-Token": token },
-    });
+    const ok = await fetch(`http://127.0.0.1:${ctx.port}/api/history?hex=${HEX}&from=${Date.now() - 86400000}&to=${Date.now() + 1000}`);
     expect(ok.status).toBe(200);
     const body = await ok.json();
     expect(body.points.some((p) => p.lat === 39.52)).toBe(true);
