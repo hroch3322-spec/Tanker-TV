@@ -1,0 +1,194 @@
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { pacificDay } from "./recorder.mjs";
+
+const ROOT = new URL("..", import.meta.url).pathname;
+const HEX = "a5cd6c";
+
+describe("leg track api", () => {
+  let child = null;
+  let elev = null;
+  afterEach(async () => {
+    if (child && child.exitCode == null) {
+      child.kill("SIGTERM");
+      await new Promise((resolve) => child.once("exit", resolve));
+    }
+    child = null;
+    if (elev) await new Promise((resolve) => elev.close(resolve));
+    elev = null;
+  });
+
+  async function fakeElevation(handler) {
+    const hits = { n: 0 };
+    elev = createServer((req, res) => {
+      hits.n += 1;
+      let body = "";
+      req.on("data", (chunk) => {
+        body += chunk;
+      });
+      req.on("end", () => handler(body, res, hits));
+    });
+    const port = await new Promise((resolve) => elev.listen(0, "127.0.0.1", () => resolve(elev.address().port)));
+    return { hits, url: `http://127.0.0.1:${port}/elev` };
+  }
+
+  async function boot(dataDir, elevUrl) {
+    const port = 47000 + Math.floor(Math.random() * 1000);
+    child = spawn(process.execPath, ["server/index.mjs"], {
+      cwd: ROOT,
+      env: {
+        ...process.env,
+        ATV_PROD: "1",
+        ATV_RECORDER: "0",
+        ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
+        ATV_ELEVATION_URL: elevUrl,
+        PORT: String(port),
+        ATV_DATA_DIR: dataDir,
+      },
+      stdio: "ignore",
+    });
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      try {
+        if ((await fetch(`http://127.0.0.1:${port}/api/health`)).ok) return port;
+      } catch {}
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error("no start");
+  }
+
+  async function signIn(port) {
+    const login = await fetch(`http://127.0.0.1:${port}/api/app-auth`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: "fake-app-pass-do-not-use" }),
+    });
+    return (login.headers.get("set-cookie") || "").split(";")[0];
+  }
+
+  function writeLeg(dataDir, day, t) {
+    mkdirSync(join(dataDir, "points", HEX), { recursive: true });
+    const line = (at, lat, lon, alt, geom, gs) => `${at},${lat},${lon},${alt},${geom},${gs},90,,,,10,10,`;
+    writeFileSync(
+      join(dataDir, "points", HEX, day + ".pts"),
+      [
+        line(t, 38.81, -104.71, "ground", "", 0),
+        line(t + 30000, 38.811, -104.71, "ground", "", 12),
+        line(t + 60000, 38.812, -104.71, "ground", "", 14),
+        line(t + 90000, 38.81, -104.71, 7000, 7100, 140),
+        line(t + 10 * 60000, 37.2, -105.5, 12000, 12100, 180),
+        line(t + 20 * 60000, 35.04, -106.61, 6500, 6600, 130),
+        line(t + 21 * 60000, 35.04, -106.61, "ground", "", 10),
+        line(t + 22 * 60000, 35.041, -106.61, "ground", "", 8),
+      ].join("\n") + "\n",
+    );
+    return t + 90000;
+  }
+
+  it("returns a signed-in track and refuses bad requests", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-track-"));
+    const day = pacificDay(Date.now() - 2 * 86400000);
+    const t = Date.now() - 2 * 86400000;
+    const start = writeLeg(dataDir, day, t);
+    const fake = await fakeElevation((_body, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ samples: [{ locationId: 0, value: 1800 }] }));
+    });
+    const port = await boot(dataDir, fake.url);
+    const signedOut = await fetch(`http://127.0.0.1:${port}/api/leg-track?hex=${HEX}&start=${start}`);
+    expect(signedOut.status).toBe(401);
+    const cookie = await signIn(port);
+    const badHex = await fetch(`http://127.0.0.1:${port}/api/leg-track?hex=zzz&start=${start}`, { headers: { Cookie: cookie } });
+    expect(badHex.status).toBe(400);
+    const badTime = await fetch(`http://127.0.0.1:${port}/api/leg-track?hex=${HEX}&start=nope`, { headers: { Cookie: cookie } });
+    expect(badTime.status).toBe(400);
+    const missing = await fetch(`http://127.0.0.1:${port}/api/leg-track?hex=${HEX}&start=1`, { headers: { Cookie: cookie } });
+    expect(missing.status).toBe(404);
+    const legs = await fetch(`http://127.0.0.1:${port}/api/legs?hex=${HEX}&days=3&start=${day}`, { headers: { Cookie: cookie } }).then((r) => r.json());
+    const leg = legs.days.flatMap((row) => row.items).find((item) => item.kind === "leg");
+    const track = await fetch(`http://127.0.0.1:${port}/api/leg-track?hex=${HEX}&start=${leg.start}`, { headers: { Cookie: cookie } }).then((r) => r.json());
+    expect(track.ok).toBe(true);
+    expect(track.minutes).toBe(leg.minutes);
+    expect(track.points.some((point) => point.ground && point.gs >= 3)).toBe(true);
+    expect(track.points.filter((point) => point.ground).every((point) => point.heightFt == null)).toBe(true);
+  }, 20000);
+
+  it("looks up elevation once, shares work, and rebuilds a damaged file", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-track-"));
+    const day = pacificDay(Date.now() - 2 * 86400000);
+    const t = Date.now() - 2 * 86400000;
+    writeLeg(dataDir, day, t);
+    const fake = await fakeElevation((body, res) => {
+      const geom = JSON.parse(new URLSearchParams(body).get("geometry"));
+      const samples = geom.points.map((_, index) => ({ locationId: geom.points.length - 1 - index, value: 1500 + index })).reverse();
+      setTimeout(() => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ samples }));
+      }, 200);
+    });
+    const port = await boot(dataDir, fake.url);
+    const cookie = await signIn(port);
+    const legs = await fetch(`http://127.0.0.1:${port}/api/legs?hex=${HEX}&days=3&start=${day}`, { headers: { Cookie: cookie } }).then((r) => r.json());
+    const leg = legs.days.flatMap((row) => row.items).find((item) => item.kind === "leg");
+    const url = `http://127.0.0.1:${port}/api/leg-track?hex=${HEX}&start=${leg.start}`;
+    const [a, b] = await Promise.all([
+      fetch(url, { headers: { Cookie: cookie } }).then((r) => r.json()),
+      fetch(url, { headers: { Cookie: cookie } }).then((r) => r.json()),
+    ]);
+    expect(a.ok && b.ok).toBe(true);
+    expect(fake.hits.n).toBe(1);
+    const again = await fetch(url, { headers: { Cookie: cookie } }).then((r) => r.json());
+    expect(again.ok).toBe(true);
+    expect(fake.hits.n).toBe(1);
+    const cache = join(dataDir, "elevations", HEX, leg.start + ".json");
+    writeFileSync(cache, "{bad");
+    const rebuilt = await fetch(url, { headers: { Cookie: cookie } }).then((r) => r.json());
+    expect(rebuilt.ok).toBe(true);
+    expect(fake.hits.n).toBe(2);
+    expect(JSON.parse(readFileSync(cache, "utf8")).points).toBeTruthy();
+  }, 20000);
+
+  it("still returns the track when elevation is missing, failed, or slow, and does not save the failure", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-track-"));
+    const day = pacificDay(Date.now() - 2 * 86400000);
+    const t = Date.now() - 2 * 86400000;
+    writeLeg(dataDir, day, t);
+    let mode = "nodata";
+    const fake = await fakeElevation((_body, res) => {
+      if (mode === "error") {
+        res.writeHead(500);
+        res.end("no");
+        return;
+      }
+      if (mode === "slow") {
+        setTimeout(() => {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ samples: [] }));
+        }, 16000);
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ samples: [{ locationId: 1, value: "NoData" }, { locationId: 0, value: 1600 }] }));
+    });
+    const port = await boot(dataDir, fake.url);
+    const cookie = await signIn(port);
+    const legs = await fetch(`http://127.0.0.1:${port}/api/legs?hex=${HEX}&days=3&start=${day}`, { headers: { Cookie: cookie } }).then((r) => r.json());
+    const leg = legs.days.flatMap((row) => row.items).find((item) => item.kind === "leg");
+    const url = `http://127.0.0.1:${port}/api/leg-track?hex=${HEX}&start=${leg.start}`;
+    const nodata = await fetch(url, { headers: { Cookie: cookie } }).then((r) => r.json());
+    expect(nodata.ok).toBe(true);
+    expect(nodata.heightsUnavailable).toBe(true);
+    mode = "error";
+    const failed = await fetch(url, { headers: { Cookie: cookie } }).then((r) => r.json());
+    expect(failed.ok).toBe(true);
+    expect(failed.points.length).toBeGreaterThan(0);
+    mode = "slow";
+    const slow = await fetch(url, { headers: { Cookie: cookie } }).then((r) => r.json());
+    expect(slow.ok).toBe(true);
+    expect(slow.heightsUnavailable).toBe(true);
+  }, 25000);
+});

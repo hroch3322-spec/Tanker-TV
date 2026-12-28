@@ -5,6 +5,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { buildDayItems, rulesVersion } from "./legs.mjs";
+import { legTrack } from "./leg-track.mjs";
+import { dropOldElevations } from "./elevation.mjs";
 import { loadRecorderSettings } from "./recorder.mjs";
 import {
   appCookie,
@@ -1352,6 +1354,30 @@ async function handleApi(req, res) {
       recordingStarted: recorder.oldestDay(),
       rulesVersion: version,
     });
+    return true;
+  }
+  if (path === "/api/leg-track") {
+    if (!appSignedIn(req)) {
+      json(res, 401, { ok: false, error: "Sign in required" });
+      return true;
+    }
+    const hex = (url.searchParams.get("hex") || "").toLowerCase();
+    if (!/^[0-9a-f]{6}$/.test(hex)) {
+      json(res, 400, { ok: false, error: "Enter a 6-character aircraft hex." });
+      return true;
+    }
+    const today = url.searchParams.get("today") === "1";
+    const startRaw = url.searchParams.get("start") || "";
+    const start = Number(startRaw);
+    if (!today && (!startRaw || !Number.isFinite(start))) {
+      json(res, 400, { ok: false, error: "Enter a start time." });
+      return true;
+    }
+    const settings = loadRecorderSettings();
+    const result = await legTrack({ recorder, dataDir: dataDir(), hex, start, today, settings, now: nowMs() });
+    const cutoff = shiftDay(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Denver", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(nowMs())), -settings.retainDays);
+    dropOldElevations(dataDir(), cutoff);
+    json(res, result.status, result.body);
     return true;
   }
   if (path === "/api/trace") {
