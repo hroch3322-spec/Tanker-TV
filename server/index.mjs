@@ -20,7 +20,7 @@ import {
   wantsSecure,
 } from "./app-lock.mjs";
 import { createServer } from "node:http";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { detailFile, faaPageFile, notamIdFromKey, parseTfrXml } from "./tfr.mjs";
@@ -82,17 +82,28 @@ function legCachePath(hex, day) {
   return join(dataDir(), "legs", hex, day + ".json");
 }
 
+function realDay(day) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const [year, month, date] = day.split("-").map(Number);
+  const utc = new Date(Date.UTC(year, month - 1, date));
+  return utc.getUTCFullYear() === year && utc.getUTCMonth() === month - 1 && utc.getUTCDate() === date;
+}
+
 function legsForDay(hex, day, today, version, settings) {
   const from = Date.parse(day + "T00:00:00-07:00") - 86400000;
   const to = Date.parse(day + "T00:00:00-07:00") + 2 * 86400000;
-  const points = recorder.readHistory(hex, from, to);
-  const lastPointT = points.length ? points[points.length - 1].t : 0;
+  const windowPoints = recorder.readHistory(hex, from, to);
+  const earlier = recorder.lastPointBefore(hex, from);
+  const points = earlier && !windowPoints.some((point) => point.t === earlier.t) ? [earlier, ...windowPoints] : windowPoints;
+  const lastPointT = windowPoints.length ? windowPoints[windowPoints.length - 1].t : 0;
+  const pointCount = windowPoints.length;
+  const anchorT = earlier ? earlier.t : 0;
   const cache = legCachePath(hex, day);
   if (day !== today && existsSync(cache)) {
     try {
       const saved = JSON.parse(readFileSync(cache, "utf8"));
-      if (saved && saved.rulesVersion === version && saved.lastPointT === lastPointT && Array.isArray(saved.items)) {
-        return summarizeDay(day, saved.items, points, hex);
+      if (saved && saved.rulesVersion === version && saved.lastPointT === lastPointT && saved.pointCount === pointCount && saved.anchorT === anchorT && Array.isArray(saved.items)) {
+        return summarizeDay(day, saved.items, windowPoints, hex, settings);
       }
     } catch {
       // Damaged saved result is rebuilt.
@@ -100,13 +111,26 @@ function legsForDay(hex, day, today, version, settings) {
   }
   const items = buildDayItems(points, settings).filter((item) => item.day === day);
   if (day !== today) {
-    mkdirSync(join(dataDir(), "legs", hex), { recursive: true });
-    writeFileSync(cache, JSON.stringify({ rulesVersion: version, lastPointT, items }));
+    try {
+      mkdirSync(join(dataDir(), "legs", hex), { recursive: true });
+      const tmp = cache + ".tmp";
+      writeFileSync(tmp, JSON.stringify({ rulesVersion: version, lastPointT, pointCount, anchorT, items }));
+      renameSync(tmp, cache);
+    } catch {
+      // A full disk still shows the history.
+    }
   }
-  return summarizeDay(day, items, points, hex);
+  return summarizeDay(day, items, windowPoints, hex, settings);
 }
 
-function summarizeDay(day, items, points, hex) {
+function summarizeDay(day, items, points, hex, settings) {
+  const lastT = points.length ? points[points.length - 1].t : 0;
+  const shown = items.map((item) => {
+    if (item.kind !== "leg" || !item.open) return item;
+    const recent = lastT && nowMs() - lastT < (settings.airborneNowMs || 600000);
+    return { ...item, to: recent ? "airborne now" : "signal lost" };
+  });
+  items = shown;
   const legs = items.filter((item) => item.kind === "leg" || item.kind === "unseen");
   const ground = items.filter((item) => item.kind === "ground");
   const possible = items.filter((item) => item.kind === "possible");
@@ -1307,7 +1331,7 @@ async function handleApi(req, res) {
       return true;
     }
     const start = url.searchParams.get("start") || new Intl.DateTimeFormat("en-CA", { timeZone: "America/Denver", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) {
+    if (!realDay(start)) {
       json(res, 400, { ok: false, error: "Enter a start date." });
       return true;
     }

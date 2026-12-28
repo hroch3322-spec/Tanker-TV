@@ -87,6 +87,7 @@ import { advanceDwell, positionAgeWithSnapshot, positionIsNewer, positionTimeMs 
 import { selfTest } from "./lib/selftest";
 import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
+import { daySummary as historyDaySummary, histItemLine } from "./lib/historyView";
 import { HOUSE_CLOSED, HOUSE_OPEN, baseHouseColor, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "./lib/mapdates";
 import { cleanDaysOff, daysOffOutsideMap, daysOffToSave, likelyOldDaysOffDamage, patternDaysOff, sameDaysOff } from "./lib/daysOff";
 import { cruiseTas, typicalCruiseKt } from "./lib/cruise";
@@ -3388,24 +3389,13 @@ function minuteLabel(mins: number) {
   return h ? h + "h" + String(m).padStart(2, "0") : m + " min";
 }
 
-function daySummary(day: { legs?: number; groundMoves?: number; minutes?: number }) {
-  const bits: string[] = [];
-  if (day.legs) bits.push(day.legs + (day.legs === 1 ? " leg" : " legs"));
-  if (day.groundMoves) bits.push(day.groundMoves + (day.groundMoves === 1 ? " ground move" : " ground moves"));
-  let text = bits.join(", ");
-  if (day.minutes) text += (text ? " · " : "") + minuteLabel(day.minutes);
-  return text;
+function daySummary(day: { legs?: number; groundMoves?: number; possibleMoves?: number; minutes?: number }) {
+  return historyDaySummary(day);
 }
 
 function itemHtml(item: Record<string, unknown>, showAll: boolean) {
-  if (item.kind === "leg") {
-    const aboutStart = item.aboutStart ? "about " : "";
-    const aboutEnd = item.aboutEnd ? "about " : "";
-    const mark = item.landingNotSeen ? " · landing not seen" : item.gap ? " · signal gap" : "";
-    return `<div class="histleg">${aboutStart}${esc(String(item.startClock))} to ${aboutEnd}${esc(String(item.endClock))} ${esc(String(item.zoneShort))} · ${esc(String(item.from))} to ${esc(String(item.to))} · ${minuteLabel(Number(item.minutes) || 0)}${mark}</div>`;
-  }
-  if (item.kind === "unseen") {
-    return `<div class="histleg">Leg not seen · ${esc(String(item.from))} to ${esc(String(item.to))} · between ${esc(String(item.startClock))} and ${esc(String(item.endClock))} ${esc(String(item.zoneShort))}</div>`;
+  if (item.kind === "leg" || item.kind === "unseen") {
+    return `<div class="histleg">${esc(histItemLine(item))}</div>`;
   }
   if (item.kind === "ground" && item.unknownTime) {
     return `<div class="histmove">Ground move · ${esc(String(item.place))} · exact time unknown (between ${esc(String(item.startClock))} and ${esc(String(item.endClock))} ${esc(String(item.zoneShort))})</div>`;

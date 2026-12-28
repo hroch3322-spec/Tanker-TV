@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildDayItems } from "./legs.mjs";
+import { buildDayItems, zoneForPoint } from "./legs.mjs";
+import { BASE_TZ } from "../src/lib/tz-shared.mjs";
 import { loadRecorderSettings } from "./recorder.mjs";
 import bases from "../src/data/bases.json";
 
@@ -114,7 +115,8 @@ describe("server legs", () => {
       p(t + 16 * 60000, cos.la + 0.02, cos.lo, 2500),
       p(t + 18 * 60000, cos.la, cos.lo, "ground"),
     ], settings);
-    expect(reload.filter((i) => i.kind === "leg" && i.landingNotSeen).length).toBe(2);
+    expect(reload.filter((i) => i.kind === "leg" && i.landingNotSeen).length).toBe(1);
+    expect(reload.filter((i) => i.kind === "leg" && i.takeoffNotSeen).length).toBe(1);
     const cruise = buildDayItems([
       p(t, cos.la, cos.lo, "ground"),
       p(t + 60000, cos.la, cos.lo, 12000),
@@ -206,6 +208,71 @@ describe("server legs", () => {
     expect(moves[0].aboutStart).toBe(true);
     expect(moves[0].feet).toBeLessThan(700);
     expect(moves[0].feet).toBeGreaterThan(300);
+  });
+
+  it("keeps parked drift from becoming a normal ground move", () => {
+    const wobble = (hours, stepMs, feet, nac) => {
+      const t = Date.parse("2026-12-28T08:00:00Z");
+      const pts = [];
+      const n = Math.round((hours * 3600000) / stepMs);
+      for (let i = 0; i <= n; i++) {
+        const sign = i % 2 ? 1 : -1;
+        pts.push(p(t + i * stepMs, cos.la + (sign * feet) / 364000, cos.lo, "ground", { gs: 0, nac_p: nac, nic: 8, rc: 1 }));
+      }
+      return buildDayItems(pts, settings);
+    };
+    for (const items of [wobble(24, 5 * 60000, 150, 7), wobble(6, 20000, 120, 7), wobble(6, 20000, 30, 10)]) {
+      expect(items.filter((item) => item.kind === "ground")).toHaveLength(0);
+      const possible = items.filter((item) => item.kind === "possible");
+      expect(possible.length).toBeLessThanOrEqual(1);
+      if (possible[0]) expect(possible[0].feet).toBeLessThan(400);
+    }
+    const t = Date.parse("2026-12-28T18:00:00Z");
+    const beforeAfter = buildDayItems([
+      p(t, cos.la, cos.lo, "ground", { gs: 0, nac_p: 10, rc: 1 }),
+      p(t + 60000, cos.la + 200 / 364000, cos.lo, "ground", { gs: 0, nac_p: 10, rc: 1 }),
+    ], settings);
+    expect(beforeAfter.some((item) => item.kind === "ground")).toBe(true);
+  });
+
+  it("uses the shared base time zone for every base", () => {
+    for (const base of bases) {
+      expect(zoneForPoint(base.la, base.lo), base.c).toBe(BASE_TZ[base.c]);
+    }
+    expect(zoneForPoint(bases.find((b) => b.c === "BOI").la, bases.find((b) => b.c === "BOI").lo)).toBe("America/Boise");
+    expect(zoneForPoint(bases.find((b) => b.c === "MSO").la, bases.find((b) => b.c === "MSO").lo)).toBe("America/Denver");
+  });
+
+  it("names the base when a landing and the next takeoff were not seen", () => {
+    const t = Date.parse("2026-07-15T15:30:00Z");
+    const items = buildDayItems([
+      p(t, cos.la, cos.lo, "ground"),
+      p(t + 60000, cos.la, cos.lo, 3000),
+      p(t + 120000, cos.la + 0.01, cos.lo, 5000),
+      p(t + 180000, cos.la + 0.02, cos.lo, cos.el + 800),
+      p(t + 15 * 60000, cos.la + 0.03, cos.lo, 6000),
+      p(t + 16 * 60000, cos.la + 0.02, cos.lo, 2500),
+      p(t + 18 * 60000, cos.la, cos.lo, "ground"),
+    ], settings);
+    const legs = items.filter((item) => item.kind === "leg");
+    expect(legs).toHaveLength(2);
+    expect(legs[0].from).toBe("COS");
+    expect(legs[0].to).toBe("COS");
+    expect(legs[0].landingNotSeen).toBe(true);
+    expect(legs[1].from).toBe("COS");
+    expect(legs[1].to).toBe("COS");
+    expect(legs[1].takeoffNotSeen).toBe(true);
+  });
+
+  it("does not store airborne now on an open leg", () => {
+    const t = Date.now() - 60000;
+    const items = buildDayItems([
+      p(t - 120000, cos.la, cos.lo, "ground"),
+      p(t, cos.la, cos.lo, 4000),
+    ], settings);
+    const leg = items.find((item) => item.kind === "leg");
+    expect(leg.to).toBe("signal lost");
+    expect(leg.open).toBe(true);
   });
 
   it("reads old points that have no squawk", () => {

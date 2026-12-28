@@ -3,7 +3,9 @@ import {
   buildHistoryLegs,
   dayTotalMs,
   durationLabel,
+  daySummary,
   emptyDayMessage,
+  histItemLine,
   legLine,
   localDayKey,
   placeName,
@@ -91,6 +93,16 @@ describe("history screen legs", () => {
     expect(emptyDayMessage({ dayKey: "2026-12-01", firstRecorded: Date.parse("2026-12-20T18:00:00Z"), recordingStarted: "2026-12-20", pointsThatDay: 0 })).toBe("Not recorded yet");
     expect(emptyDayMessage({ dayKey: "2026-12-28", firstRecorded: Date.parse("2026-12-20T18:00:00Z"), recordingStarted: "2026-12-20", pointsThatDay: 0 })).toBe("No signal that day");
     expect(emptyDayMessage({ dayKey: "2026-12-28", firstRecorded: Date.parse("2026-12-20T18:00:00Z"), recordingStarted: "2026-12-20", pointsThatDay: 4 })).toBe("No movement recorded");
+  });
+
+  it("names a day that has only possible moves", () => {
+    expect(daySummary({ legs: 0, groundMoves: 0, possibleMoves: 2, minutes: 0 })).toBe("2 possible moves");
+  });
+
+  it("names the base on a reload", () => {
+    expect(histItemLine({ kind: "leg", startClock: "9:30 AM", endClock: "9:50 AM", zoneShort: "MDT", from: "COS", to: "COS", minutes: 20, landingNotSeen: true, aboutEnd: true })).toBe("9:30 AM to about 9:50 AM MDT · COS to COS · 20 min · landing not seen");
+    expect(histItemLine({ kind: "leg", startClock: "10:10 AM", endClock: "10:30 AM", zoneShort: "MDT", from: "COS", to: "COS", minutes: 20, takeoffNotSeen: true, aboutStart: true })).toBe("about 10:10 AM to 10:30 AM MDT · COS to COS · 20 min · takeoff not seen");
+    expect(histItemLine({ kind: "unseen", from: "COS", to: "ABQ", startClock: "Wed, Dec 23 2:12 PM", endClock: "Sun, Dec 27 2:12 PM", zoneShort: "MST" })).toBe("Leg not seen · COS to ABQ · between Wed, Dec 23 2:12 PM and Sun, Dec 27 2:12 PM MST");
   });
 
   it("uses an old far ground point only when the takeoff is possible", () => {
