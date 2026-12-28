@@ -90,7 +90,7 @@ describe("history screen legs", () => {
     expect(emptyDayMessage({ dayKey: "2026-12-28", firstRecorded: null, recordingStarted: null, pointsThatDay: 0 })).toBe("Not recorded yet");
     expect(emptyDayMessage({ dayKey: "2026-12-01", firstRecorded: Date.parse("2026-12-20T18:00:00Z"), recordingStarted: "2026-12-20", pointsThatDay: 0 })).toBe("Not recorded yet");
     expect(emptyDayMessage({ dayKey: "2026-12-28", firstRecorded: Date.parse("2026-12-20T18:00:00Z"), recordingStarted: "2026-12-20", pointsThatDay: 0 })).toBe("No signal that day");
-    expect(emptyDayMessage({ dayKey: "2026-12-28", firstRecorded: Date.parse("2026-12-20T18:00:00Z"), recordingStarted: "2026-12-20", pointsThatDay: 4 })).toBe("No legs recorded");
+    expect(emptyDayMessage({ dayKey: "2026-12-28", firstRecorded: Date.parse("2026-12-20T18:00:00Z"), recordingStarted: "2026-12-20", pointsThatDay: 4 })).toBe("No movement recorded");
   });
 
   it("uses an old far ground point only when the takeoff is possible", () => {

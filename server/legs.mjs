@@ -1,0 +1,377 @@
+/**
+ * Leg and ground-move rules. The page displays these results and does not recompute them.
+ */
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const BASES = JSON.parse(readFileSync(join(ROOT, "src/data/bases.json"), "utf8"));
+const AIRPORTS = JSON.parse(readFileSync(join(ROOT, "src/data/airports.json"), "utf8"));
+
+const NACP_M = [18520, 18520, 7408, 3704, 1852, 926, 555.6, 185.2, 92.6, 30, 10, 3];
+const NIC_M = [37040, 37040, 14816, 7408, 3704, 1852, 1111.2, 370.4, 185.2, 75, 25, 7.5];
+
+function rad(d) {
+  return (d * Math.PI) / 180;
+}
+function distNM(a1, o1, a2, o2) {
+  const p1 = rad(a1);
+  const p2 = rad(a2);
+  const h = Math.sin(rad(a2 - a1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(rad(o2 - o1) / 2) ** 2;
+  return 2 * 3440.065 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+function distFt(a, b, feetPerNm) {
+  return distNM(a.lat, a.lon, b.lat, b.lon) * feetPerNm;
+}
+function bearing(a, b) {
+  const y = Math.sin(rad(b.lon - a.lon)) * Math.cos(rad(b.lat));
+  const x = Math.cos(rad(a.lat)) * Math.sin(rad(b.lat)) - Math.sin(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.cos(rad(b.lon - a.lon));
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+function angDiff(a, b) {
+  const d = Math.abs(a - b) % 360;
+  return d > 180 ? 360 - d : d;
+}
+function nearest(lat, lon, rows) {
+  let best = null;
+  for (const row of rows) {
+    const d = distNM(lat, lon, row.la, row.lo);
+    if (!best || d < best.d) best = { item: row, d };
+  }
+  return best;
+}
+function tzFor(lat, lon) {
+  if (lat >= 51 && lon <= -130) return lon <= -141 ? "America/Anchorage" : "America/Juneau";
+  if (lat >= 31.33 && lat <= 37 && lon <= -109.05 && lon >= -114.82) return "America/Phoenix";
+  if (lon <= -114) return "America/Los_Angeles";
+  if (lon <= -102) return "America/Denver";
+  if (lon <= -87) return "America/Chicago";
+  return "America/New_York";
+}
+function dayKey(ms, zone) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+}
+function clockParts(ms, zone) {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(ms));
+  const hour = Number(parts.find((p) => p.type === "hour")?.value);
+  const minute = Number(parts.find((p) => p.type === "minute")?.value);
+  return { hour, minute, text: new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(new Date(ms)) };
+}
+function zoneShort(ms, zone) {
+  return new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "short", hour: "numeric" })
+    .formatToParts(new Date(ms))
+    .find((p) => p.type === "timeZoneName")?.value || zone;
+}
+function clockMinutes(start, end, zone) {
+  const a = clockParts(start, zone);
+  const b = clockParts(end, zone);
+  let mins = b.hour * 60 + b.minute - (a.hour * 60 + a.minute);
+  if (mins < 0) mins += 24 * 60;
+  return mins;
+}
+
+function placeName(point, settings) {
+  if (!point) return "already airborne";
+  const base = nearest(point.lat, point.lon, BASES);
+  if (base && base.d <= settings.baseNearNm) return base.item.c;
+  const airport = nearest(point.lat, point.lon, AIRPORTS);
+  if (airport && airport.d <= settings.airportNearNm) return airport.item.c;
+  if (airport) return "near " + airport.item.c;
+  return "near " + point.lat.toFixed(2) + ", " + point.lon.toFixed(2);
+}
+function fieldOf(point, settings) {
+  const base = nearest(point.lat, point.lon, BASES);
+  if (base && base.d <= settings.parkNearNm) return { kind: "base", code: base.item.c, base: base.item, d: base.d };
+  const airport = nearest(point.lat, point.lon, AIRPORTS);
+  if (airport && airport.d <= settings.parkNearNm) return { kind: "airport", code: airport.item.c, d: airport.d };
+  return null;
+}
+function errorFt(point, settings) {
+  if (point.rc != null && Number.isFinite(Number(point.rc))) return Number(point.rc) * 3.28084;
+  if (point.nac_p != null && NACP_M[point.nac_p] != null) return NACP_M[point.nac_p] * 3.28084;
+  if (point.nic != null && NIC_M[point.nic] != null) return NIC_M[point.nic] * 3.28084;
+  return null;
+}
+
+function groundFlags(points, settings) {
+  const ground = points.map((p) => p.alt_baro === "ground");
+  let i = 0;
+  while (i < points.length) {
+    const slow = (p) => typeof p.gs === "number" && p.gs < settings.parkMaxKt && fieldOf(p, settings);
+    if (!slow(points[i])) {
+      i += 1;
+      continue;
+    }
+    let j = i;
+    while (j + 1 < points.length && slow(points[j + 1])) j += 1;
+    if (points[j].t - points[i].t >= settings.parkMinMs) {
+      for (let k = i; k <= j; k++) ground[k] = true;
+    }
+    i = j + 1;
+  }
+  return ground;
+}
+
+function usableOrigin(lastGnd, firstAir, settings) {
+  if (!lastGnd) return null;
+  const dist = distNM(lastGnd.lat, lastGnd.lon, firstAir.lat, firstAir.lon);
+  if (dist <= settings.takeoffNearNm) return lastGnd;
+  const gap = firstAir.t - lastGnd.t;
+  const possible = dist <= settings.takeoffMaxKt * (Math.max(0, gap) / 3600000);
+  if (gap <= settings.legGapMs && possible) return lastGnd;
+  return null;
+}
+
+function stillFor(points, i, ms, settings) {
+  const start = points[i];
+  let j = i;
+  while (j + 1 < points.length && distFt(start, points[j + 1], settings.feetPerNm) < settings.possibleMoveFt) j += 1;
+  return points[j].t - start.t >= ms;
+}
+
+export function buildDayItems(points, settings) {
+  const pts = points.filter((p) => p && Number.isFinite(p.t) && p.lat != null && p.lon != null).slice().sort((a, b) => a.t - b.t || a.lat - b.lat);
+  const ground = groundFlags(pts, settings);
+  const legs = [];
+  let cur = null;
+  let lastGnd = null;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    if (cur && p.t - cur.last.t >= settings.unseenLandGapMs) {
+      const base = nearest(cur.last.lat, cur.last.lon, BASES);
+      const next = pts[i];
+      const low = base && base.item.el != null && typeof cur.last.alt_baro === "number" && cur.last.alt_baro - base.item.el < settings.unseenLandAboveFt;
+      const near = base && base.d <= settings.unseenLandNearNm;
+      const back = base && distNM(next.lat, next.lon, base.item.la, base.item.lo) <= settings.unseenLandNextNm;
+      const gap = p.t - cur.last.t;
+      if (near && low && back && gap >= settings.unseenLandGapMs && gap <= settings.legGapMs) {
+        cur.end = cur.last;
+        cur.landingNotSeen = true;
+        cur.aboutEnd = true;
+        legs.push(cur);
+        cur = { start: next, origin: null, pts: [next], last: next, end: next, landingNotSeen: true, aboutStart: true, unseenOrigin: true };
+        continue;
+      }
+    }
+    if (cur && p.t - cur.last.t > settings.legGapMs) {
+      cur.end = cur.last;
+      cur.gap = true;
+      legs.push(cur);
+      cur = null;
+    }
+    if (!cur) {
+      if (!ground[i]) cur = { start: p, origin: usableOrigin(lastGnd, p, settings), pts: [p], last: p, end: p };
+    } else {
+      cur.pts.push(p);
+      cur.last = p;
+      if (ground[i]) {
+        cur.end = p;
+        cur.landed = true;
+        legs.push(cur);
+        cur = null;
+      }
+    }
+    if (ground[i]) lastGnd = p;
+  }
+  if (cur) {
+    cur.end = cur.last;
+    cur.open = true;
+    legs.push(cur);
+  }
+
+  const items = [];
+  for (const leg of legs) {
+    const zonePoint = leg.origin || leg.start;
+    const zone = tzFor(zonePoint.lat, zonePoint.lon);
+    const from = leg.unseenOrigin || !leg.origin ? "already airborne" : placeName(leg.origin, settings);
+    let to = "signal lost";
+    if (leg.landed) to = placeName(leg.end, settings);
+    else if (leg.open) to = "airborne now";
+    items.push({
+      kind: "leg",
+      t: leg.start.t,
+      day: dayKey(leg.start.t, zone),
+      start: leg.start.t,
+      end: leg.end.t,
+      zone,
+      zoneShort: zoneShort(leg.start.t, zone),
+      startClock: clockParts(leg.start.t, zone).text,
+      endClock: clockParts(leg.end.t, zone).text,
+      minutes: clockMinutes(leg.start.t, leg.end.t, zone),
+      from,
+      to,
+      landingNotSeen: !!leg.landingNotSeen,
+      aboutStart: !!leg.aboutStart,
+      aboutEnd: !!leg.aboutEnd,
+      gap: !!leg.gap,
+      countTime: true,
+    });
+  }
+
+  // Unseen legs: parked at one field, next parked at another, with no airborne point between.
+  for (let i = 0; i < pts.length - 1; i++) {
+    if (!ground[i]) continue;
+    let j = i + 1;
+    let sawAir = false;
+    while (j < pts.length && !ground[j]) {
+      sawAir = true;
+      j += 1;
+    }
+    if (sawAir || j >= pts.length || !ground[j]) continue;
+    const a = fieldOf(pts[i], settings);
+    const b = fieldOf(pts[j], settings);
+    if (a && b && a.code !== b.code) {
+      const zone = tzFor(pts[i].lat, pts[i].lon);
+      items.push({
+        kind: "unseen",
+        t: pts[i].t,
+        day: dayKey(pts[i].t, zone),
+        from: a.code,
+        to: b.code,
+        zoneShort: zoneShort(pts[i].t, zone),
+        startClock: clockParts(pts[i].t, zone).text,
+        endClock: clockParts(pts[j].t, zone).text,
+        countTime: false,
+      });
+    }
+    i = j - 1;
+  }
+
+  // Ground stretches that are not taxi attached to a leg.
+  const taxi = new Set();
+  for (const leg of legs) {
+    const startIdx = pts.findIndex((p) => p.t === leg.start.t && p.lat === leg.start.lat);
+    const endIdx = pts.findIndex((p) => p.t === leg.end.t && p.lat === leg.end.lat);
+    if (startIdx > 0) {
+      let k = startIdx - 1;
+      while (k >= 0 && ground[k]) {
+        if (k < startIdx - 1 && stillFor(pts, k, settings.taxiSitMs, settings)) break;
+        taxi.add(k);
+        k -= 1;
+      }
+    }
+    if (leg.landed && endIdx >= 0) {
+      let k = endIdx + 1;
+      let stillSince = pts[endIdx].t;
+      let anchor = pts[endIdx];
+      let still = true;
+      while (k < pts.length && ground[k]) {
+        const moved = distFt(anchor, pts[k], settings.feetPerNm) >= settings.possibleMoveFt;
+        if (moved && still && pts[k].t - stillSince >= settings.taxiSitMs) break;
+        if (!moved) {
+          if (!still) stillSince = pts[k].t;
+          still = true;
+        } else {
+          still = false;
+          anchor = pts[k];
+        }
+        taxi.add(k);
+        k += 1;
+      }
+    }
+  }
+
+  let i = 0;
+  while (i < pts.length) {
+    if (!ground[i] || taxi.has(i)) {
+      i += 1;
+      continue;
+    }
+    let j = i;
+    while (j + 1 < pts.length && ground[j + 1] && !taxi.has(j + 1)) j += 1;
+    addGroundMoves(items, pts.slice(i, j + 1), settings);
+    i = j + 1;
+  }
+
+  items.sort((a, b) => a.t - b.t || String(a.kind).localeCompare(b.kind));
+  return items;
+}
+
+function pathFt(points, settings) {
+  let total = 0;
+  for (let i = 1; i < points.length; i++) total += distFt(points[i - 1], points[i], settings.feetPerNm);
+  return total;
+}
+
+function sameWayRun(points, settings) {
+  let run = 1;
+  for (let i = 2; i < points.length; i++) {
+    const fast = (points[i].gs || 0) >= settings.moveSpeedKt && (points[i - 1].gs || 0) >= settings.moveSpeedKt;
+    const same = angDiff(bearing(points[i - 2], points[i - 1]), bearing(points[i - 1], points[i])) <= settings.sameWayDeg;
+    if (fast && same) run += 1;
+    else run = 1;
+    if (run >= 3) return true;
+  }
+  return false;
+}
+
+function addGroundMoves(items, stretch, settings) {
+  if (stretch.length < 2) return;
+  // Split on 2 minutes still.
+  let start = 0;
+  for (let i = 1; i <= stretch.length; i++) {
+    const ended = i === stretch.length || (i > start && stretch[i].t - stretch[i - 1].t >= settings.groundStillMs && distFt(stretch[i - 1], stretch[i], settings.feetPerNm) < settings.possibleMoveFt);
+    if (!ended) continue;
+    const piece = stretch.slice(start, i);
+    start = i;
+    if (piece.length < 2) continue;
+    emitMove(items, piece, settings);
+  }
+  // Signal-gap move: first and last parked apart.
+  const first = stretch[0];
+  const last = stretch[stretch.length - 1];
+  for (let i = 1; i < stretch.length; i++) {
+    if (stretch[i].t - stretch[i - 1].t < settings.groundStillMs) continue;
+    const moved = distFt(stretch[i - 1], stretch[i], settings.feetPerNm);
+    if (moved < settings.possibleMoveFt) continue;
+    const a = fieldOf(stretch[i - 1], settings);
+    const b = fieldOf(stretch[i], settings);
+    if (!a || !b || a.code !== b.code) continue;
+    const zone = tzFor(stretch[i - 1].lat, stretch[i - 1].lon);
+    items.push({
+      kind: moved >= settings.signalMoveFt ? "ground" : "possible",
+      t: stretch[i - 1].t,
+      day: dayKey(stretch[i - 1].t, zone),
+      place: a.code,
+      feet: Math.round(moved),
+      unknownTime: true,
+      zoneShort: zoneShort(stretch[i - 1].t, zone),
+      startClock: clockParts(stretch[i - 1].t, zone).text,
+      endClock: clockParts(stretch[i].t, zone).text,
+    });
+  }
+  void first;
+  void last;
+}
+
+function emitMove(items, piece, settings) {
+  const feet = pathFt(piece, settings);
+  const span = distFt(piece[0], piece[piece.length - 1], settings.feetPerNm);
+  if (feet < settings.possibleMoveFt && span < settings.possibleMoveFt) return;
+  const err = Math.max(errorFt(piece[0], settings) || 0, errorFt(piece[piece.length - 1], settings) || 0);
+  const hasAcc = piece.some((p) => errorFt(p, settings) != null);
+  let possible = feet < settings.groundMoveMinFt || !hasAcc || feet < err;
+  if (sameWayRun(piece, settings) && feet >= settings.groundMoveMinFt) possible = false;
+  // A parked stretch of drift becomes at most one possible move.
+  if (possible && span < settings.groundMoveMinFt && !sameWayRun(piece, settings)) possible = true;
+  if (feet < settings.possibleMoveFt) return;
+  const zone = tzFor(piece[0].lat, piece[0].lon);
+  const field = fieldOf(piece[0], settings);
+  items.push({
+    kind: possible ? "possible" : "ground",
+    t: piece[0].t,
+    day: dayKey(piece[0].t, zone),
+    place: field ? field.code : placeName(piece[0], settings),
+    feet: Math.round(Math.max(feet, span)),
+    zoneShort: zoneShort(piece[0].t, zone),
+    startClock: clockParts(piece[0].t, zone).text,
+    endClock: clockParts(piece[piece.length - 1].t, zone).text,
+    start: piece[0].t,
+    end: piece[piece.length - 1].t,
+  });
+}
+
+export function rulesVersion(settings) {
+  return String(settings.legsRulesVersion || 1);
+}

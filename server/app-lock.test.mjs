@@ -107,6 +107,7 @@ describe("app lock", () => {
       "/api/bounds/dispatch",
       "/api/reg?n=N473NA",
       "/api/history?hex=a5cd6c&from=1&to=2",
+      "/api/legs?hex=a5cd6c&days=7",
       "/api/trace?hex=a5cd6c&off=0",
       "/api/suggest",
       "/api/app-auth",

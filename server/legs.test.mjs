@@ -1,0 +1,182 @@
+import { describe, expect, it } from "vitest";
+import { buildDayItems } from "./legs.mjs";
+import { loadRecorderSettings } from "./recorder.mjs";
+import bases from "../src/data/bases.json";
+
+const settings = loadRecorderSettings();
+const cos = bases.find((b) => b.c === "COS");
+const abq = bases.find((b) => b.c === "ABQ");
+
+function p(t, lat, lon, alt, extra = {}) {
+  return { t, lat, lon, alt_baro: alt, gs: extra.gs ?? (alt === "ground" ? 0 : 180), track: extra.track ?? 90, nac_p: extra.nac_p ?? 10, nic: 8, rc: extra.rc ?? 10, ...extra };
+}
+
+describe("server legs", () => {
+  it("keeps taxi out and taxi in inside one leg", () => {
+    const t = Date.parse("2026-12-28T18:00:00Z");
+    const items = buildDayItems([
+      p(t, cos.la, cos.lo, "ground"),
+      p(t + 60000, cos.la + 0.002, cos.lo, "ground", { gs: 12 }),
+      p(t + 120000, cos.la, cos.lo, 2000),
+      p(t + 20 * 60000, abq.la, abq.lo, 3000),
+      p(t + 21 * 60000, abq.la, abq.lo, "ground"),
+      p(t + 22 * 60000, abq.la + 0.002, abq.lo, "ground", { gs: 10 }),
+    ], settings);
+    expect(items.filter((i) => i.kind === "leg")).toHaveLength(1);
+    expect(items.filter((i) => i.kind === "ground" || i.kind === "possible")).toHaveLength(0);
+  });
+
+  it("lists a ground move only after a 5 minute sit", () => {
+    const t = Date.parse("2026-12-28T18:00:00Z");
+    const shortSit = buildDayItems([
+      p(t, cos.la, cos.lo, 2000),
+      p(t + 60000, cos.la, cos.lo, "ground"),
+      p(t + 4 * 60000, cos.la, cos.lo, "ground"),
+      p(t + 5 * 60000, cos.la + 0.003, cos.lo, "ground", { gs: 8 }),
+    ], settings);
+    expect(shortSit.filter((i) => i.kind === "ground")).toHaveLength(0);
+    const longSit = buildDayItems([
+      p(t, cos.la, cos.lo, 2000),
+      p(t + 60000, cos.la, cos.lo, "ground"),
+      p(t + 11 * 60000, cos.la, cos.lo, "ground"),
+      p(t + 12 * 60000, cos.la + 0.004, cos.lo, "ground", { gs: 8, nac_p: 11 }),
+      p(t + 13 * 60000, cos.la + 0.008, cos.lo, "ground", { gs: 8, nac_p: 11 }),
+      p(t + 16 * 60000, cos.la + 0.008, cos.lo, "ground"),
+    ], settings);
+    expect(longSit.filter((i) => i.kind === "ground").length).toBeGreaterThan(0);
+  });
+
+  it("classifies move distances and ignores a small wobble", () => {
+    const t = Date.parse("2026-12-28T18:00:00Z");
+    const move = (feet, gs = 8) => {
+      const dLat = feet / 364000;
+      return buildDayItems([
+        p(t, cos.la, cos.lo, "ground", { nac_p: 11 }),
+        p(t + 30000, cos.la + dLat / 2, cos.lo, "ground", { gs, nac_p: 11, track: 0 }),
+        p(t + 60000, cos.la + dLat, cos.lo, "ground", { gs, nac_p: 11, track: 0 }),
+        p(t + 90000, cos.la + dLat, cos.lo, "ground", { gs: 4, nac_p: 11, track: 0 }),
+        p(t + 240000, cos.la + dLat, cos.lo, "ground", { nac_p: 11 }),
+      ], settings);
+    };
+    expect(move(410).some((i) => i.kind === "ground" && i.feet >= 50)).toBe(true);
+    expect(move(60).some((i) => i.kind === "ground" || i.kind === "possible")).toBe(true);
+    expect(move(30).some((i) => i.kind === "possible")).toBe(true);
+    expect(move(10).some((i) => i.kind === "ground")).toBe(false);
+  });
+
+  it("does not invent normal ground moves from a day of drift", () => {
+    const t = Date.parse("2026-12-28T18:00:00Z");
+    const drift = (nac) => {
+      const pts = [];
+      for (let i = 0; i < 48; i++) pts.push(p(t + i * 30 * 60000, cos.la + (i % 2) * 0.00005, cos.lo, "ground", { nac_p: nac, gs: 0 }));
+      return buildDayItems(pts, settings);
+    };
+    expect(drift(11).filter((i) => i.kind === "ground")).toHaveLength(0);
+    expect(drift(6).filter((i) => i.kind === "ground")).toHaveLength(0);
+    expect(drift(6).filter((i) => i.kind === "possible").length).toBeLessThanOrEqual(1);
+  });
+
+  it("splits two moves ten minutes apart", () => {
+    const t = Date.parse("2026-12-28T18:00:00Z");
+    const items = buildDayItems([
+      p(t, cos.la, cos.lo, "ground", { nac_p: 11 }),
+      p(t + 30000, cos.la + 0.002, cos.lo, "ground", { gs: 8, nac_p: 11, track: 0 }),
+      p(t + 60000, cos.la + 0.004, cos.lo, "ground", { gs: 8, nac_p: 11, track: 0 }),
+      p(t + 4 * 60000, cos.la + 0.004, cos.lo, "ground", { nac_p: 11 }),
+      p(t + 14 * 60000, cos.la + 0.004, cos.lo, "ground", { nac_p: 11 }),
+      p(t + 14.5 * 60000, cos.la + 0.006, cos.lo, "ground", { gs: 8, nac_p: 11, track: 0 }),
+      p(t + 15 * 60000, cos.la + 0.008, cos.lo, "ground", { gs: 8, nac_p: 11, track: 0 }),
+      p(t + 18 * 60000, cos.la + 0.008, cos.lo, "ground", { nac_p: 11 }),
+    ], settings);
+    expect(items.filter((i) => i.kind === "ground").length).toBe(2);
+  });
+
+  it("marks a move during a signal gap as time unknown", () => {
+    const t = Date.parse("2026-12-28T18:00:00Z");
+    const gapMove = (feet) => buildDayItems([
+      p(t, cos.la, cos.lo, "ground", { nac_p: 11 }),
+      p(t + 60000, cos.la, cos.lo, "ground", { nac_p: 11 }),
+      p(t + 40 * 60000, cos.la + feet / 364000, cos.lo, "ground", { nac_p: 11 }),
+      p(t + 41 * 60000, cos.la + feet / 364000, cos.lo, "ground", { nac_p: 11 }),
+    ], settings);
+    expect(gapMove(80).some((i) => i.kind === "possible" && i.unknownTime)).toBe(true);
+    expect(gapMove(400).some((i) => i.kind === "ground" && i.unknownTime)).toBe(true);
+  });
+
+  it("splits a reload when the landing was not seen and leaves cruise gaps alone", () => {
+    const t = Date.parse("2026-12-28T18:00:00Z");
+    const reload = buildDayItems([
+      p(t, cos.la, cos.lo, "ground"),
+      p(t + 60000, cos.la, cos.lo, 3000),
+      p(t + 120000, cos.la + 0.01, cos.lo, 5000),
+      p(t + 180000, cos.la + 0.02, cos.lo, cos.el + 800),
+      p(t + 15 * 60000, cos.la + 0.03, cos.lo, 6000),
+      p(t + 16 * 60000, cos.la + 0.02, cos.lo, 2500),
+      p(t + 18 * 60000, cos.la, cos.lo, "ground"),
+    ], settings);
+    expect(reload.filter((i) => i.kind === "leg" && i.landingNotSeen).length).toBe(2);
+    const cruise = buildDayItems([
+      p(t, cos.la, cos.lo, "ground"),
+      p(t + 60000, cos.la, cos.lo, 12000),
+      p(t + 10 * 60000, 37.5, -105.5, 14000),
+      p(t + 30 * 60000, 36.2, -106.2, 14000),
+      p(t + 45 * 60000, abq.la, abq.lo, "ground"),
+    ], settings);
+    expect(cruise.filter((i) => i.kind === "leg")).toHaveLength(1);
+    const low = buildDayItems([
+      p(t, cos.la, cos.lo, 4000),
+      p(t + 4 * 60000, cos.la + 0.02, cos.lo, 3500),
+      p(t + 7 * 60000, cos.la, cos.lo, "ground"),
+    ], settings);
+    expect(low.filter((i) => i.kind === "leg" && i.landingNotSeen)).toHaveLength(0);
+  });
+
+  it("lists a leg that was never seen", () => {
+    const t = Date.parse("2026-12-28T18:00:00Z");
+    const items = buildDayItems([
+      p(t, cos.la, cos.lo, "ground"),
+      p(t + 60000, cos.la, cos.lo, "ground"),
+      p(t + 90 * 60000, abq.la, abq.lo, "ground"),
+      p(t + 91 * 60000, abq.la, abq.lo, "ground"),
+    ], settings);
+    expect(items.some((i) => i.kind === "unseen" && i.from === "COS" && i.to === "ABQ")).toBe(true);
+  });
+
+  it("sees a ramp move when the aircraft never sends ground", () => {
+    const t = Date.parse("2026-12-28T18:00:00Z");
+    const items = buildDayItems([
+      p(t, cos.la, cos.lo, 6200, { gs: 5, nac_p: 11 }),
+      p(t + 60000, cos.la + 0.0008, cos.lo, 6200, { gs: 6, nac_p: 11, track: 0 }),
+      p(t + 120000, cos.la + 0.0016, cos.lo, 6200, { gs: 6, nac_p: 11, track: 0 }),
+      p(t + 180000, cos.la + 0.0016, cos.lo, 6200, { gs: 0, nac_p: 11 }),
+      p(t + 360000, cos.la + 0.0016, cos.lo, 6200, { gs: 0, nac_p: 11 }),
+    ], settings);
+    expect(items.some((i) => i.kind === "ground" || i.kind === "possible")).toBe(true);
+  });
+
+  it("keeps a midnight leg and ground move on the day they started", () => {
+    const t = Date.parse("2026-12-28T06:40:00Z"); // 11:40 PM MST
+    const items = buildDayItems([
+      p(t, cos.la, cos.lo, "ground"),
+      p(t + 60000, cos.la, cos.lo, 4000),
+      p(t + 40 * 60000, abq.la, abq.lo, 4000),
+      p(t + 50 * 60000, abq.la, abq.lo, "ground"),
+      p(t + 70 * 60000, abq.la, abq.lo, "ground", { nac_p: 11 }),
+      p(t + 71 * 60000, abq.la + 0.003, abq.lo, "ground", { gs: 8, nac_p: 11, track: 0 }),
+      p(t + 72 * 60000, abq.la + 0.006, abq.lo, "ground", { gs: 8, nac_p: 11, track: 0 }),
+      p(t + 76 * 60000, abq.la + 0.006, abq.lo, "ground", { nac_p: 11 }),
+    ], settings);
+    const leg = items.find((i) => i.kind === "leg");
+    expect(leg.day).toBe("2026-12-27");
+  });
+
+  it("reads old points that have no squawk", () => {
+    const t = Date.parse("2026-12-28T18:00:00Z");
+    const items = buildDayItems([
+      { t, lat: cos.la, lon: cos.lo, alt_baro: "ground" },
+      { t: t + 60000, lat: cos.la, lon: cos.lo, alt_baro: 3000, gs: 120 },
+      { t: t + 20 * 60000, lat: abq.la, lon: abq.lo, alt_baro: "ground" },
+    ], settings);
+    expect(items.some((i) => i.kind === "leg")).toBe(true);
+  });
+});

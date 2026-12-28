@@ -28,5 +28,18 @@
   "memoryHoldMs": 600000,
   "diskWarnPercent": 85,
   "stateEveryMs": 30000,
-  "feetPerNm": 6076.12
+  "feetPerNm": 6076.12,
+  "legsMaxDays": 14,
+  "legsRulesVersion": 2,
+  "taxiSitMs": 300000,
+  "unseenLandNearNm": 5,
+  "unseenLandAboveFt": 2500,
+  "unseenLandNextNm": 10,
+  "unseenLandGapMs": 480000,
+  "groundStillMs": 120000,
+  "groundMoveMinFt": 50,
+  "possibleMoveFt": 25,
+  "moveSpeedKt": 3,
+  "sameWayDeg": 45,
+  "signalMoveFt": 100
 }

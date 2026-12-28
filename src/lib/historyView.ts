@@ -200,7 +200,7 @@ export function emptyDayMessage(opts: {
   pointsThatDay: number;
 }) {
   if (!opts.recordingStarted || opts.dayKey < opts.recordingStarted) return "Not recorded yet";
-  if (opts.pointsThatDay > 0) return "No legs recorded";
+  if (opts.pointsThatDay > 0) return "No movement recorded";
   return "No signal that day";
 }
 
