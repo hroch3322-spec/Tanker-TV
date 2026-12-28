@@ -1033,9 +1033,14 @@ export function createRecorder(opts) {
       .map((line) => JSON.parse(line));
   }
 
+  function noteArchiveOpen() {
+    mem.archiveOpens = (mem.archiveOpens || 0) + 1;
+  }
+
   function readArchiveDay(kind, day) {
     const file = archivePath(kind, day);
     if (!existsSync(file)) return { ok: true, events: [] };
+    noteArchiveOpen();
     try {
       return { ok: true, events: readGzipJsonl(file) };
     } catch (e) {
@@ -1075,14 +1080,77 @@ export function createRecorder(opts) {
 
   function readSnapshot(kind, day) {
     const file = snapshotPath(kind, day);
-    if (!existsSync(file)) return null;
+    if (!existsSync(file)) return { ok: true, missing: true, rows: null };
+    noteArchiveOpen();
     try {
-      return JSON.parse(gunzipSync(readFileSync(file)).toString("utf8"));
+      const rows = JSON.parse(gunzipSync(readFileSync(file)).toString("utf8"));
+      if (!Array.isArray(rows)) throw new Error("bad snapshot");
+      return { ok: true, missing: false, rows };
     } catch (e) {
       quarantineBad(file);
       noteSoftError(e);
-      return null;
+      return { ok: false, missing: false, rows: null };
     }
+  }
+
+  function archiveDays(kind) {
+    const dir = archiveDir(kind);
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir)
+      .filter((name) => name.endsWith(".jsonl.gz") && !name.endsWith(".bad"))
+      .map((name) => name.slice(0, 10))
+      .filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day))
+      .sort();
+  }
+
+  function throughPath(kind) {
+    return join(archiveDir(kind), "through.json");
+  }
+
+  function readThrough(kind) {
+    try {
+      const raw = JSON.parse(readFileSync(throughPath(kind), "utf8"));
+      return Number(raw.t) || 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  function writeThrough(kind, t) {
+    ensureDir(archiveDir(kind));
+    atomicWrite(throughPath(kind), JSON.stringify({ t }));
+  }
+
+  function closestGoodSnapshot(kind, beforeDay) {
+    const days = snapshotDays(kind).filter((day) => day < beforeDay).reverse();
+    for (const day of days) {
+      const snap = readSnapshot(kind, day);
+      if (snap.ok && !snap.missing) return { day, rows: snap.rows };
+    }
+    return null;
+  }
+
+  function rebuildSnapshots(kind, fromDay) {
+    const good = closestGoodSnapshot(kind, fromDay);
+    const active = activeMapFrom(good ? good.rows : []);
+    const days = archiveDays(kind).filter((day) => day >= (good ? addPacificDays(good.day, 1) : fromDay));
+    for (const day of days) {
+      const read = readArchiveDay(kind, day);
+      if (read.ok) {
+        for (const ev of read.events) {
+          if (ev.op === "remove") active.delete(ev.id);
+          else if (ev.op === "upsert") active.set(ev.id, ev);
+        }
+      }
+      writeSnapshot(kind, day, [...active.values()]);
+    }
+  }
+
+  function snapshotsNeedRepair(kind) {
+    for (const day of archiveDays(kind)) {
+      if (!existsSync(snapshotPath(kind, day))) return day;
+    }
+    return null;
   }
 
   function writeSnapshot(kind, day, active) {
@@ -1118,20 +1186,28 @@ export function createRecorder(opts) {
         seen.add(key);
         fresh.push(ev);
       }
-      if (!fresh.length && existing.ok) continue;
+      const snap = readSnapshot(kind, day);
+      const snapReady = snap.ok && !snap.missing;
+      if (!fresh.length && existing.ok && snapReady) continue;
       const merged = base.concat(fresh).sort((a, b) => a.t - b.t);
-      if (opts.onArchiveStep) opts.onArchiveStep("write", { kind, day });
-      writeArchiveDay(kind, day, merged);
-      if (opts.onArchiveStep) opts.onArchiveStep("verified", { kind, day });
-      const prevDays = snapshotDays(kind).filter((d) => d < day);
-      const prev = prevDays.length ? readSnapshot(kind, prevDays[prevDays.length - 1]) : [];
-      const active = activeMapFrom(prev);
+      if (fresh.length || !existing.ok) {
+        if (opts.onArchiveStep) opts.onArchiveStep("write", { kind, day });
+        writeArchiveDay(kind, day, merged);
+        if (opts.onArchiveStep) opts.onArchiveStep("verified", { kind, day });
+      }
+      const prev = closestGoodSnapshot(kind, day);
+      const active = activeMapFrom(prev ? prev.rows : []);
       for (const ev of merged) {
         if (ev.op === "remove") active.delete(ev.id);
         else if (ev.op === "upsert") active.set(ev.id, ev);
       }
       writeSnapshot(kind, day, [...active.values()]);
+      if (opts.onArchiveStep) opts.onArchiveStep("snapshot", { kind, day });
+      const later = archiveDays(kind).filter((d) => d > day);
+      if (later.length) rebuildSnapshots(kind, later[0]);
     }
+    const missing = snapshotsNeedRepair(kind);
+    if (missing) rebuildSnapshots(kind, missing);
     return true;
   }
 
@@ -1156,7 +1232,12 @@ export function createRecorder(opts) {
       const events = readEvents(file);
       const before = events.filter((ev) => ev.t < cutoff);
       const after = events.filter((ev) => ev.t >= cutoff);
-      if (before.length) archiveOldEvents(kind, before);
+      const through = readThrough(kind);
+      const pending = before.filter((ev) => ev.t > through);
+      if (pending.length) {
+        archiveOldEvents(kind, pending);
+        writeThrough(kind, cutoff - 1);
+      }
       if (opts.onArchiveStep) opts.onArchiveStep("archived", { kind });
       const kept = [];
       const live = new Map();
@@ -1422,14 +1503,19 @@ export function createRecorder(opts) {
     const file = kind === "fires" ? firesFile : kind === "tfrs" ? tfrsFile : perimetersFile;
     const endDay = pacificDay(atMs);
     const startDay = addPacificDays(endDay, -settings.retainDays);
-    const snaps = snapshotDays(kind).filter((day) => day < endDay && day >= startDay);
-    const snapDay = snaps.length ? snaps[snaps.length - 1] : null;
-    const rows = [];
-    if (snapDay) {
-      const snap = readSnapshot(kind, snapDay);
-      if (snap) rows.push(...snap);
+    let incomplete = false;
+    const good = closestGoodSnapshot(kind, endDay);
+    if (!good) {
+      const damaged = snapshotDays(kind).some((day) => day < endDay && !existsSync(snapshotPath(kind, day)));
+      if (damaged) rebuildSnapshots(kind, startDay);
+    } else {
+      const newerMissing = archiveDays(kind).some((day) => day > good.day && day < endDay && !existsSync(snapshotPath(kind, day)));
+      if (newerMissing) rebuildSnapshots(kind, addPacificDays(good.day, 1));
     }
-    const fromDay = snapDay ? addPacificDays(snapDay, 1) : startDay;
+    const snap = closestGoodSnapshot(kind, endDay);
+    const rows = [];
+    if (snap) rows.push(...snap.rows);
+    const fromDay = snap ? addPacificDays(snap.day, 1) : startDay;
     const dir = archiveDir(kind);
     if (existsSync(dir)) {
       for (const name of readdirSync(dir).sort()) {
@@ -1437,7 +1523,16 @@ export function createRecorder(opts) {
         const day = name.slice(0, 10);
         if (day < fromDay || day > endDay) continue;
         const read = readArchiveDay(kind, day);
-        if (read.ok) rows.push(...read.events);
+        if (!read.ok) incomplete = true;
+        else rows.push(...read.events);
+      }
+    }
+    if (existsSync(dir)) {
+      for (const name of readdirSync(dir)) {
+        if (name.endsWith(".jsonl.gz.bad")) {
+          const day = name.slice(0, 10);
+          if (day >= fromDay && day <= endDay) incomplete = true;
+        }
       }
     }
     rows.push(...readEvents(file));
@@ -1450,13 +1545,14 @@ export function createRecorder(opts) {
       seen.add(key);
       unique.push(ev);
     }
-    mem.lastActiveFiles = { kind, snapDay, fromDay, endDay };
-    return unique;
+    mem.lastActiveFiles = { kind, snapDay: snap ? snap.day : null, fromDay, endDay, incomplete };
+    return { rows: unique, incomplete };
   }
 
   function activeAt(kind, at) {
     const atMs = at == null || at === "" ? nowMs() : Number.isFinite(Number(at)) ? Number(at) : Date.parse(at);
-    return replayActive(eventsFor(kind, atMs), atMs);
+    const found = eventsFor(kind, atMs);
+    return { active: replayActive(found.rows, atMs), incomplete: found.incomplete };
   }
 
   return {
@@ -1466,6 +1562,9 @@ export function createRecorder(opts) {
     readHistory,
     firstRecorded,
     activeAt,
+    archiveOpens() {
+      return mem.archiveOpens || 0;
+    },
     historyFiles() {
       return (mem.lastHistoryFiles || []).slice();
     },

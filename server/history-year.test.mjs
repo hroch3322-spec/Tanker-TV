@@ -101,14 +101,14 @@ describe("year of history", () => {
     recorder.cleanup();
     const again = createRecorder({ dataDir, settings: settings({ eventLiveDays: 8 }), nowMs: () => now, rosterHexes: [HEX] });
     again.openStorage();
-    expect(again.activeAt("fires", past).some((row) => row.n === "fire-60")).toBe(true);
-    expect(again.activeAt("tfrs", past).some((row) => row.n === "tfr-60")).toBe(true);
-    expect(again.activeAt("perimeters", past).some((row) => row.n === "peri-60")).toBe(true);
+    expect(again.activeAt("fires", past).active.some((row) => row.n === "fire-60")).toBe(true);
+    expect(again.activeAt("tfrs", past).active.some((row) => row.n === "tfr-60")).toBe(true);
+    expect(again.activeAt("perimeters", past).active.some((row) => row.n === "peri-60")).toBe(true);
     expect(readdirSync(join(dataDir, "archives", "fires")).some((name) => name.endsWith(".jsonl.gz"))).toBe(true);
   });
 
   it("loses nothing and doubles nothing if archive saving stops partway", () => {
-    const steps = ["read", "write", "verified", "archived", "live-rewritten"];
+    const steps = ["read", "write", "verified", "snapshot", "archived", "live-rewritten"];
     for (const stopAt of steps) {
       const dataDir = mkdtempSync(join(tmpdir(), "atv-year-crash-"));
       const now = Date.parse("2026-12-28T20:00:00Z");
@@ -133,7 +133,7 @@ describe("year of history", () => {
       const recovered = createRecorder({ dataDir, settings: settings(), nowMs: () => now, rosterHexes: [HEX] });
       recovered.openStorage();
       recovered.cleanup();
-      const rows = recovered.activeAt("fires", past).filter((row) => row.n === "fire-60");
+      const rows = recovered.activeAt("fires", past).active.filter((row) => row.n === "fire-60");
       expect(rows, stopAt).toHaveLength(1);
     }
   });
@@ -199,7 +199,8 @@ describe("year of history", () => {
     recorder.cleanup();
     const cleanupMs = Date.now() - t0;
     const t1 = Date.now();
-    const rows = recorder.activeAt("perimeters", now - 30 * 86400000);
+    const answer = recorder.activeAt("perimeters", now - 30 * 86400000);
+    const rows = answer.active;
     const activeMs = Date.now() - t1;
     const rssMb = process.memoryUsage().rss / 1024 / 1024;
     const heapMb = process.memoryUsage().heapUsed / 1024 / 1024;
@@ -214,4 +215,99 @@ describe("year of history", () => {
     recorder.cleanup();
     expect(statSync(archive).mtimeMs).toBe(mtime);
   });
+
+  it("marks activeAt incomplete when a day archive had to be skipped", () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-year-incomplete-"));
+    const now = Date.parse("2026-12-28T20:00:00Z");
+    const past = now - 20 * 86400000;
+    const day = pacificDay(past);
+    mkdirSync(join(dataDir, "archives", "fires"), { recursive: true });
+    writeFileSync(join(dataDir, "archives", "fires", day + ".jsonl.gz"), "damaged");
+    writeFileSync(join(dataDir, "fires.jsonl"), "");
+    const recorder = createRecorder({ dataDir, settings: settings(), nowMs: () => now, rosterHexes: [HEX] });
+    recorder.openStorage();
+    const answer = recorder.activeAt("fires", past);
+    expect(answer.incomplete).toBe(true);
+  });
+
+  it("does not open archives on a later cleanup when nothing new is old enough", () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-year-quiet-"));
+    let now = Date.parse("2026-12-28T20:00:00Z");
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(
+      join(dataDir, "fires.jsonl"),
+      JSON.stringify({ t: now - 20 * 86400000, id: "fire-old", op: "upsert", data: { n: "fire-old" }, hash: "h" }) + "\n",
+    );
+    const recorder = createRecorder({ dataDir, settings: settings({ cleanupEveryMs: 1 }), nowMs: () => now, rosterHexes: [HEX] });
+    recorder.openStorage();
+    recorder.cleanup();
+    expect(readdirSync(join(dataDir, "archives", "fires")).some((name) => name.endsWith(".snap.gz"))).toBe(true);
+    const opened = recorder.archiveOpens();
+    now += 3600000;
+    recorder.cleanup();
+    expect(recorder.archiveOpens()).toBe(opened);
+    expect(recorder.activeAt("fires", now).active.some((row) => row.n === "fire-old")).toBe(true);
+  });
+
+  it("keeps activeAt right across crashes, a missing snapshot, and a damaged snapshot", () => {
+    const start = Date.parse("2026-11-01T18:00:00Z");
+    const dayMs = (d) => start + d * 86400000;
+    const expected = (d) => {
+      const names = [];
+      for (let i = 0; i < 30; i++) {
+        if (i <= d && i + 15 > d) names.push("fire-" + i);
+      }
+      return names.sort();
+    };
+    const checkAll = (recorder) => {
+      for (let d = 0; d < 30; d++) {
+        const got = recorder.activeAt("fires", dayMs(d) + 10).active.map((row) => row.n).sort();
+        expect(got, "day " + d).toEqual(expected(d));
+      }
+    };
+    const run = (crashStep, damageDay) => {
+      const dataDir = mkdtempSync(join(tmpdir(), "atv-year-days-"));
+      mkdirSync(dataDir, { recursive: true });
+      writeFileSync(join(dataDir, "fires.jsonl"), "");
+      let now = dayMs(0);
+      let crashed = false;
+      const make = () =>
+        createRecorder({
+          dataDir,
+          settings: settings({ cleanupEveryMs: 1, eventLiveDays: 8 }),
+          nowMs: () => now,
+          rosterHexes: [HEX],
+          onArchiveStep(step) {
+            if (crashStep && !crashed && step === crashStep && pacificDay(now) === pacificDay(dayMs(20))) {
+              crashed = true;
+              throw new Error("stop " + step);
+            }
+          },
+        });
+      let recorder = make();
+      recorder.openStorage();
+      for (let d = 0; d <= 40; d++) {
+        now = dayMs(d);
+        let extra = "";
+        if (d < 30) extra += JSON.stringify({ t: now, id: "fire-" + d, op: "upsert", data: { n: "fire-" + d }, hash: "u" + d }) + "\n";
+        if (d >= 15 && d - 15 < 30) extra += JSON.stringify({ t: now + 1, id: "fire-" + (d - 15), op: "remove", data: { n: "fire-" + (d - 15) }, hash: "r" + d }) + "\n";
+        if (extra) writeFileSync(join(dataDir, "fires.jsonl"), readFileSync(join(dataDir, "fires.jsonl"), "utf8") + extra);
+        try {
+          recorder.cleanup();
+        } catch {
+          recorder = make();
+          recorder.openStorage();
+          recorder.cleanup();
+        }
+        if (damageDay === d) {
+          const dir = join(dataDir, "archives", "fires");
+          const snaps = readdirSync(dir).filter((name) => name.endsWith(".snap.gz")).sort();
+          writeFileSync(join(dir, snaps[snaps.length - 1]), "damaged-snapshot");
+        }
+      }
+      checkAll(recorder);
+    };
+    for (const step of ["read", "write", "verified", "snapshot", "archived", "live-rewritten"]) run(step, null);
+    run(null, 22);
+  }, 30000);
 });
