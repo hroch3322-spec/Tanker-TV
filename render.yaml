@@ -7,7 +7,7 @@ services:
     disk:
       name: atv-data
       mountPath: /var/data
-      sizeGB: 1
+      sizeGB: 10
     envVars:
       - key: NODE_ENV
         value: production

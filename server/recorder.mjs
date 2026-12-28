@@ -126,6 +126,7 @@ export function encodePoint(point) {
     point.nic == null ? "" : point.nic,
     point.nac_p == null ? "" : point.nac_p,
     point.rc == null ? "" : point.rc,
+    point.squawk == null ? "" : point.squawk,
   ].join(",");
 }
 
@@ -154,6 +155,7 @@ export function decodePoint(line, hex) {
   if (p[9] !== "" && p[9] != null) point.nic = Number(p[9]);
   if (p[10] !== "" && p[10] != null) point.nac_p = Number(p[10]);
   if (p[11] !== "" && p[11] != null) point.rc = Number(p[11]);
+  if (p[12] !== "" && p[12] != null) point.squawk = String(p[12]);
   return point;
 }
 
@@ -411,6 +413,7 @@ function pointFromRec(rec, payload, now, source) {
   if (rec.nic != null) point.nic = rec.nic;
   if (rec.nac_p != null) point.nac_p = rec.nac_p;
   if (rec.rc != null) point.rc = rec.rc;
+  if (rec.squawk != null && rec.squawk !== "") point.squawk = String(rec.squawk);
   return point;
 }
 
@@ -420,6 +423,7 @@ function sameLatLon(a, b) {
 
 export function createRecorder(opts) {
   const settings = opts.settings || loadRecorderSettings();
+  const setting = (name, fallback) => (settings[name] == null ? fallback : settings[name]);
   const dataDir = opts.dataDir;
   const nowMs = opts.nowMs || Date.now;
   const fetchJson = opts.fetchJson;
@@ -560,12 +564,16 @@ export function createRecorder(opts) {
         if (!statSync(dir).isDirectory()) continue;
         const days = readdirSync(dir)
           .filter((n) => n.endsWith(".pts") || n.endsWith(".pts.gz"))
-          .sort();
+          .sort()
+          .reverse();
         let last = null;
         for (const name of days) {
           const rows = readPointFile(join(dir, name), hex);
           const point = rows[rows.length - 1];
-          if (point && (!last || point.t >= last.t)) last = point;
+          if (point) {
+            last = point;
+            break;
+          }
         }
         if (!last || last.t > nowMs() + settings.futureSlackMs) continue;
         const prev = mem.lastByHex.get(hex);
@@ -984,7 +992,7 @@ export function createRecorder(opts) {
     mem.cleanupAt = now;
     if (!mem.writable && !existsSync(dataDir)) return;
     try {
-      const cutoffDay = addPacificDays(pacificDay(now), -(settings.retainDays + 1));
+      const cutoffDay = addPacificDays(pacificDay(now), -settings.retainDays);
       if (existsSync(pointsDir)) {
         for (const hex of readdirSync(pointsDir)) {
           const dir = join(pointsDir, hex);
@@ -996,31 +1004,112 @@ export function createRecorder(opts) {
           }
         }
       }
-      compactEvents(firesFile, mem.fires, mem.fireHash, now);
-      compactEvents(tfrsFile, mem.tfrs, mem.tfrHash, now);
-      compactEvents(perimetersFile, mem.perimeters, mem.periHash, now);
+      compactEvents("fires", firesFile, mem.fires, mem.fireHash, now);
+      compactEvents("tfrs", tfrsFile, mem.tfrs, mem.tfrHash, now);
+      compactEvents("perimeters", perimetersFile, mem.perimeters, mem.periHash, now);
+      dropOldArchives(now);
     } catch (e) {
       noteError(e);
     }
   }
 
-  function compactEvents(file, map, hashes, now) {
+  function archiveDir(kind) {
+    return join(dataDir, "archives", kind);
+  }
+
+  function monthKey(ms) {
+    return pacificDay(ms).slice(0, 7);
+  }
+
+  function archivePath(kind, month) {
+    return join(archiveDir(kind), month + ".jsonl.gz");
+  }
+
+  function readArchiveMonth(kind, month) {
+    const file = archivePath(kind, month);
+    if (!existsSync(file)) return [];
+    try {
+      const text = gunzipSync(readFileSync(file)).toString("utf8");
+      return text
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => {
+          try {
+            return JSON.parse(line);
+          } catch {
+            return null;
+          }
+        })
+        .filter(Boolean);
+    } catch (e) {
+      noteSoftError(e);
+      return [];
+    }
+  }
+
+  function eventKey(ev) {
+    return JSON.stringify(ev);
+  }
+
+  function writeArchiveMonth(kind, month, events) {
+    ensureDir(archiveDir(kind));
+    const file = archivePath(kind, month);
+    const tmp = file + ".tmp";
+    const text = events.map((ev) => JSON.stringify(ev)).join("\n") + (events.length ? "\n" : "");
+    writeFileSync(tmp, gzipSync(text));
+    const check = gunzipSync(readFileSync(tmp)).toString("utf8");
+    if (check !== text) throw new Error("archive verify failed");
+    renameSync(tmp, file);
+  }
+
+  function archiveOldEvents(kind, events) {
+    const byMonth = new Map();
+    for (const ev of events) {
+      const month = monthKey(ev.t);
+      if (!byMonth.has(month)) byMonth.set(month, []);
+      byMonth.get(month).push(ev);
+    }
+    for (const [month, rows] of byMonth) {
+      if (opts.onArchiveStep) opts.onArchiveStep("read", { kind, month });
+      const existing = readArchiveMonth(kind, month);
+      const seen = new Set(existing.map(eventKey));
+      const merged = existing.slice();
+      for (const ev of rows) {
+        const key = eventKey(ev);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push(ev);
+      }
+      merged.sort((a, b) => a.t - b.t);
+      if (opts.onArchiveStep) opts.onArchiveStep("write", { kind, month });
+      writeArchiveMonth(kind, month, merged);
+      if (opts.onArchiveStep) opts.onArchiveStep("verified", { kind, month });
+    }
+  }
+
+  function dropOldArchives(now) {
+    const cutoff = addPacificDays(pacificDay(now), -setting("archiveRetainDays", settings.retainDays));
+    const root = join(dataDir, "archives");
+    if (!existsSync(root)) return;
+    for (const kind of readdirSync(root)) {
+      const dir = join(root, kind);
+      if (!statSync(dir).isDirectory()) continue;
+      for (const name of readdirSync(dir)) {
+        const month = name.slice(0, 7);
+        if (/^\d{4}-\d{2}$/.test(month) && month < cutoff.slice(0, 7)) rmSync(join(dir, name));
+      }
+    }
+  }
+
+  function compactEvents(kind, file, map, hashes, now) {
     if (!existsSync(file)) return;
-    const cutoff = now - (settings.retainDays + 1) * 24 * 3600 * 1000;
+    const cutoff = now - setting("eventLiveDays", 8) * 24 * 3600 * 1000;
     const events = readEvents(file);
     const before = events.filter((ev) => ev.t < cutoff);
     const after = events.filter((ev) => ev.t >= cutoff);
+    if (before.length) archiveOldEvents(kind, before);
+    if (opts.onArchiveStep) opts.onArchiveStep("archived", { kind });
     const kept = [];
-    const active = replayActive(before, cutoff - 1);
-    const ids = new Set();
-    for (const data of active) {
-      const id =
-        data.irwin != null || data.n
-          ? normIrwin(data.irwin) || null
-          : null;
-      void id;
-    }
-    // Replay ids from the events themselves so removals stay reconstructable.
     const live = new Map();
     for (const ev of before) {
       if (ev.op === "remove") live.delete(ev.id);
@@ -1029,18 +1118,20 @@ export function createRecorder(opts) {
     for (const ev of live.values()) kept.push(ev);
     kept.push(...after);
     atomicWrite(file, kept.map((ev) => JSON.stringify(ev)).join("\n") + (kept.length ? "\n" : ""));
+    if (opts.onArchiveStep) opts.onArchiveStep("live-rewritten", { kind });
     void map;
     void hashes;
-    void ids;
   }
 
   function diskInfo() {
+    const every = setting("diskCheckEveryMs", 600000);
+    if (mem.disk && mem.diskAt && nowMs() - mem.diskAt < every) return mem.disk;
     try {
       const st = statfsSync(dataDir);
       const total = Number(st.blocks) * Number(st.bsize);
       const free = Number(st.bavail) * Number(st.bsize);
       const usedPct = total ? Math.round(((total - free) / total) * 1000) / 10 : null;
-      return {
+      mem.disk = {
         diskUsedBytes: existsSync(dataDir) ? dirBytes(dataDir) : 0,
         diskTotalBytes: total,
         diskFreeBytes: free,
@@ -1048,7 +1139,7 @@ export function createRecorder(opts) {
         diskWarning: usedPct != null && usedPct >= settings.diskWarnPercent,
       };
     } catch {
-      return {
+      mem.disk = {
         diskUsedBytes: existsSync(dataDir) ? dirBytes(dataDir) : 0,
         diskTotalBytes: null,
         diskFreeBytes: null,
@@ -1056,6 +1147,33 @@ export function createRecorder(opts) {
         diskWarning: false,
       };
     }
+    mem.diskAt = nowMs();
+    return mem.disk;
+  }
+
+  function pointFileSummary() {
+    const every = setting("diskCheckEveryMs", 600000);
+    if (mem.fileSummary && mem.fileSummaryAt && nowMs() - mem.fileSummaryAt < every) return mem.fileSummary;
+    let oldestDay = null;
+    let dayFileCount = 0;
+    try {
+      if (!existsSync(pointsDir)) return { oldestDay, dayFileCount };
+      for (const hex of readdirSync(pointsDir)) {
+        const dir = join(pointsDir, hex);
+        if (!statSync(dir).isDirectory()) continue;
+        for (const name of readdirSync(dir)) {
+          if (!name.endsWith(".pts") && !name.endsWith(".pts.gz")) continue;
+          dayFileCount += 1;
+          const day = name.slice(0, 10);
+          if (!oldestDay || day < oldestDay) oldestDay = day;
+        }
+      }
+    } catch (e) {
+      noteSoftError(e);
+    }
+    mem.fileSummary = { oldestDay, dayFileCount };
+    mem.fileSummaryAt = nowMs();
+    return mem.fileSummary;
   }
 
   async function aircraftTick() {
@@ -1177,6 +1295,9 @@ export function createRecorder(opts) {
       diskUsedBytes: disk.diskUsedBytes,
       diskUsedPercent: disk.diskUsedPercent,
       diskWarning: disk.diskWarning,
+      oldestDay: pointFileSummary().oldestDay,
+      retainDays: settings.retainDays,
+      dayFileCount: pointFileSummary().dayFileCount,
       perimeters: {
         count: mem.perimeters.size,
         ageSec: mem.perimeterAt ? Math.round((nowMs() - mem.perimeterAt) / 1000) : null,
@@ -1213,7 +1334,14 @@ export function createRecorder(opts) {
     const fromMs = from == null || from === "" ? 0 : Number.isFinite(Number(from)) ? Number(from) : Date.parse(from);
     const toMs = to == null || to === "" ? Infinity : Number.isFinite(Number(to)) ? Number(to) : Date.parse(to);
     const out = [];
+    const opened = [];
+    const fromDay = Number.isFinite(fromMs) && fromMs > 0 ? addPacificDays(pacificDay(fromMs), -1) : null;
+    const toDay = Number.isFinite(toMs) && toMs < Infinity ? addPacificDays(pacificDay(toMs), 1) : null;
     for (const file of listPointFiles(hex)) {
+      const day = file.slice(file.lastIndexOf("/") + 1, file.lastIndexOf("/") + 11);
+      if (fromDay && day < fromDay) continue;
+      if (toDay && day > toDay) continue;
+      opened.push(file);
       const result = readPointFileResult(file, hex);
       if (!result.ok) {
         if (file.endsWith(".gz")) quarantineBad(file);
@@ -1223,13 +1351,48 @@ export function createRecorder(opts) {
         if (point.t >= fromMs && point.t <= toMs) out.push(point);
       }
     }
+    mem.lastHistoryFiles = opened;
     return mergePoints([out]).filter((point) => point.t >= fromMs && point.t <= toMs);
   }
 
-  function activeAt(kind, at) {
+  function firstRecorded(hex) {
+    for (const file of listPointFiles(hex)) {
+      const result = readPointFileResult(file, hex);
+      if (!result.ok || !result.points.length) continue;
+      return result.points[0].t;
+    }
+    return null;
+  }
+
+  function eventsFor(kind, atMs) {
     const file = kind === "fires" ? firesFile : kind === "tfrs" ? tfrsFile : perimetersFile;
+    const endMonth = monthKey(atMs);
+    const startMonth = addPacificDays(pacificDay(atMs), -settings.retainDays).slice(0, 7);
+    const rows = [];
+    const dir = archiveDir(kind);
+    if (existsSync(dir)) {
+      for (const name of readdirSync(dir).sort()) {
+        const month = name.slice(0, 7);
+        if (month < startMonth || month > endMonth) continue;
+        rows.push(...readArchiveMonth(kind, month));
+      }
+    }
+    rows.push(...readEvents(file));
+    rows.sort((a, b) => a.t - b.t);
+    const seen = new Set();
+    const unique = [];
+    for (const ev of rows) {
+      const key = eventKey(ev);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      unique.push(ev);
+    }
+    return unique;
+  }
+
+  function activeAt(kind, at) {
     const atMs = at == null || at === "" ? nowMs() : Number.isFinite(Number(at)) ? Number(at) : Date.parse(at);
-    return replayActive(readEvents(file), atMs);
+    return replayActive(eventsFor(kind, atMs), atMs);
   }
 
   return {
@@ -1237,7 +1400,23 @@ export function createRecorder(opts) {
     stop,
     health,
     readHistory,
+    firstRecorded,
     activeAt,
+    historyFiles() {
+      return (mem.lastHistoryFiles || []).slice();
+    },
+    oldestDay() {
+      return pointFileSummary().oldestDay;
+    },
+    displayLimits() {
+      return {
+        historyMaxDays: setting("historyMaxDays", 4),
+        baseNearNm: setting("baseNearNm", 3),
+        airportNearNm: setting("airportNearNm", 3),
+        airborneNowMs: setting("airborneNowMs", 600000),
+        legGapMs: setting("legGapMs", 2700000),
+      };
+    },
     recordAircraft,
     refreshFires,
     refreshTfrs,

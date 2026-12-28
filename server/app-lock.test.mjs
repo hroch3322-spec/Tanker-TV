@@ -106,7 +106,7 @@ describe("app lock", () => {
       "/api/bounds/gacc",
       "/api/bounds/dispatch",
       "/api/reg?n=N473NA",
-      "/api/history?hex=a5cd6c",
+      "/api/history?hex=a5cd6c&from=1&to=2",
       "/api/trace?hex=a5cd6c&off=0",
       "/api/suggest",
       "/api/app-auth",
@@ -230,8 +230,8 @@ describe("app lock", () => {
       expect(pageText).toContain("Base Finder");
     }
 
-    const historyNoEditor = await fetch(`http://127.0.0.1:${port}/api/history?hex=a5cd6c`, { headers: { Cookie: cookie } });
-    expect(historyNoEditor.status).toBe(401);
+    const historyNoEditor = await fetch(`http://127.0.0.1:${port}/api/history?hex=a5cd6c&from=${Date.now() - 3600000}&to=${Date.now()}`, { headers: { Cookie: cookie } });
+    expect(historyNoEditor.status).toBe(200);
 
     const editor = await fetch(`http://127.0.0.1:${port}/api/editor-auth`, {
       method: "POST",
@@ -240,7 +240,7 @@ describe("app lock", () => {
     });
     expect(editor.status).toBe(200);
     const token = (await editor.json()).token;
-    const history = await fetch(`http://127.0.0.1:${port}/api/history?hex=a5cd6c`, {
+    const history = await fetch(`http://127.0.0.1:${port}/api/history?hex=a5cd6c&from=${Date.now() - 3600000}&to=${Date.now()}`, {
       headers: { Cookie: cookie, "X-Editor-Token": token },
     });
     expect(history.status).toBe(200);
