@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -83,8 +83,8 @@ describe("legs api", () => {
     const t = Date.now() - 2 * 86400000;
     const line = (at, lat, lon, alt) => `${at},${lat},${lon},${alt},,,,,,,,`;
     writeFileSync(join(dataDir, "points", HEX, day + ".pts"), [line(t, 38.81, -104.71, "ground"), line(t + 60000, 38.81, -104.71, 3000), line(t + 20 * 60000, 35.05, -106.61, "ground")].join("\n") + "\n");
-    mkdirSync(join(dataDir, "legs", HEX), { recursive: true });
-    chmodSync(join(dataDir, "legs", HEX), 0o500);
+    mkdirSync(join(dataDir, "legs"), { recursive: true });
+    writeFileSync(join(dataDir, "legs", HEX), "not a folder");
     const port = await boot(dataDir);
     const login = await fetch(`http://127.0.0.1:${port}/api/app-auth`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: "fake-app-pass-do-not-use" }) });
     const cookie = (login.headers.get("set-cookie") || "").split(";")[0];
@@ -94,7 +94,6 @@ describe("legs api", () => {
     expect(shown.ok).toBe(true);
     expect(shown.days[0].items.length).toBeGreaterThan(0);
     expect(existsSync(join(dataDir, "legs", HEX, day + ".json"))).toBe(false);
-    chmodSync(join(dataDir, "legs", HEX), 0o700);
   }, 20000);
 
   it("lists a long unseen leg once, on the day the aircraft was seen again", async () => {
