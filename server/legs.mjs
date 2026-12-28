@@ -246,6 +246,8 @@ export function buildDayItems(points, settings) {
     if (startIdx > 0) {
       let k = startIdx - 1;
       while (k >= 0 && ground[k]) {
+        const silence = k + 1 < pts.length && pts[k + 1].t - pts[k].t >= settings.taxiSitMs;
+        if (silence && k < startIdx - 1) break;
         if (k < startIdx - 1 && stillFor(pts, k, settings.taxiSitMs, settings)) break;
         taxi.add(k);
         k -= 1;
@@ -258,6 +260,8 @@ export function buildDayItems(points, settings) {
       let still = true;
       while (k < pts.length && ground[k]) {
         const moved = distFt(anchor, pts[k], settings.feetPerNm) >= settings.possibleMoveFt;
+        const silence = pts[k].t - pts[k - 1].t >= settings.taxiSitMs;
+        if (silence) break;
         if (moved && still && pts[k].t - stillSince >= settings.taxiSitMs) break;
         if (!moved) {
           if (!still) stillSince = pts[k].t;
@@ -307,42 +311,51 @@ function sameWayRun(points, settings) {
 }
 
 function addGroundMoves(items, stretch, settings) {
-  if (stretch.length < 2) return;
-  // Split on 2 minutes still.
+  if (stretch.length < 1) return;
+  const segments = [];
   let start = 0;
   for (let i = 1; i <= stretch.length; i++) {
-    const ended = i === stretch.length || (i > start && stretch[i].t - stretch[i - 1].t >= settings.groundStillMs && distFt(stretch[i - 1], stretch[i], settings.feetPerNm) < settings.possibleMoveFt);
-    if (!ended) continue;
-    const piece = stretch.slice(start, i);
+    const silence = i < stretch.length && stretch[i].t - stretch[i - 1].t >= settings.taxiSitMs;
+    const still = i < stretch.length && stretch[i].t - stretch[i - 1].t >= settings.groundStillMs && distFt(stretch[i - 1], stretch[i], settings.feetPerNm) < settings.possibleMoveFt;
+    if (i !== stretch.length && !silence && !still) continue;
+    segments.push({ points: stretch.slice(start, i), afterSilence: start > 0 && stretch[start].t - stretch[start - 1].t >= settings.taxiSitMs, prev: start > 0 ? stretch[start - 1] : null });
     start = i;
-    if (piece.length < 2) continue;
-    emitMove(items, piece, settings);
   }
-  // Signal-gap move: first and last parked apart.
-  const first = stretch[0];
-  const last = stretch[stretch.length - 1];
-  for (let i = 1; i < stretch.length; i++) {
-    if (stretch[i].t - stretch[i - 1].t < settings.groundStillMs) continue;
-    const moved = distFt(stretch[i - 1], stretch[i], settings.feetPerNm);
+  for (const segment of segments) {
+    const piece = segment.points;
+    if (!segment.afterSilence) {
+      if (piece.length >= 2) emitMove(items, piece, settings);
+      continue;
+    }
+    const again = piece[0];
+    const moving = typeof again.gs === "number" && again.gs >= settings.moveSpeedKt;
+    if (moving) {
+      if (piece.length < 2) continue;
+      const before = items.length;
+      emitMove(items, piece, settings);
+      if (items.length > before) items[items.length - 1].aboutStart = true;
+      continue;
+    }
+    if (piece.length >= 2) emitMove(items, piece, settings);
+    if (!segment.prev) continue;
+    const moved = distFt(segment.prev, again, settings.feetPerNm);
     if (moved < settings.possibleMoveFt) continue;
-    const a = fieldOf(stretch[i - 1], settings);
-    const b = fieldOf(stretch[i], settings);
+    const a = fieldOf(segment.prev, settings);
+    const b = fieldOf(again, settings);
     if (!a || !b || a.code !== b.code) continue;
-    const zone = tzFor(stretch[i - 1].lat, stretch[i - 1].lon);
+    const zone = tzFor(again.lat, again.lon);
     items.push({
       kind: moved >= settings.signalMoveFt ? "ground" : "possible",
-      t: stretch[i - 1].t,
-      day: dayKey(stretch[i - 1].t, zone),
+      t: again.t,
+      day: dayKey(again.t, zone),
       place: a.code,
       feet: Math.round(moved),
       unknownTime: true,
-      zoneShort: zoneShort(stretch[i - 1].t, zone),
-      startClock: clockParts(stretch[i - 1].t, zone).text,
-      endClock: clockParts(stretch[i].t, zone).text,
+      zoneShort: zoneShort(again.t, zone),
+      startClock: clockParts(segment.prev.t, zone).text,
+      endClock: clockParts(again.t, zone).text,
     });
   }
-  void first;
-  void last;
 }
 
 function emitMove(items, piece, settings) {

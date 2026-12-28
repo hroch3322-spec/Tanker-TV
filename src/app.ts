@@ -3411,7 +3411,8 @@ function itemHtml(item: Record<string, unknown>, showAll: boolean) {
     return `<div class="histmove">Ground move · ${esc(String(item.place))} · exact time unknown (between ${esc(String(item.startClock))} and ${esc(String(item.endClock))} ${esc(String(item.zoneShort))})</div>`;
   }
   if (item.kind === "ground") {
-    return `<div class="histmove">Ground move · ${esc(String(item.startClock))} to ${esc(String(item.endClock))} ${esc(String(item.zoneShort))} · ${esc(String(item.place))} · ${esc(String(item.feet))} ft</div>`;
+    const about = item.aboutStart ? "about " : "";
+    return `<div class="histmove">Ground move · ${about}${esc(String(item.startClock))} to ${esc(String(item.endClock))} ${esc(String(item.zoneShort))} · ${esc(String(item.place))} · ${esc(String(item.feet))} ft</div>`;
   }
   if (item.kind === "possible" && !showAll) return "";
   return `<div class="histmaybe">Possible move · ${esc(String(item.startClock))} ${esc(String(item.zoneShort))} · ${esc(String(item.place))} · ${esc(String(item.feet))} ft</div>`;

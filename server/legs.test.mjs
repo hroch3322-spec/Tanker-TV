@@ -170,6 +170,44 @@ describe("server legs", () => {
     expect(leg.day).toBe("2026-12-27");
   });
 
+  it("keeps one leg and no ground moves when taxi ends in a long silence", () => {
+    const out = (start) => start + 43 * 60000 + 180000;
+    const day = (start, taxiFrom) => [
+      p(start, taxiFrom.la, taxiFrom.lo, "ground", { gs: 13, nac_p: 11, track: 0 }),
+      p(start + 60000, taxiFrom.la + 0.0015, taxiFrom.lo, "ground", { gs: 12, nac_p: 11, track: 0 }),
+      p(start + 180000, taxiFrom.la, taxiFrom.lo, 2500, { gs: 140 }),
+      p(start + 20 * 60000, 37.0, -105.6, 12000, { gs: 180 }),
+      p(out(start), abq.la, abq.lo, 2800, { gs: 130 }),
+      p(out(start) + 60000, abq.la, abq.lo, "ground", { gs: 8, nac_p: 11 }),
+      p(out(start) + 120000, abq.la + 0.0012, abq.lo, "ground", { gs: 4, nac_p: 11, track: 0 }),
+    ];
+    const first = Date.parse("2026-12-27T16:00:00Z");
+    const second = out(first) + 120000 + 23.5 * 3600000;
+    // Day 2 is first seen already taxiing, about 900 ft from the last taxi-in spot.
+    const items = buildDayItems([...day(first, cos), ...day(second, { la: abq.la + 0.0012 + 900 / 364000, lo: abq.lo })], settings);
+    for (const key of ["2026-12-27", "2026-12-28"]) {
+      const dayItems = items.filter((item) => item.day === key);
+      expect(dayItems.filter((item) => item.kind === "leg"), key).toHaveLength(1);
+      expect(dayItems.filter((item) => item.kind === "ground" || item.kind === "possible"), key).toHaveLength(0);
+    }
+  });
+
+  it("lists one about-time ground move when seen again already moving and not taking off", () => {
+    const t = Date.parse("2026-12-28T18:00:00Z");
+    const items = buildDayItems([
+      p(t, cos.la, cos.lo, "ground", { gs: 4, nac_p: 11 }),
+      p(t + 23.5 * 3600000, cos.la + 900 / 364000, cos.lo, "ground", { gs: 13, nac_p: 11, track: 0 }),
+      p(t + 23.5 * 3600000 + 60000, cos.la + 900 / 364000 + 400 / 364000, cos.lo, "ground", { gs: 13, nac_p: 11, track: 0 }),
+      p(t + 23.5 * 3600000 + 120000, cos.la + 900 / 364000 + 400 / 364000, cos.lo, "ground", { gs: 0, nac_p: 11 }),
+    ], settings);
+    const moves = items.filter((item) => item.kind === "ground" || item.kind === "possible");
+    expect(moves).toHaveLength(1);
+    expect(moves[0].unknownTime).toBeFalsy();
+    expect(moves[0].aboutStart).toBe(true);
+    expect(moves[0].feet).toBeLessThan(700);
+    expect(moves[0].feet).toBeGreaterThan(300);
+  });
+
   it("reads old points that have no squawk", () => {
     const t = Date.parse("2026-12-28T18:00:00Z");
     const items = buildDayItems([
