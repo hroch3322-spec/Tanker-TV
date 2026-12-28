@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   buildHistoryLegs,
+  dayTotalMs,
+  durationLabel,
   emptyDayMessage,
   legLine,
   localDayKey,
   placeName,
+  shouldReloadDay,
   type HistoryLimits,
 } from "../src/lib/historyView";
 import bases from "../src/data/bases.json";
@@ -29,6 +32,7 @@ describe("history screen legs", () => {
         pt(start + 180000, abq.la, abq.lo, "ground"),
       ],
       limits,
+      B,
     );
     expect(legs).toHaveLength(1);
     expect(legs[0].end.t - legs[0].start.t).toBe(180000);
@@ -50,6 +54,7 @@ describe("history screen legs", () => {
         pt(start + 2 * 3600000 + 60000, abq.la, abq.lo, "ground"),
       ],
       limits,
+      B,
     );
     expect(legs).toHaveLength(1);
     expect(localDayKey(legs[0].start.t, "America/Denver")).toBe("2026-12-27");
@@ -65,6 +70,7 @@ describe("history screen legs", () => {
         pt(start + 80 * 60000, abq.la, abq.lo, "ground"),
       ],
       limits,
+      B,
     );
     expect(legs[0].gap).toBe(true);
     expect(legLine(legs[0], B, limits, start, start)).toContain("signal lost");
@@ -72,10 +78,10 @@ describe("history screen legs", () => {
 
   it("says already airborne, airborne now, and near an airport", () => {
     const now = Date.now();
-    const open = buildHistoryLegs([pt(now - 5 * 60000, 39.2, -104.9, 12000)], limits);
+    const open = buildHistoryLegs([pt(now - 5 * 60000, 39.2, -104.9, 12000)], limits, B);
     expect(legLine(open[0], B, limits, now, now - 5 * 60000)).toContain("already airborne");
     expect(legLine(open[0], B, limits, now, now - 5 * 60000)).toContain("airborne now");
-    const stale = buildHistoryLegs([pt(now - 20 * 60000, 39.2, -104.9, 12000)], limits);
+    const stale = buildHistoryLegs([pt(now - 20 * 60000, 39.2, -104.9, 12000)], limits, B);
     expect(legLine(stale[0], B, limits, now, now - 20 * 60000)).toContain("signal lost");
     expect(placeName({ t: now, lat: 38.0, lon: -105.5, alt_baro: "ground" }, B, limits)).toMatch(/^near |^[A-Z0-9]+$/);
   });
@@ -85,5 +91,70 @@ describe("history screen legs", () => {
     expect(emptyDayMessage({ dayKey: "2026-12-01", firstRecorded: Date.parse("2026-12-20T18:00:00Z"), recordingStarted: "2026-12-20", pointsThatDay: 0 })).toBe("Not recorded yet");
     expect(emptyDayMessage({ dayKey: "2026-12-28", firstRecorded: Date.parse("2026-12-20T18:00:00Z"), recordingStarted: "2026-12-20", pointsThatDay: 0 })).toBe("No signal that day");
     expect(emptyDayMessage({ dayKey: "2026-12-28", firstRecorded: Date.parse("2026-12-20T18:00:00Z"), recordingStarted: "2026-12-20", pointsThatDay: 4 })).toBe("No legs recorded");
+  });
+
+  it("uses an old far ground point only when the takeoff is possible", () => {
+    const start = Date.parse("2026-12-28T18:00:00Z");
+    const far = buildHistoryLegs(
+      [
+        pt(start - 3 * 3600000, abq.la, abq.lo, "ground"),
+        pt(start, cos.la, cos.lo, 9000),
+        pt(start + 20 * 60000, cos.la + 0.2, cos.lo, 9000),
+      ],
+      limits,
+      B,
+    );
+    expect(legLine(far[0], B, limits, start, start)).toContain("already airborne");
+    expect(legLine(far[0], B, limits, start, start)).not.toContain("ABQ to");
+    const near = buildHistoryLegs(
+      [
+        pt(start - 10 * 60000, cos.la, cos.lo, "ground"),
+        pt(start, cos.la + 0.02, cos.lo, 4000),
+      ],
+      limits,
+      B,
+    );
+    expect(legLine(near[0], B, limits, start, start)).toContain("COS to");
+  });
+
+  it("ends a leg after two slow minutes near a base and ignores a slow pass", () => {
+    const start = Date.parse("2026-12-28T18:00:00Z");
+    const parked = buildHistoryLegs(
+      [
+        { t: start, lat: cos.la, lon: cos.lo, alt_baro: 3000, gs: 120 },
+        { t: start + 60000, lat: cos.la, lon: cos.lo, alt_baro: 500, gs: 20 },
+        { t: start + 120000, lat: cos.la, lon: cos.lo, alt_baro: 400, gs: 10 },
+        { t: start + 180000, lat: cos.la, lon: cos.lo, alt_baro: 400, gs: 5 },
+      ],
+      limits,
+      B,
+    );
+    expect(parked).toHaveLength(1);
+    expect(parked[0].landed).toBe(true);
+    expect(parked[0].end.t).toBe(start + 60000);
+    const pass = buildHistoryLegs(
+      [
+        { t: start, lat: cos.la + 0.4, lon: cos.lo, alt_baro: 4000, gs: 140 },
+        { t: start + 30000, lat: cos.la, lon: cos.lo, alt_baro: 800, gs: 25 },
+        { t: start + 60000, lat: cos.la - 0.4, lon: cos.lo, alt_baro: 4000, gs: 140 },
+      ],
+      limits,
+      B,
+    );
+    expect(pass).toHaveLength(1);
+    expect(pass[0].open).toBe(true);
+    expect(pass[0].landed).toBeUndefined();
+  });
+
+  it("adds the leg times that are shown and reloads today when opened", () => {
+    const legs = [
+      { start: { t: 0, lat: 0, lon: 0 }, end: { t: 40 * 60000 + 20000, lat: 0, lon: 0 }, origin: null, pts: [], last: { t: 0, lat: 0, lon: 0 } },
+      { start: { t: 0, lat: 0, lon: 0 }, end: { t: 3 * 60000 + 20000, lat: 0, lon: 0 }, origin: null, pts: [], last: { t: 0, lat: 0, lon: 0 } },
+    ];
+    expect(durationLabel(40 * 60000 + 20000)).toBe("40 min");
+    expect(durationLabel(3 * 60000 + 20000)).toBe("3 min");
+    expect(durationLabel(dayTotalMs(legs))).toBe("43 min");
+    expect(shouldReloadDay("2026-12-28", "2026-12-28", true)).toBe(true);
+    expect(shouldReloadDay("2026-12-27", "2026-12-28", true)).toBe(false);
   });
 });

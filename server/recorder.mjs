@@ -1017,33 +1017,31 @@ export function createRecorder(opts) {
     return join(dataDir, "archives", kind);
   }
 
-  function monthKey(ms) {
-    return pacificDay(ms).slice(0, 7);
+  function archivePath(kind, day) {
+    return join(archiveDir(kind), day + ".jsonl.gz");
   }
 
-  function archivePath(kind, month) {
-    return join(archiveDir(kind), month + ".jsonl.gz");
+  function snapshotPath(kind, day) {
+    return join(archiveDir(kind), day + ".snap.gz");
   }
 
-  function readArchiveMonth(kind, month) {
-    const file = archivePath(kind, month);
-    if (!existsSync(file)) return [];
+  function readGzipJsonl(file) {
+    const text = gunzipSync(readFileSync(file)).toString("utf8");
+    return text
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+  }
+
+  function readArchiveDay(kind, day) {
+    const file = archivePath(kind, day);
+    if (!existsSync(file)) return { ok: true, events: [] };
     try {
-      const text = gunzipSync(readFileSync(file)).toString("utf8");
-      return text
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => {
-          try {
-            return JSON.parse(line);
-          } catch {
-            return null;
-          }
-        })
-        .filter(Boolean);
+      return { ok: true, events: readGzipJsonl(file) };
     } catch (e) {
+      quarantineBad(file);
       noteSoftError(e);
-      return [];
+      return { ok: false, events: [] };
     }
   }
 
@@ -1051,40 +1049,90 @@ export function createRecorder(opts) {
     return JSON.stringify(ev);
   }
 
-  function writeArchiveMonth(kind, month, events) {
-    ensureDir(archiveDir(kind));
-    const file = archivePath(kind, month);
+  function writeGzipFile(file, text) {
+    ensureDir(dirname(file));
     const tmp = file + ".tmp";
-    const text = events.map((ev) => JSON.stringify(ev)).join("\n") + (events.length ? "\n" : "");
     writeFileSync(tmp, gzipSync(text));
     const check = gunzipSync(readFileSync(tmp)).toString("utf8");
     if (check !== text) throw new Error("archive verify failed");
     renameSync(tmp, file);
   }
 
-  function archiveOldEvents(kind, events) {
-    const byMonth = new Map();
-    for (const ev of events) {
-      const month = monthKey(ev.t);
-      if (!byMonth.has(month)) byMonth.set(month, []);
-      byMonth.get(month).push(ev);
+  function writeArchiveDay(kind, day, events) {
+    const text = events.map((ev) => JSON.stringify(ev)).join("\n") + (events.length ? "\n" : "");
+    writeGzipFile(archivePath(kind, day), text);
+  }
+
+  function snapshotDays(kind) {
+    const dir = archiveDir(kind);
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir)
+      .filter((name) => name.endsWith(".snap.gz"))
+      .map((name) => name.slice(0, 10))
+      .filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day))
+      .sort();
+  }
+
+  function readSnapshot(kind, day) {
+    const file = snapshotPath(kind, day);
+    if (!existsSync(file)) return null;
+    try {
+      return JSON.parse(gunzipSync(readFileSync(file)).toString("utf8"));
+    } catch (e) {
+      quarantineBad(file);
+      noteSoftError(e);
+      return null;
     }
-    for (const [month, rows] of byMonth) {
-      if (opts.onArchiveStep) opts.onArchiveStep("read", { kind, month });
-      const existing = readArchiveMonth(kind, month);
-      const seen = new Set(existing.map(eventKey));
-      const merged = existing.slice();
+  }
+
+  function writeSnapshot(kind, day, active) {
+    writeGzipFile(snapshotPath(kind, day), JSON.stringify(active));
+  }
+
+  function activeMapFrom(rows) {
+    const active = new Map();
+    for (const ev of rows || []) {
+      if (!ev || !ev.id) continue;
+      if (ev.op === "remove") active.delete(ev.id);
+      else if (ev.op === "upsert") active.set(ev.id, ev);
+    }
+    return active;
+  }
+
+  function archiveOldEvents(kind, events) {
+    const byDay = new Map();
+    for (const ev of events) {
+      const day = pacificDay(ev.t);
+      if (!byDay.has(day)) byDay.set(day, []);
+      byDay.get(day).push(ev);
+    }
+    for (const [day, rows] of byDay) {
+      if (opts.onArchiveStep) opts.onArchiveStep("read", { kind, day });
+      const existing = readArchiveDay(kind, day);
+      const base = existing.ok ? existing.events : [];
+      const seen = new Set(base.map(eventKey));
+      const fresh = [];
       for (const ev of rows) {
         const key = eventKey(ev);
         if (seen.has(key)) continue;
         seen.add(key);
-        merged.push(ev);
+        fresh.push(ev);
       }
-      merged.sort((a, b) => a.t - b.t);
-      if (opts.onArchiveStep) opts.onArchiveStep("write", { kind, month });
-      writeArchiveMonth(kind, month, merged);
-      if (opts.onArchiveStep) opts.onArchiveStep("verified", { kind, month });
+      if (!fresh.length && existing.ok) continue;
+      const merged = base.concat(fresh).sort((a, b) => a.t - b.t);
+      if (opts.onArchiveStep) opts.onArchiveStep("write", { kind, day });
+      writeArchiveDay(kind, day, merged);
+      if (opts.onArchiveStep) opts.onArchiveStep("verified", { kind, day });
+      const prevDays = snapshotDays(kind).filter((d) => d < day);
+      const prev = prevDays.length ? readSnapshot(kind, prevDays[prevDays.length - 1]) : [];
+      const active = activeMapFrom(prev);
+      for (const ev of merged) {
+        if (ev.op === "remove") active.delete(ev.id);
+        else if (ev.op === "upsert") active.set(ev.id, ev);
+      }
+      writeSnapshot(kind, day, [...active.values()]);
     }
+    return true;
   }
 
   function dropOldArchives(now) {
@@ -1095,30 +1143,36 @@ export function createRecorder(opts) {
       const dir = join(root, kind);
       if (!statSync(dir).isDirectory()) continue;
       for (const name of readdirSync(dir)) {
-        const month = name.slice(0, 7);
-        if (/^\d{4}-\d{2}$/.test(month) && month < cutoff.slice(0, 7)) rmSync(join(dir, name));
+        const day = name.slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(day) && day < cutoff) rmSync(join(dir, name));
       }
     }
   }
 
   function compactEvents(kind, file, map, hashes, now) {
     if (!existsSync(file)) return;
-    const cutoff = now - setting("eventLiveDays", 8) * 24 * 3600 * 1000;
-    const events = readEvents(file);
-    const before = events.filter((ev) => ev.t < cutoff);
-    const after = events.filter((ev) => ev.t >= cutoff);
-    if (before.length) archiveOldEvents(kind, before);
-    if (opts.onArchiveStep) opts.onArchiveStep("archived", { kind });
-    const kept = [];
-    const live = new Map();
-    for (const ev of before) {
-      if (ev.op === "remove") live.delete(ev.id);
-      else live.set(ev.id, ev);
+    try {
+      const cutoff = now - setting("eventLiveDays", 8) * 24 * 3600 * 1000;
+      const events = readEvents(file);
+      const before = events.filter((ev) => ev.t < cutoff);
+      const after = events.filter((ev) => ev.t >= cutoff);
+      if (before.length) archiveOldEvents(kind, before);
+      if (opts.onArchiveStep) opts.onArchiveStep("archived", { kind });
+      const kept = [];
+      const live = new Map();
+      for (const ev of before) {
+        if (ev.op === "remove") live.delete(ev.id);
+        else live.set(ev.id, ev);
+      }
+      for (const ev of live.values()) kept.push(ev);
+      kept.push(...after);
+      const next = kept.map((ev) => JSON.stringify(ev)).join("\n") + (kept.length ? "\n" : "");
+      const prev = readFileSync(file, "utf8");
+      if (next !== prev) atomicWrite(file, next);
+      if (opts.onArchiveStep) opts.onArchiveStep("live-rewritten", { kind });
+    } catch (e) {
+      noteSoftError(e);
     }
-    for (const ev of live.values()) kept.push(ev);
-    kept.push(...after);
-    atomicWrite(file, kept.map((ev) => JSON.stringify(ev)).join("\n") + (kept.length ? "\n" : ""));
-    if (opts.onArchiveStep) opts.onArchiveStep("live-rewritten", { kind });
     void map;
     void hashes;
   }
@@ -1366,15 +1420,24 @@ export function createRecorder(opts) {
 
   function eventsFor(kind, atMs) {
     const file = kind === "fires" ? firesFile : kind === "tfrs" ? tfrsFile : perimetersFile;
-    const endMonth = monthKey(atMs);
-    const startMonth = addPacificDays(pacificDay(atMs), -settings.retainDays).slice(0, 7);
+    const endDay = pacificDay(atMs);
+    const startDay = addPacificDays(endDay, -settings.retainDays);
+    const snaps = snapshotDays(kind).filter((day) => day < endDay && day >= startDay);
+    const snapDay = snaps.length ? snaps[snaps.length - 1] : null;
     const rows = [];
+    if (snapDay) {
+      const snap = readSnapshot(kind, snapDay);
+      if (snap) rows.push(...snap);
+    }
+    const fromDay = snapDay ? addPacificDays(snapDay, 1) : startDay;
     const dir = archiveDir(kind);
     if (existsSync(dir)) {
       for (const name of readdirSync(dir).sort()) {
-        const month = name.slice(0, 7);
-        if (month < startMonth || month > endMonth) continue;
-        rows.push(...readArchiveMonth(kind, month));
+        if (!name.endsWith(".jsonl.gz")) continue;
+        const day = name.slice(0, 10);
+        if (day < fromDay || day > endDay) continue;
+        const read = readArchiveDay(kind, day);
+        if (read.ok) rows.push(...read.events);
       }
     }
     rows.push(...readEvents(file));
@@ -1387,6 +1450,7 @@ export function createRecorder(opts) {
       seen.add(key);
       unique.push(ev);
     }
+    mem.lastActiveFiles = { kind, snapDay, fromDay, endDay };
     return unique;
   }
 
@@ -1415,6 +1479,11 @@ export function createRecorder(opts) {
         airportNearNm: setting("airportNearNm", 3),
         airborneNowMs: setting("airborneNowMs", 600000),
         legGapMs: setting("legGapMs", 2700000),
+        parkNearNm: setting("parkNearNm", 1.6),
+        parkMaxKt: setting("parkMaxKt", 40),
+        parkMinMs: setting("parkMinMs", 120000),
+        takeoffNearNm: setting("takeoffNearNm", 10),
+        takeoffMaxKt: setting("takeoffMaxKt", 450),
       };
     },
     recordAircraft,

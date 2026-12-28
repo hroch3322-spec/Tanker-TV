@@ -68,8 +68,10 @@ import { airportAt } from "./lib/airports";
 import {
   buildHistoryLegs,
   dayLabel,
+  dayTotalMs,
   durationLabel,
   emptyDayMessage,
+  shouldReloadDay,
   legLine,
   localDayKey,
   startZone,
@@ -3358,7 +3360,12 @@ function histLimits(raw?: Partial<HistoryLimits> | null): HistoryLimits {
     baseNearNm: raw?.baseNearNm ?? 3,
     airportNearNm: raw?.airportNearNm ?? 3,
     airborneNowMs: raw?.airborneNowMs ?? 600000,
-    legGapMs: raw?.legGapMs ?? 2700000,
+      legGapMs: raw?.legGapMs ?? 2700000,
+    parkNearNm: raw?.parkNearNm ?? 1.6,
+    parkMaxKt: raw?.parkMaxKt ?? 40,
+    parkMinMs: raw?.parkMinMs ?? 120000,
+    takeoffNearNm: raw?.takeoffNearNm ?? 10,
+    takeoffMaxKt: raw?.takeoffMaxKt ?? 450,
   };
 }
 
@@ -3391,7 +3398,7 @@ async function loadHistoryDay(dayKey: string) {
     state.recordingStarted = j.recordingStarted ?? null;
     state.limits = histLimits(j.limits);
     const points = j.points as HistoryPoint[];
-    const legs = buildHistoryLegs(points, state.limits).filter((leg) => localDayKey(leg.start.t, startZone(leg.origin || leg.start, B)) === dayKey);
+    const legs = buildHistoryLegs(points, state.limits, B).filter((leg) => localDayKey(leg.start.t, startZone(leg.origin || leg.start, B)) === dayKey);
     const lastSeen = points.length ? points[points.length - 1].t : null;
     let html = "";
     if (!legs.length) {
@@ -3405,11 +3412,11 @@ async function loadHistoryDay(dayKey: string) {
         pointsThatDay,
       })}</div>`;
     } else {
-      const total = legs.reduce((sum, leg) => sum + (leg.end.t - leg.start.t), 0);
+      const total = dayTotalMs(legs);
       html = `<div class="hint">${legs.length} leg${legs.length === 1 ? "" : "s"} · ${durationLabel(total)}</div>`;
       for (const leg of legs) html += `<div class="histleg">${esc(legLine(leg, B, state.limits, Date.now(), lastSeen))}</div>`;
     }
-    const total = legs.reduce((sum, leg) => sum + (leg.end.t - leg.start.t), 0);
+    const total = dayTotalMs(legs);
     state.days[dayKey] = {
       html,
       summary: legs.length ? `${legs.length} leg${legs.length === 1 ? "" : "s"} · ${durationLabel(total)}` : "",
@@ -3465,7 +3472,7 @@ function paintHistory() {
     btn.onclick = () => {
       const key = btn.dataset.day || "";
       state.open = state.open === key ? null : key;
-      if (state.open && !state.days[key]?.html) void loadHistoryDay(key);
+      if (state.open && shouldReloadDay(key, recentDayKeys(1)[0], !!state.days[key]?.html)) void loadHistoryDay(key);
       else paintHistory();
     };
   });

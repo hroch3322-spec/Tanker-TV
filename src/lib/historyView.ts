@@ -1,5 +1,5 @@
 import { airportAt, AIRPORTS } from "./airports";
-import { nearest } from "./geo";
+import { distNM, nearest } from "./geo";
 import { tzFor } from "./tz";
 
 export type HistoryPoint = {
@@ -18,6 +18,7 @@ export type HistoryLeg = {
   end: HistoryPoint;
   gap?: boolean;
   open?: boolean;
+  landed?: boolean;
 };
 
 export type HistoryLimits = {
@@ -25,6 +26,11 @@ export type HistoryLimits = {
   airportNearNm: number;
   airborneNowMs: number;
   legGapMs: number;
+  parkNearNm?: number;
+  parkMaxKt?: number;
+  parkMinMs?: number;
+  takeoffNearNm?: number;
+  takeoffMaxKt?: number;
 };
 
 export type PlaceBase = { c: string; n: string; la: number; lo: number };
@@ -33,13 +39,57 @@ function isGround(point: HistoryPoint) {
   return point.alt_baro === "ground";
 }
 
-export function buildHistoryLegs(points: HistoryPoint[], limits: HistoryLimits): HistoryLeg[] {
+function nearField(point: HistoryPoint, bases: PlaceBase[], nearNm: number) {
+  const base = nearest(point.lat, point.lon, bases, (b) => b.la, (b) => b.lo);
+  if (base && base.d <= nearNm) return true;
+  return !!airportAt(point.lat, point.lon, nearNm);
+}
+
+function slowNear(point: HistoryPoint, bases: PlaceBase[], limits: HistoryLimits) {
+  const speed = typeof point.gs === "number" ? point.gs : null;
+  if (speed == null || speed >= (limits.parkMaxKt ?? 40)) return false;
+  return nearField(point, bases, limits.parkNearNm ?? 1.6);
+}
+
+function groundFlags(points: HistoryPoint[], bases: PlaceBase[], limits: HistoryLimits) {
+  const ground = points.map((point) => isGround(point));
+  const minMs = limits.parkMinMs ?? 120000;
+  let i = 0;
+  while (i < points.length) {
+    if (!slowNear(points[i], bases, limits)) {
+      i += 1;
+      continue;
+    }
+    let j = i;
+    while (j + 1 < points.length && slowNear(points[j + 1], bases, limits)) j += 1;
+    if (points[j].t - points[i].t >= minMs) {
+      for (let k = i; k <= j; k++) ground[k] = true;
+    }
+    i = j + 1;
+  }
+  return ground;
+}
+
+function usableOrigin(lastGnd: HistoryPoint | null, firstAir: HistoryPoint, limits: HistoryLimits) {
+  if (!lastGnd) return null;
+  const dist = distNM(lastGnd.lat, lastGnd.lon, firstAir.lat, firstAir.lon);
+  if (dist <= (limits.takeoffNearNm ?? 10)) return lastGnd;
+  const gap = firstAir.t - lastGnd.t;
+  const hours = Math.max(0, gap) / 3600000;
+  const possible = dist <= (limits.takeoffMaxKt ?? 450) * hours;
+  if (gap <= limits.legGapMs && possible) return lastGnd;
+  return null;
+}
+
+export function buildHistoryLegs(points: HistoryPoint[], limits: HistoryLimits, bases: PlaceBase[] = []): HistoryLeg[] {
   const pts = points.filter((p) => p && Number.isFinite(p.t) && p.lat != null && p.lon != null).slice().sort((a, b) => a.t - b.t);
+  const ground = groundFlags(pts, bases, limits);
   const legs: HistoryLeg[] = [];
   let cur: HistoryLeg | null = null;
   let lastGnd: HistoryPoint | null = null;
-  for (const p of pts) {
-    const gnd = isGround(p);
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    const gnd = ground[i];
     if (cur && p.t - cur.last.t > limits.legGapMs) {
       cur.end = cur.last;
       cur.gap = true;
@@ -47,12 +97,13 @@ export function buildHistoryLegs(points: HistoryPoint[], limits: HistoryLimits):
       cur = null;
     }
     if (!cur) {
-      if (!gnd) cur = { start: p, origin: lastGnd, pts: [p], last: p, end: p };
+      if (!gnd) cur = { start: p, origin: usableOrigin(lastGnd, p, limits), pts: [p], last: p, end: p };
     } else {
       cur.pts.push(p);
       cur.last = p;
       if (gnd) {
         cur.end = p;
+        cur.landed = true;
         legs.push(cur);
         cur = null;
       }
@@ -65,6 +116,18 @@ export function buildHistoryLegs(points: HistoryPoint[], limits: HistoryLimits):
     legs.push(cur);
   }
   return legs;
+}
+
+export function shownDurationMs(ms: number) {
+  return Math.max(0, Math.round(ms / 60000)) * 60000;
+}
+
+export function dayTotalMs(legs: HistoryLeg[]) {
+  return legs.reduce((sum, leg) => sum + shownDurationMs(leg.end.t - leg.start.t), 0);
+}
+
+export function shouldReloadDay(dayKey: string, todayKey: string, alreadyLoaded: boolean) {
+  return dayKey === todayKey || !alreadyLoaded;
 }
 
 export function localDayKey(ms: number, timeZone: string) {
@@ -117,7 +180,7 @@ export function legEndLabel(leg: HistoryLeg, bases: PlaceBase[], limits: History
     const recent = lastSeenMs != null && nowMs - lastSeenMs <= limits.airborneNowMs;
     return recent ? "airborne now" : "signal lost";
   }
-  if (leg.end.alt_baro !== "ground") return "signal lost";
+  if (!leg.landed && leg.end.alt_baro !== "ground") return "signal lost";
   return placeName(leg.end, bases, limits);
 }
 
