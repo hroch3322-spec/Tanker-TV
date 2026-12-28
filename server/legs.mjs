@@ -25,15 +25,6 @@ function distNM(a1, o1, a2, o2) {
 function distFt(a, b, feetPerNm) {
   return distNM(a.lat, a.lon, b.lat, b.lon) * feetPerNm;
 }
-function bearing(a, b) {
-  const y = Math.sin(rad(b.lon - a.lon)) * Math.cos(rad(b.lat));
-  const x = Math.cos(rad(a.lat)) * Math.sin(rad(b.lat)) - Math.sin(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.cos(rad(b.lon - a.lon));
-  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
-}
-function angDiff(a, b) {
-  const d = Math.abs(a - b) % 360;
-  return d > 180 ? 360 - d : d;
-}
 function nearest(lat, lon, rows) {
   let best = null;
   for (const row of rows) {
@@ -315,104 +306,113 @@ export function buildDayItems(points, settings) {
   return items;
 }
 
-function sameWayRun(points, settings) {
-  let run = 1;
-  for (let i = 2; i < points.length; i++) {
-    const fast = (points[i].gs || 0) >= settings.moveSpeedKt && (points[i - 1].gs || 0) >= settings.moveSpeedKt;
-    const same = angDiff(bearing(points[i - 2], points[i - 1]), bearing(points[i - 1], points[i])) <= settings.sameWayDeg;
-    if (fast && same) run += 1;
-    else run = 1;
-    if (run >= 3) return true;
-  }
-  return false;
-}
-
-function nearSameSpot(anchor, point, settings) {
-  const moved = distFt(anchor, point, settings.feetPerNm);
-  const err = Math.max(pointError(anchor), pointError(point));
-  return moved < settings.possibleMoveFt || (err > 0 && moved <= err);
+function hasSpeed(point, settings) {
+  return typeof point.gs === "number" && point.gs >= settings.moveSpeedKt;
 }
 
 function addGroundMoves(items, stretch, settings) {
-  if (stretch.length < 1) return;
+  if (stretch.length < 2) return;
   let i = 0;
   while (i < stretch.length) {
+    if (!hasSpeed(stretch[i], settings)) {
+      i += 1;
+      continue;
+    }
+    let lastSpeed = i;
     let j = i;
+    let inARow = 1;
+    let bestRow = 1;
     while (j + 1 < stretch.length) {
-      const gap = stretch[j + 1].t - stretch[j].t;
-      const stillGap = gap >= settings.groundStillMs && distFt(stretch[j], stretch[j + 1], settings.feetPerNm) < settings.possibleMoveFt;
-      if (stillGap) break;
-      if (gap >= settings.taxiSitMs && !nearSameSpot(stretch[i], stretch[j + 1], settings)) break;
-      j += 1;
-    }
-    const piece = stretch.slice(i, j + 1);
-    const prev = i > 0 ? stretch[i - 1] : null;
-    const silence = prev && piece[0].t - prev.t >= settings.taxiSitMs;
-    const again = piece[0];
-    const moving = typeof again.gs === "number" && again.gs >= settings.moveSpeedKt;
-    if (silence && moving) {
-      if (piece.length >= 2) {
-        const before = items.length;
-        emitMove(items, piece, settings);
-        if (items.length > before) items[items.length - 1].aboutStart = true;
+      const next = stretch[j + 1];
+      if (next.t - stretch[j].t >= settings.taxiSitMs) break;
+      if (hasSpeed(next, settings)) {
+        inARow = hasSpeed(stretch[j], settings) ? inARow + 1 : 1;
+        bestRow = Math.max(bestRow, inARow);
+        j += 1;
+        lastSpeed = j;
+        continue;
       }
-    } else {
-      if (piece.length >= 2) emitMove(items, piece, settings);
-      if (silence && prev && !moving) emitGapMove(items, prev, again, settings);
+      let resume = -1;
+      for (let k = j + 1; k < stretch.length && stretch[k].t - next.t < settings.groundStillMs; k++) {
+        if (hasSpeed(stretch[k], settings)) {
+          resume = k;
+          break;
+        }
+      }
+      if (resume < 0) break;
+      inARow = 0;
+      j = resume - 1;
     }
-    i = j + 1;
+    const speedPts = stretch.slice(i, lastSpeed + 1).filter((point) => hasSpeed(point, settings));
+    if (bestRow >= 2 && speedPts.length >= 2) {
+      const before = items.length;
+      emitSpeedMove(items, speedPts, stretch[Math.min(lastSpeed + 1, stretch.length - 1)], settings);
+      if (items.length > before && i > 0 && stretch[i].t - stretch[i - 1].t >= settings.taxiSitMs) items[items.length - 1].aboutStart = true;
+    }
+    i = lastSpeed + 1;
+  }
+
+  let anchor = 0;
+  while (anchor < stretch.length && hasSpeed(stretch[anchor], settings)) anchor += 1;
+  for (let n = anchor + 1; n < stretch.length; n++) {
+    if (hasSpeed(stretch[n], settings) || hasSpeed(stretch[anchor], settings)) {
+      if (!hasSpeed(stretch[n], settings)) anchor = n;
+      continue;
+    }
+    const moved = distFt(stretch[anchor], stretch[n], settings.feetPerNm);
+    const err = Math.max(pointError(stretch[anchor]), pointError(stretch[n]));
+    if (moved < settings.signalMoveFt || moved <= err) continue;
+    let stayed = true;
+    for (let k = n + 1; k < stretch.length && !hasSpeed(stretch[k], settings); k++) {
+      if (distFt(stretch[anchor], stretch[k], settings.feetPerNm) + settings.possibleMoveFt < moved) {
+        stayed = false;
+        break;
+      }
+    }
+    if (!stayed) continue;
+    emitPossible(items, stretch[anchor], stretch[n], moved, settings);
+    anchor = n;
   }
 }
 
-function emitGapMove(items, prev, again, settings) {
-  const moved = distFt(prev, again, settings.feetPerNm);
-  if (moved < settings.possibleMoveFt) return;
-  const err = Math.max(pointError(prev), pointError(again));
-  if (err > 0 && moved <= err) return;
-  const a = fieldOf(prev, settings);
-  const b = fieldOf(again, settings);
-  if (!a || !b || a.code !== b.code) return;
-  const zone = tzFor(again.lat, again.lon);
-  const dated = dayKey(prev.t, zone) !== dayKey(again.t, zone);
-  const confirmed = moved >= settings.signalMoveFt && moved > err;
+function emitSpeedMove(items, speedPts, endPoint, settings) {
+  const span = distFt(speedPts[0], speedPts[speedPts.length - 1], settings.feetPerNm);
+  const reach = reachFt(speedPts, settings);
+  if (span < settings.groundMoveMinFt && reach < settings.groundMoveMinFt) return;
+  const zone = tzFor(speedPts[0].lat, speedPts[0].lon);
+  const field = fieldOf(speedPts[0], settings);
+  const end = endPoint && endPoint.t >= speedPts[speedPts.length - 1].t ? endPoint : speedPts[speedPts.length - 1];
   items.push({
-    kind: confirmed ? "ground" : "possible",
-    t: again.t,
-    day: dayKey(again.t, zone),
-    place: a.code,
-    feet: Math.round(moved),
-    unknownTime: true,
-    zoneShort: zoneShort(again.t, zone),
-    startClock: whenClock(prev.t, zone, dated),
-    endClock: whenClock(again.t, zone, dated),
+    kind: "ground",
+    t: speedPts[0].t,
+    day: dayKey(speedPts[0].t, zone),
+    place: field ? field.code : placeName(speedPts[0], settings),
+    feet: Math.round(span >= settings.groundMoveMinFt ? span : reach),
+    zoneShort: zoneShort(speedPts[0].t, zone),
+    startClock: clockParts(speedPts[0].t, zone).text,
+    endClock: clockParts(end.t, zone).text,
+    start: speedPts[0].t,
+    end: end.t,
   });
 }
 
-function emitMove(items, piece, settings) {
-  const span = distFt(piece[0], piece[piece.length - 1], settings.feetPerNm);
-  const reach = reachFt(piece, settings);
-  const outBack = sameWayRun(piece, settings);
-  const judged = outBack ? reach : span;
-  if (judged < settings.possibleMoveFt && reach < settings.possibleMoveFt) return;
-  const err = Math.max(pointError(piece[0]), pointError(piece[piece.length - 1]));
-  const hasAcc = piece.some((p) => errorFt(p) != null);
-  let possible = judged < settings.groundMoveMinFt || !hasAcc || judged <= err;
-  if (outBack && reach >= settings.groundMoveMinFt && reach > err) possible = false;
-  if (!outBack && reach >= settings.possibleMoveFt && span < settings.possibleMoveFt) possible = true;
-  if (judged < settings.possibleMoveFt && !(possible && reach >= settings.possibleMoveFt)) return;
-  const zone = tzFor(piece[0].lat, piece[0].lon);
-  const field = fieldOf(piece[0], settings);
+function emitPossible(items, before, after, moved, settings) {
+  const a = fieldOf(before, settings);
+  const b = fieldOf(after, settings);
+  if (a && b && a.code !== b.code) return;
+  const zone = tzFor(after.lat, after.lon);
+  const dated = dayKey(before.t, zone) !== dayKey(after.t, zone);
   items.push({
-    kind: possible ? "possible" : "ground",
-    t: piece[0].t,
-    day: dayKey(piece[0].t, zone),
-    place: field ? field.code : placeName(piece[0], settings),
-    feet: Math.round(outBack || span < settings.possibleMoveFt ? reach : span),
-    zoneShort: zoneShort(piece[0].t, zone),
-    startClock: clockParts(piece[0].t, zone).text,
-    endClock: clockParts(piece[piece.length - 1].t, zone).text,
-    start: piece[0].t,
-    end: piece[piece.length - 1].t,
+    kind: "possible",
+    t: after.t,
+    day: dayKey(after.t, zone),
+    place: a ? a.code : placeName(after, settings),
+    feet: Math.round(moved),
+    zoneShort: zoneShort(after.t, zone),
+    startClock: whenClock(before.t, zone, dated),
+    endClock: whenClock(after.t, zone, dated),
+    start: before.t,
+    end: after.t,
   });
 }
 

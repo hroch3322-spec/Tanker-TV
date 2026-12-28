@@ -52,7 +52,7 @@ describe("server legs", () => {
     const move = (feet, gs = 8) => {
       const dLat = feet / 364000;
       return buildDayItems([
-        p(t, cos.la, cos.lo, "ground", { nac_p: 11 }),
+        p(t, cos.la, cos.lo, "ground", { gs, nac_p: 11, track: 0 }),
         p(t + 30000, cos.la + dLat / 2, cos.lo, "ground", { gs, nac_p: 11, track: 0 }),
         p(t + 60000, cos.la + dLat, cos.lo, "ground", { gs, nac_p: 11, track: 0 }),
         p(t + 90000, cos.la + dLat, cos.lo, "ground", { gs: 4, nac_p: 11, track: 0 }),
@@ -60,9 +60,9 @@ describe("server legs", () => {
       ], settings);
     };
     expect(move(410).some((i) => i.kind === "ground" && i.feet >= 50)).toBe(true);
-    expect(move(60).some((i) => i.kind === "ground" || i.kind === "possible")).toBe(true);
-    expect(move(30).some((i) => i.kind === "possible")).toBe(true);
-    expect(move(10).some((i) => i.kind === "ground")).toBe(false);
+    expect(move(60).some((i) => i.kind === "ground")).toBe(true);
+    expect(move(30).some((i) => i.kind === "ground" || i.kind === "possible")).toBe(false);
+    expect(move(10).some((i) => i.kind === "ground" || i.kind === "possible")).toBe(false);
   });
 
   it("does not invent normal ground moves from a day of drift", () => {
@@ -74,7 +74,7 @@ describe("server legs", () => {
     };
     expect(drift(11).filter((i) => i.kind === "ground")).toHaveLength(0);
     expect(drift(6).filter((i) => i.kind === "ground")).toHaveLength(0);
-    expect(drift(6).filter((i) => i.kind === "possible").length).toBeLessThanOrEqual(1);
+    expect(drift(6).filter((i) => i.kind === "possible")).toHaveLength(0);
   });
 
   it("splits two moves ten minutes apart", () => {
@@ -92,16 +92,16 @@ describe("server legs", () => {
     expect(items.filter((i) => i.kind === "ground").length).toBe(2);
   });
 
-  it("marks a move during a signal gap as time unknown", () => {
+  it("lists a no-speed change of spot as one possible move", () => {
     const t = Date.parse("2026-12-28T18:00:00Z");
-    const gapMove = (feet) => buildDayItems([
-      p(t, cos.la, cos.lo, "ground", { nac_p: 11 }),
-      p(t + 60000, cos.la, cos.lo, "ground", { nac_p: 11 }),
-      p(t + 40 * 60000, cos.la + feet / 364000, cos.lo, "ground", { nac_p: 11 }),
-      p(t + 41 * 60000, cos.la + feet / 364000, cos.lo, "ground", { nac_p: 11 }),
+    const gapMove = (feet, nac) => buildDayItems([
+      p(t, cos.la, cos.lo, "ground", { gs: 0, nac_p: nac, rc: 1 }),
+      p(t + 60000, cos.la + feet / 364000, cos.lo, "ground", { gs: 0, nac_p: nac, rc: 1 }),
     ], settings);
-    expect(gapMove(80).some((i) => i.kind === "possible" && i.unknownTime)).toBe(true);
-    expect(gapMove(400).some((i) => i.kind === "ground" && i.unknownTime)).toBe(true);
+    expect(gapMove(200, 10).filter((i) => i.kind === "possible")).toHaveLength(1);
+    expect(gapMove(200, 10).some((i) => i.kind === "ground")).toBe(false);
+    expect(gapMove(200, 7).filter((i) => i.kind === "possible" || i.kind === "ground")).toHaveLength(0);
+    expect(gapMove(30, 10).filter((i) => i.kind === "possible" || i.kind === "ground")).toHaveLength(0);
   });
 
   it("splits a reload when the landing was not seen and leaves cruise gaps alone", () => {
@@ -223,16 +223,8 @@ describe("server legs", () => {
     };
     for (const items of [wobble(24, 5 * 60000, 150, 7), wobble(6, 20000, 120, 7), wobble(6, 20000, 30, 10)]) {
       expect(items.filter((item) => item.kind === "ground")).toHaveLength(0);
-      const possible = items.filter((item) => item.kind === "possible");
-      expect(possible.length).toBeLessThanOrEqual(1);
-      if (possible[0]) expect(possible[0].feet).toBeLessThan(400);
+      expect(items.filter((item) => item.kind === "possible")).toHaveLength(0);
     }
-    const t = Date.parse("2026-12-28T18:00:00Z");
-    const beforeAfter = buildDayItems([
-      p(t, cos.la, cos.lo, "ground", { gs: 0, nac_p: 10, rc: 1 }),
-      p(t + 60000, cos.la + 200 / 364000, cos.lo, "ground", { gs: 0, nac_p: 10, rc: 1 }),
-    ], settings);
-    expect(beforeAfter.some((item) => item.kind === "ground")).toBe(true);
   });
 
   it("uses the shared base time zone for every base", () => {

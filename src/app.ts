@@ -3405,7 +3405,7 @@ function itemHtml(item: Record<string, unknown>, showAll: boolean) {
     return `<div class="histmove">Ground move · ${about}${esc(String(item.startClock))} to ${esc(String(item.endClock))} ${esc(String(item.zoneShort))} · ${esc(String(item.place))} · ${esc(String(item.feet))} ft</div>`;
   }
   if (item.kind === "possible" && !showAll) return "";
-  return `<div class="histmaybe">Possible move · ${esc(String(item.startClock))} ${esc(String(item.zoneShort))} · ${esc(String(item.place))} · ${esc(String(item.feet))} ft</div>`;
+  return `<div class="histmaybe">Possible move · ${esc(String(item.startClock))} to ${esc(String(item.endClock))} ${esc(String(item.zoneShort))} · ${esc(String(item.place))} · ${esc(String(item.feet))} ft</div>`;
 }
 
 async function loadHistoryDays(start: string, count: number) {
