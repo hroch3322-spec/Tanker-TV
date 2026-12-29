@@ -64,5 +64,6 @@ describe("docker final stage", () => {
     }
     expect(missing).toEqual([]);
     expect([...seen].some((file) => file.endsWith("src/lib/tz-shared.mjs"))).toBe(true);
+    expect([...seen].some((file) => file.endsWith("src/lib/roster-rules.mjs"))).toBe(true);
   });
 });

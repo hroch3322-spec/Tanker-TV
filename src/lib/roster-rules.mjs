@@ -1,0 +1,142 @@
+const KINDS = ["lat", "vlat", "scooper", "lead", "aa"];
+const GACCS = new Set(["AKCC", "NWCC", "NOCC", "SOCC", "NRCC", "GBCC", "SWCC", "RMCC", "EACC", "SACC"]);
+const TAIL_FIELDS = ["id", "r", "h", "sil", "t", "o", "g", "v", "k", "nia", "aktp", "mf", "role", "spd", "su", "delay", "mp", "do", "staff7", "leadMatch"];
+const BASE_FIELDS = ["n", "c", "g", "la", "lo", "el", "v", "l", "m", "p", "pk", "ls", "oc", "hl", "fl", "hr", "rt", "rf", "d", "hz", "bf", "mp"];
+const TEXT_MAX = 500;
+
+function iso(s) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  return !Number.isNaN(Date.parse(s + "T00:00:00Z"));
+}
+
+function badName(value) {
+  const text = String(value || "");
+  return text === "__proto__" || text === "constructor" || text === "prototype";
+}
+
+function clipText(value) {
+  const text = String(value ?? "");
+  if (text.length > TEXT_MAX) return { error: "Text must be 500 characters or less." };
+  return { text };
+}
+
+export function tailError(t, others) {
+  const id = String(t.id || "").trim();
+  if (!id) return "Tanker number is required.";
+  if (badName(id)) return "That name is not allowed.";
+  if (others.some((o) => String(o.id || "").trim().toUpperCase() === id.toUpperCase())) return `${id} is already on the roster.`;
+  const hex = String(t.h || "").trim().toLowerCase();
+  if (hex && !/^[0-9a-f]{6}$/.test(hex)) return "ADS-B hex must be 6 hex characters, or blank.";
+  if (hex && others.some((o) => String(o.h || "").trim().toLowerCase() === hex)) return `${hex} is already on another aircraft.`;
+  if (!KINDS.includes(t.k)) return "Pick a kind.";
+  if (!Number.isFinite(t.g) || t.g < 0) return "Gallons must be a number, zero or more.";
+  if (t.k === "lead" && t.role !== "leadplane" && t.role !== "asm") return "Pick Leadplane or ASM.";
+  if (t.delay != null && (!Number.isFinite(t.delay) || t.delay < 0)) return "Delay before takeoff must be zero or more minutes.";
+  if (t.spd != null && (!Number.isFinite(t.spd) || t.spd < 0)) return "Cruise speed must be zero or more knots, or blank.";
+  if ((t.mp || []).length > 20) return "An aircraft can have at most 20 MAP windows.";
+  if ((t.do || []).length > 400) return "An aircraft can have at most 400 days off.";
+  for (const range of t.mp ?? []) {
+    if (!iso(range[0]) || !iso(range[1])) return "Each MAP window needs a start and end date.";
+    if (range[0] > range[1]) return "A MAP window ends before it starts.";
+  }
+  for (const day of t.do ?? []) {
+    if (!iso(day)) return `Day off ${day} needs YYYY-MM-DD.`;
+  }
+  return null;
+}
+
+export function baseError(b, others) {
+  if (!String(b.n || "").trim()) return "Base name is required.";
+  if (badName(b.n) || badName(b.c)) return "That name is not allowed.";
+  const code = String(b.c || "").trim().toUpperCase();
+  if (!/^[A-Z0-9]{3,4}$/.test(code)) return "Code is the 3 or 4 letter airport identifier.";
+  if (others.some((o) => String(o.c || "").trim().toUpperCase() === code)) return `${code} is already on the roster.`;
+  if (!GACCS.has(b.g)) return "Pick a region.";
+  if (!Number.isFinite(b.la) || b.la < 18 || b.la > 72) return "Enter a latitude between 18 and 72.";
+  if (!Number.isFinite(b.lo) || b.lo < -170 || b.lo > -66) return "Enter a longitude. A west longitude can be typed without a minus sign.";
+  if (!Number.isFinite(b.el)) return "Elevation must be a number.";
+  if ((b.mp || []).length > 20) return "A base can have at most 20 MAP windows.";
+  for (const range of b.mp ?? []) {
+    if (!iso(range[0]) || !iso(range[1])) return "Each MAP window needs a start and end date.";
+    if (range[0] > range[1]) return "A MAP window ends before it starts.";
+  }
+  return null;
+}
+
+function cleanRanges(value) {
+  if (value == null) return undefined;
+  if (!Array.isArray(value)) return { error: "MAP windows must be a list." };
+  if (value.length > 20) return { error: "At most 20 MAP windows." };
+  const ranges = [];
+  for (const range of value) {
+    if (!Array.isArray(range) || range.length < 2) return { error: "Each MAP window needs a start and end date." };
+    ranges.push([String(range[0]), String(range[1])]);
+  }
+  return ranges;
+}
+
+export function cleanTail(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "Aircraft record is missing." };
+  const tail = {};
+  for (const key of TAIL_FIELDS) {
+    if (badName(key) || !(key in raw)) continue;
+    tail[key] = raw[key];
+  }
+  for (const key of ["id", "r", "h", "sil", "t", "o"]) {
+    if (tail[key] == null) continue;
+    const clipped = clipText(tail[key]);
+    if (clipped.error) return clipped;
+    tail[key] = clipped.text;
+  }
+  tail.id = String(tail.id || "").trim();
+  tail.h = String(tail.h || "").trim().toLowerCase();
+  tail.g = Number(tail.g);
+  tail.v = !!tail.v;
+  if (tail.spd != null && tail.spd !== "") tail.spd = Number(tail.spd);
+  else delete tail.spd;
+  if (tail.delay != null && tail.delay !== "") tail.delay = Number(tail.delay);
+  else delete tail.delay;
+  const ranges = cleanRanges(tail.mp);
+  if (ranges && ranges.error) return ranges;
+  if (ranges) tail.mp = ranges;
+  else delete tail.mp;
+  if (tail.do != null) {
+    if (!Array.isArray(tail.do)) return { error: "Days off must be a list." };
+    if (tail.do.length > 400) return { error: "At most 400 days off." };
+    tail.do = tail.do.map((day) => String(day));
+  }
+  return { tail };
+}
+
+export function cleanBase(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "Base record is missing." };
+  const base = {};
+  for (const key of BASE_FIELDS) {
+    if (!(key in raw)) continue;
+    base[key] = raw[key];
+  }
+  for (const key of ["n", "c", "g", "p", "pk", "ls", "oc", "rt", "rf", "d", "hz"]) {
+    if (base[key] == null) continue;
+    const clipped = clipText(base[key]);
+    if (clipped.error) return clipped;
+    base[key] = clipped.text;
+  }
+  base.c = String(base.c || "").trim().toUpperCase();
+  base.la = Number(base.la);
+  base.lo = Number(base.lo);
+  base.el = Number(base.el);
+  for (const key of ["v", "l", "m", "hl", "fl", "hr", "bf"]) base[key] = !!base[key];
+  const ranges = cleanRanges(base.mp);
+  if (ranges && ranges.error) return ranges;
+  if (ranges) base.mp = ranges;
+  else delete base.mp;
+  return { base };
+}
+
+export function cleanName(value) {
+  const name = String(value || "").trim();
+  if (!name) return { error: "Type your name before the first save." };
+  if (name.length > 40) return { error: "Name must be 40 characters or less." };
+  if (badName(name)) return { error: "That name is not allowed." };
+  return { name };
+}

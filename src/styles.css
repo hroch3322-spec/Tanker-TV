@@ -62,7 +62,7 @@ button{font:inherit;cursor:pointer}
 .trackkey span::before{content:"";display:inline-block;width:18px;height:4px;margin-right:4px;vertical-align:middle;background:var(--c)}
 .trackkey span.dash::before{background:repeating-linear-gradient(90deg,#888 0 4px,transparent 4px 7px);height:3px}
 #heightChart{margin-top:8px}
-#heightChart svg{width:100%;height:132px;touch-action:none;display:block}
+#heightChart svg{width:100%;height:132px;touch-action:pan-y;display:block}
 .charthead{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
 .charthead .bname{flex:1;min-width:0}
 .charthead #trackClose{flex:0 0 auto}
@@ -73,9 +73,11 @@ button{font:inherit;cursor:pointer}
 .trackfacts b{display:block;font-size:18px;line-height:1.25;color:var(--ink)}
 .trackslide{margin-top:6px}
 .trackslide.onchart{padding:0 12px 0 52px}
-#trackSlider{width:100%;height:28px;margin:0;accent-color:#111;touch-action:none}
-#trackSlider::-webkit-slider-thumb{width:28px;height:28px}
-#trackSlider::-moz-range-thumb{width:28px;height:28px;border-radius:50%}
+#trackSlider{width:100%;height:28px;margin:0;accent-color:#111;touch-action:pan-y;appearance:none;background:transparent}
+#trackSlider::-webkit-slider-runnable-track{height:6px;background:#c5cdd2;border-radius:4px}
+#trackSlider::-webkit-slider-thumb{appearance:none;width:28px;height:28px;margin-top:-11px;border-radius:50%;background:#111;border:2px solid #fff}
+#trackSlider::-moz-range-thumb{width:28px;height:28px;border-radius:50%;background:#111;border:2px solid #fff}
+#trackSlider::-moz-range-track{height:6px;background:#c5cdd2;border-radius:4px}
 @media(min-width:700px){.trackfacts{grid-template-columns:repeat(4,1fr)}}
 .histpick,#trackClose,#trackRetry{border:1.5px solid var(--ink);background:#fff;border-radius:8px;padding:8px 12px;font-weight:700;color:var(--ink)}
 .histpick{display:block;width:100%;min-height:44px;text-align:left;margin:4px 0}
