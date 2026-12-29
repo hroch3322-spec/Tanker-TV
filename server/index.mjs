@@ -7,6 +7,7 @@ import { gzipSync } from "node:zlib";
 import { buildDayItems, rulesVersion, setLegBases, setLegFleet } from "./legs.mjs";
 import { createRosterStore } from "./roster-store.mjs";
 import { legTrack } from "./leg-track.mjs";
+import { createFireHistory } from "./fire-history.mjs";
 import { prepareTerrain, savedElevations, trimTerrain } from "./terrain.mjs";
 import { loadRecorderSettings } from "./recorder.mjs";
 import {
@@ -26,7 +27,7 @@ import { createServer } from "node:http";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { detailFile, faaPageFile, notamIdFromKey, parseTfrXml } from "./tfr.mjs";
+import { detailFile, faaPageFile, notamIdFromKey, parseTfrXml, tfrPurpose } from "./tfr.mjs";
 import {
   fetchAirplanesLive,
   loadAircraftSettings,
@@ -174,6 +175,10 @@ function dropOldLegCache(settings) {
     const dir = join(root, hex);
     if (!statSync(dir).isDirectory()) continue;
     for (const name of readdirSync(dir)) {
+      if (name === "fire") {
+        for (const f of readdirSync(join(dir, name))) if (Number(f.split(".")[0]) < Date.parse(cutoff)) rmSync(join(dir, name, f), { force: true });
+        continue;
+      }
       if (name.slice(0, 10) < cutoff) rmSync(join(dir, name));
     }
   }
@@ -454,7 +459,7 @@ const TFR_WFS =
 const TFR_LIST = process.env.ATV_TFR_LIST || "https://tfr.faa.gov/tfrapi/exportTfrList";
 const TFR_DOWNLOAD = process.env.ATV_TFR_DOWNLOAD || "https://tfr.faa.gov/download/";
 const TFR_FRESH_MS = 10 * 60 * 1000;
-const tfrState = { at: 0, payload: null, lastError: null };
+const tfrState = { at: 0, payload: null, lastError: null, purposes: {} };
 
 function json(res, status, body) {
   const data = JSON.stringify(body);
@@ -660,6 +665,7 @@ async function getFires(force) {
         if (!j.features) throw new Error("no features");
         fireState.at = Date.now();
         fireState.payload = j.features;
+        fireState.short = fset !== FIRE_EXT;
         fireState.lastError = null;
         return {
           ok: true,
@@ -773,13 +779,17 @@ async function getTfrs() {
     }
     for (const id of listById.keys()) ids.add(id);
     const details = new Map();
+    const purposes = {};
     await mapPool([...ids], 8, async (id) => {
       const file = detailFile(id);
       if (!file) return;
       try {
         const r = await fetchTO(TFR_DOWNLOAD + file, 15000);
         if (!r.ok) return;
-        details.set(id, parseTfrXml(await r.text()));
+        const xml = await r.text();
+        details.set(id, parseTfrXml(xml));
+        const purpose = tfrPurpose(xml);
+        if (purpose) purposes[id] = purpose;
       } catch {
         /* This NOTAM still draws from the published shape. */
       }
@@ -816,6 +826,7 @@ async function getTfrs() {
     const payload = { features, unshaped };
     tfrState.at = Date.now();
     tfrState.payload = payload;
+    tfrState.purposes = purposes;
     tfrState.lastError = null;
     return { ok: true, cached: false, ...payload };
   } catch (e) {
@@ -874,8 +885,8 @@ const recorder = createRecorder({
   nowMs,
   fetchJson,
   getAircraft,
-  getFires,
-  getTfrs,
+  getFires: async (force) => ({ ...(await getFires(force)), shortFields: !!fireState.short }),
+  getTfrs: async () => ({ ...(await getTfrs()), purposes: tfrState.purposes }),
   rosterHexes: HEXES,
   pollMsOf: () => {
     const settings = loadAircraftSettings();
@@ -886,6 +897,7 @@ const recorder = createRecorder({
     FIRE_BASE + "WFIGS_Interagency_Perimeters_Current/FeatureServer/0/query",
 });
 
+const fireHistory = createFireHistory({ recorder, dataDir: dataDir(), settings: loadRecorderSettings(), nowMs });
 const savedElevation = savedElevations(dataDir(), 50);
 
 function lastSeenNow(fleetRows = rosterStore.snapshot().fleet, bases = rosterStore.snapshot().bases) {
@@ -1472,7 +1484,10 @@ async function handleApi(req, res) {
     const out = [];
     for (let i = 0; i < days; i++) {
       const day = shiftDay(start, -i);
-      out.push(legsForDay(hex, day, today, version, settings));
+      const found = legsForDay(hex, day, today, version, settings);
+      const fires = fireHistory.answers(hex, found.items);
+      if (fires.size) found.items = found.items.map((item) => (item.kind === "leg" && fires.has(item.start) ? { ...item, fire: fires.get(item.start) } : item));
+      out.push(found);
     }
     dropOldLegCache(settings);
     json(res, 200, {
@@ -1504,7 +1519,7 @@ async function handleApi(req, res) {
       return true;
     }
     const settings = loadRecorderSettings();
-    const result = await legTrack({ recorder, dataDir: dataDir(), hex, start, today, settings, now: nowMs() });
+    const result = await legTrack({ recorder, dataDir: dataDir(), hex, start, today, settings, now: nowMs(), fireHistory });
     trimTerrain(dataDir());
     json(res, result.status, result.body);
     return true;

@@ -67,6 +67,7 @@ import { baseTakes, baseTypes, isFarPlace, seatOnly } from "./lib/place-rules.mj
 import { aircraftPlace, liveWords, type AircraftPlace } from "./lib/place";
 import { createJettisonView, jettisonCardHTML, jettisonNote, jettisonPopupHTML } from "./lib/jettison";
 import { logGroupHTML, mountImport } from "./lib/baseImport";
+import { dayFires, fireBoxHTML, fireLabelHTML, fireLineHTML, fireShapes, shapeTop, type LegFire } from "./lib/fireWorkView";
 import {
   buildHistoryLegs,
   dayLabel,
@@ -4115,7 +4116,7 @@ function itemHtml(item: Record<string, unknown>, showAll: boolean) {
   if (item.kind === "leg") {
     const start = String(item.start || item.t || "");
     const on = trackSession.picked() === "leg:" + start ? " on" : "";
-    return `<button type="button" class="histpick histleg${on}" data-kind="leg" data-start="${esc(start)}">${esc(histItemLine(item))}</button>`;
+    return `<button type="button" class="histpick histleg${on}" data-kind="leg" data-start="${esc(start)}">${esc(histItemLine(item))}${fireLineHTML(item.fire as LegFire)}</button>`;
   }
   if (item.kind === "unseen") {
     return `<div class="histleg">${esc(histItemLine(item))}</div>`;
@@ -4133,7 +4134,12 @@ function itemHtml(item: Record<string, unknown>, showAll: boolean) {
   return `<div class="histmaybe">Possible move · ${esc(String(item.startClock))} to ${esc(String(item.endClock))} ${esc(String(item.zoneShort))} · ${esc(String(item.place))} · ${esc(String(item.feet))} ft</div>`;
 }
 
-async function loadHistoryDays(start: string, count: number) {
+const FIRE_RECHECK_MS = 3000;
+const FIRE_RECHECKS = 60;
+let trackFireTimer = 0;
+let trackFireTries = 0;
+
+async function loadHistoryDays(start: string, count: number, tries = 0) {
   if (!histState) return;
   const state = histState;
   try {
@@ -4142,6 +4148,9 @@ async function loadHistoryDays(start: string, count: number) {
     if (!r.ok || !j || !j.ok || !Array.isArray(j.days)) throw new Error("legs");
     for (const day of j.days) {
       const items = Array.isArray(day.items) ? day.items : [];
+      if (tries < FIRE_RECHECKS && items.some((item: { fire?: unknown }) => item.fire === "checking")) {
+        window.setTimeout(() => { if (histState === state) void loadHistoryDays(day.day, 1, tries + 1); }, FIRE_RECHECK_MS);
+      }
       let html = "";
       if (!items.length) html = `<div class="hint">${esc(day.empty || "No signal that day")}</div>`;
       else {
@@ -4157,7 +4166,7 @@ async function loadHistoryDays(start: string, count: number) {
         if (possibleCount > 5 && !state.showAll[day.day]) html += `<button type="button" class="histmore" data-all="${esc(day.day)}">Show all</button>`;
       }
       const zones = Array.isArray(day.zones) && day.zones.length ? esc(day.zones.join(", ")) : "";
-      state.days[day.day] = { html, summary: [daySummary(day), zones].filter(Boolean).join(" · ") };
+      state.days[day.day] = { html, summary: [daySummary(day), zones, dayFires(items)].filter(Boolean).join(" · ") };
     }
   } catch {
     for (const key of recentDayKeys(state.shown)) {
@@ -4305,6 +4314,7 @@ function clearTrack() {
   trackMarker = null;
   if (trackTimer) clearInterval(trackTimer);
   trackTimer = null;
+  window.clearTimeout(trackFireTimer);
   gHist?.clearLayers();
   const key = document.getElementById("trackKey");
   if (key) {
@@ -4321,10 +4331,37 @@ function clearTrack() {
   if (histState) paintHistory();
 }
 
+function drawFireWork(bounds: L.LatLngExpression[]) {
+  const fire = trackMeta?.fire as LegFire;
+  if (!gHist || !fire || fire === "checking") return;
+  const lons = trackPoints.map((p) => p.lon);
+  const west = Math.min(...lons), span = Math.max(...lons) - west || 1;
+  const label = (at: [number, number], text: string, kind: string) => {
+    const u = (at[1] - west) / span;
+    const side = u > 0.6 ? " toleft" : u < 0.4 ? " toright" : "";
+    L.marker(at, { interactive: false, keyboard: false, icon: L.divIcon({ className: "firelabwrap" + side, iconSize: [0, 0], html: fireLabelHTML(text, kind) }) }).addTo(gHist!);
+  };
+  for (const s of fireShapes(fire, String(trackMeta?.zone || "UTC"))) {
+    const edge = s.kind === "edge";
+    const shape = L.geoJSON(s.geometry, { interactive: false, style: { color: edge ? "#C2410C" : "#6B2D8B", weight: 2, dashArray: edge ? undefined : "6 5", fillOpacity: edge ? 0.15 : 0.05 } });
+    const box = shape.getBounds();
+    shape.addTo(gHist);
+    if (box.isValid() && box.getNorth() - box.getSouth() < 1) bounds.push(box.getNorthEast(), box.getSouthWest());
+    const top = shapeTop(s.geometry);
+    if (top) label(top, s.label, s.kind);
+  }
+  for (const a of fire.items) {
+    if (!a.low) continue;
+    L.circleMarker([a.low.lat, a.low.lon], { radius: 5, color: "#fff", weight: 2, fillColor: "#C2410C", fillOpacity: 1, interactive: false }).addTo(gHist);
+    label([a.low.lat, a.low.lon], a.low.label, "low");
+  }
+}
+
 function drawTrack(points: TrackPoint[], fit: boolean) {
   if (!map || !gHist) return;
   gHist.clearLayers();
   const bounds: L.LatLngExpression[] = [];
+  drawFireWork(bounds);
   const lines = joinTrackLines(points);
   for (const line of lines) {
     const latlngs = line.points.map((point) => [point.lat, point.lon] as L.LatLngExpression);
@@ -4491,7 +4528,7 @@ function drawChartNow(points: TrackPoint[]) {
   const keepMarker = trackSession.refreshKeeps().marker;
   const focusId = document.activeElement instanceof HTMLElement && chart.contains(document.activeElement) ? document.activeElement.id : "";
   const groundOnly = trackMeta.kind === "ground";
-  chart.innerHTML = `<div class="charthead"><div class="bname">${esc(String(title))}</div><button type="button" id="trackClose">Close</button></div>${unavailable}${factsHtml(points)}${groundOnly ? "" : `<svg role="img" aria-label="Height above ground"></svg>`}${sliderHtml(points, !groundOnly)}${groundOnly ? "" : `<div class="hint">Height above ground, approx.</div>`}<div class="hint">${TRACK_CREDIT}</div>`;
+  chart.innerHTML = `<div class="charthead"><div class="bname">${esc(String(title))}</div><button type="button" id="trackClose">Close</button></div>${fireBoxHTML(trackMeta.fire as LegFire, String(trackMeta.zone || "UTC"))}${unavailable}${factsHtml(points)}${groundOnly ? "" : `<svg role="img" aria-label="Height above ground"></svg>`}${sliderHtml(points, !groundOnly)}${groundOnly ? "" : `<div class="hint">Height above ground, approx.</div>`}<div class="hint">${TRACK_CREDIT}</div>`;
   chart.querySelector("#trackClose")?.addEventListener("click", () => clearTrack());
   chart.querySelector("#trackRetry")?.addEventListener("click", () => retryTrack());
   bindSlider(points);
@@ -4700,6 +4737,11 @@ async function pickHistItem(kind: string, start: number, again = false) {
   trackTimer = null;
   if (shouldRefreshLeg(!!body.open, lastT, Date.now())) {
     trackTimer = setInterval(() => void pickHistItem(kind, start, true), 30000);
+  }
+  window.clearTimeout(trackFireTimer);
+  if (!again) trackFireTries = 0;
+  if (body.fire === "checking" && !trackTimer && trackFireTries++ < FIRE_RECHECKS) {
+    trackFireTimer = window.setTimeout(() => void pickHistItem(kind, start, true), FIRE_RECHECK_MS);
   }
 }
 

@@ -65,18 +65,24 @@ function tzFor(lat, lon) {
 export function zoneForPoint(lat, lon) {
   return tzFor(lat, lon);
 }
+const formats = new Map();
+function fmt(locale, opts) {
+  const key = locale + JSON.stringify(opts);
+  if (!formats.has(key)) formats.set(key, new Intl.DateTimeFormat(locale, opts));
+  return formats.get(key);
+}
 function dayKey(ms, zone) {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+  return fmt("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
 }
 function clockParts(ms, zone) {
-  const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(ms));
+  const parts = fmt("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(ms));
   const hour = Number(parts.find((p) => p.type === "hour")?.value);
   const minute = Number(parts.find((p) => p.type === "minute")?.value);
-  return { hour, minute, text: new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(new Date(ms)) };
+  return { hour, minute, text: fmt("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(new Date(ms)) };
 }
 function zoneShort(ms, zone) {
   if (zone === "UTC") return "UTC";
-  return new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "short", hour: "numeric" })
+  return fmt("en-US", { timeZone: zone, timeZoneName: "short", hour: "numeric" })
     .formatToParts(new Date(ms))
     .find((p) => p.type === "timeZoneName")?.value || zone;
 }
@@ -98,13 +104,41 @@ function placeName(point, settings) {
   if (base && base.d <= NEAR_NM) return "near " + base.item.c;
   return farPlace(point.lat, point.lon);
 }
+export function legShip(hex) {
+  return FLEET.get(String(hex || "").toLowerCase()) || null;
+}
+const GRID = new Map();
+AIRPORTS.forEach((a, i) => {
+  const k = Math.floor(a.la) + "," + Math.floor(a.lo);
+  if (!GRID.has(k)) GRID.set(k, []);
+  GRID.get(k).push(i);
+});
+/** Same answer as nearest() over all airports when one is within `limit`. */
+function airportWithin(lat, lon, limit) {
+  const dy = limit / 59, dx = dy / Math.cos(rad(Math.min(85, Math.abs(lat) + dy)));
+  if (!(dx < 3) || Math.abs(lon) > 176) return nearest(lat, lon, AIRPORTS);
+  let best = null, bi = Infinity;
+  for (let y = Math.floor(lat - dy); y <= Math.floor(lat + dy); y++) for (let x = Math.floor(lon - dx); x <= Math.floor(lon + dx); x++) {
+    for (const i of GRID.get(y + "," + x) || []) {
+      const d = distNM(lat, lon, AIRPORTS[i].la, AIRPORTS[i].lo);
+      if (d <= limit && (!best || d < best.d || (d === best.d && i < bi))) { best = { item: AIRPORTS[i], d }; bi = i; }
+    }
+  }
+  return best;
+}
+export function fieldNear(lat, lon, limit) {
+  const base = nearest(lat, lon, BASES);
+  if (base && base.d <= limit) return base;
+  const airport = airportWithin(lat, lon, limit);
+  return airport && airport.d <= limit ? airport : null;
+}
 export function nearestAirport(lat, lon) {
   return nearest(lat, lon, AIRPORTS);
 }
 export function fieldOf(point, settings, bases = BASES) {
   const base = nearest(point.lat, point.lon, bases);
   if (base && base.d <= settings.parkNearNm) return { kind: "base", code: base.item.c, base: base.item, d: base.d };
-  const airport = nearest(point.lat, point.lon, AIRPORTS);
+  const airport = airportWithin(point.lat, point.lon, settings.parkNearNm);
   if (airport && airport.d <= settings.parkNearNm) return { kind: "airport", code: airport.item.c, d: airport.d };
   return null;
 }
@@ -128,7 +162,7 @@ function reachFt(points, settings) {
 function whenClock(ms, zone, dated) {
   const clock = clockParts(ms, zone).text;
   if (!dated) return clock;
-  const date = new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short", month: "short", day: "numeric" }).format(new Date(ms));
+  const date = fmt("en-US", { timeZone: zone, weekday: "short", month: "short", day: "numeric" }).format(new Date(ms));
   return date + " " + clock;
 }
 
@@ -172,7 +206,7 @@ function stillFor(points, i, ms, settings) {
   return points[j].t - start.t >= ms;
 }
 
-export function buildDayItems(points, settings, hex) {
+export function buildDayItems(points, settings, hex, onLeg) {
   const pts = points.filter((p) => p && Number.isFinite(p.t) && p.lat != null && p.lon != null).slice().sort((a, b) => a.t - b.t || a.lat - b.lat);
   const ship = FLEET.get(String(hex || pts[0]?.hex || "").toLowerCase()) || null;
   const reloadBases = BASES.filter((b) => baseTakes(b, ship));
@@ -227,6 +261,7 @@ export function buildDayItems(points, settings, hex) {
 
   const items = [];
   for (const leg of legs) {
+    if (onLeg) onLeg({ start: leg.start.t, origin: leg.origin || null, landed: leg.landed ? leg.end : null, pts: leg.pts });
     const zonePoint = leg.origin || leg.start;
     const farStart = farFromFields(zonePoint);
     const farEnd = farFromFields(leg.end);
