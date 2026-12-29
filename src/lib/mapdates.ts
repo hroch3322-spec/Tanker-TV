@@ -54,8 +54,26 @@ function ymdParts(iso: string): { y: number; m: number; d: number } | null {
   return { y: +m[1], m: +m[2], d: +m[3] };
 }
 
+const ymdFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function ymdFormatter(tz?: string): Intl.DateTimeFormat {
+  const key = tz || "";
+  let formatter = ymdFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-CA", {
+      ...(tz ? { timeZone: tz } : {}),
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    ymdFormatters.set(key, formatter);
+  }
+  return formatter;
+}
+
 export function ymdInZone(when: Date, tz?: string): string {
-  return when.toLocaleDateString("en-CA", tz ? { timeZone: tz } : undefined);
+  if (Number.isNaN(when.getTime())) return "Invalid Date";
+  return ymdFormatter(tz).format(when);
 }
 
 export function yearInZone(when: Date = new Date(), tz?: string): string {
