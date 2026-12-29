@@ -85,8 +85,9 @@ import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
 import { daySummary as historyDaySummary, histItemLine } from "./lib/historyView";
 import { chartHeightLabels, chartViewBox, createTrackSession, feetLabel, joinTrackLines, markerFacts, segmentStyle, shouldRefreshLeg, takeoffIndex, trackColor, type TrackPoint } from "./lib/trackView";
-import { HOUSE_CLOSED, HOUSE_MISSING, HOUSE_OPEN, baseHouseColor, datesNotLoaded, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, mapFirstDayNotes, mapStatus, missingThisYear, onMap, staleFirstDaySkips, tankerMapNote, weekdayOffLabel, weekdayWords, yearInZone, type WeekRow } from "./lib/mapdates";
+import { HOUSE_CLOSED, HOUSE_MISSING, HOUSE_OPEN, baseHouseColor, datesNotLoaded, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, mapFirstDayNotes, mapStatus, missingThisYear, onMap, staleFirstDaySkips, tankerMapNote, weekdayRowsWords, weekdayWords, yearInZone, type WeekRow } from "./lib/mapdates";
 import { cleanDaysOff, daysOffOutsideMap, daysOffToSave, patternDaysOff } from "./lib/daysOff";
+import { daysOffLogText } from "./lib/roster-rules.mjs";
 import { cruiseTas, typicalCruiseKt } from "./lib/cruise";
 import { registryFill } from "./lib/registry";
 import { keyFor, shapeChoices, shapeKey, svg } from "./lib/silhouettes";
@@ -2789,7 +2790,7 @@ function mapRows(ranges: [string, string][] | undefined): string {
   return rows
     .map(
       (r) =>
-        `<div class="mprow" data-mp><input type="date" data-mpfrom value="${esc(r[0])}" aria-label="MAP start"><input type="date" data-mpto value="${esc(r[1])}" aria-label="MAP end"><button type="button" data-mpdel>Remove</button></div>`,
+        `<div class="mprow" data-mp><input type="date" data-mpfrom value="${esc(r[0])}" aria-label="MAP start"><input type="date" data-mpto value="${esc(r[1])}" aria-label="MAP end"><button type="button" class="edbtn" data-mpdel>Remove</button></div>`,
     )
     .join("");
 }
@@ -2939,7 +2940,29 @@ function weekWordsNow(): string {
   if (edLegacyDates && !edWeekChosen) return savedNowLabel(edLegacyDates);
   if (edPatternDates) return "Plain dates from the pattern. The weekday is off.";
   if (!edWeekChosen) return "Days off not entered";
-  return weekdayOffLabel({ wk: edWeekRows, mp: (edDraft as Tail | null)?.mp }) || "Days off not entered";
+  return weekdayRowsWords({ wk: edWeekRows, mp: (edDraft as Tail | null)?.mp }) || "Days off not entered";
+}
+
+function captureEditorForm() {
+  if (!edDraft || !document.getElementById("edRecord")) return;
+  const draft = edDraft as unknown as Record<string, unknown>;
+  document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("#edForm [data-f]").forEach((el) => {
+    const name = el.dataset.f;
+    if (!name) return;
+    if (el instanceof HTMLInputElement && el.type === "checkbox") draft[name] = el.checked;
+    else if (name === "g" || name === "spd" || name === "delay" || name === "la" || name === "lo" || name === "el") {
+      const raw = el.value.trim();
+      draft[name] = raw === "" ? "" : Number(raw);
+    } else draft[name] = el.value;
+  });
+  const ranges: [string, string][] = [];
+  for (const row of document.querySelectorAll<HTMLElement>("#edForm [data-mp]")) {
+    const from = (row.querySelector("[data-mpfrom]") as HTMLInputElement).value;
+    const to = (row.querySelector("[data-mpto]") as HTMLInputElement).value;
+    ranges.push([from, to]);
+  }
+  if (ranges.length) (edDraft as Tail | Base).mp = ranges;
+  else delete (edDraft as Tail | Base).mp;
 }
 
 function paintDaysOffWarn() {
@@ -3043,9 +3066,10 @@ function daysOffEditorHTML(t: Tail): string {
   const extra = edWeekRows.slice(1).map((row, index) => `<div class="weekchange">
       <label>Starts<br><input type="date" data-wkfrom="${index + 1}" value="${esc(row.from || "")}"></label>
       <div class="weekdays">${weekButtons(index + 1, row.days)}</div>
-      <button type="button" data-wkremove="${index + 1}">Remove</button>
+      <button type="button" class="edbtn" data-wkremove="${index + 1}">Remove</button>
     </div>`).join("");
-  return `<div class="weekdays">${weekButtons(0, edStaff7 ? [] : edWeekRows[0]?.days || [])}<button type="button" class="weekday${edStaff7 ? " on" : ""}" data-staff7 aria-pressed="${edStaff7}">7 day staffing</button></div>
+  return `<div class="weekdays">${weekButtons(0, edStaff7 ? [] : edWeekRows[0]?.days || [])}</div>
+    <button type="button" class="staff7${edStaff7 ? " on" : ""}" data-staff7 aria-pressed="${edStaff7}">7 day staffing</button>
     <div id="edFirstDayNotes">${firstDayNotesHTML()}</div>
     <div class="ednote" id="edWeekWords">${esc(weekWordsNow())}</div>
     ${extra}
@@ -3199,7 +3223,7 @@ function edFormHTML(): string {
       <div class="edsec"><h3>MAP and days off</h3>
         <div class="ednote">MAP windows decide On MAP and Off MAP.</div>
         <div id="edMaps">${mapRows(t.mp)}</div>
-        <button type="button" data-mpadd>Add MAP window</button>
+        <button type="button" class="edbtn" data-mpadd>Add MAP window</button>
         <div class="ednote" style="margin-top:8px">Days off</div>
         ${daysOffEditorHTML(t)}
       </div>
@@ -3240,7 +3264,7 @@ function edFormHTML(): string {
     <div class="edsec"><h3>MAP</h3>
       <div class="ednote">Open or closed on the Tac Report comes from these dates.</div>
       <div id="edMaps">${mapRows(b.mp)}</div>
-      <button type="button" data-mpadd>Add MAP window</button>
+      <button type="button" class="edbtn" data-mpadd>Add MAP window</button>
     </div>
     <div class="sharebar"><button type="button" id="edSave">Save</button>${edNew ? "" : `<button type="button" id="edRemove">Remove</button>`}${!edNew && reallyEdited("base", edKey) ? `<button type="button" id="edOriginal">Use original</button>` : ""}</div>
   </form>`;
@@ -3584,12 +3608,7 @@ function sameFlag(key: string, left: unknown, right: unknown) {
 }
 
 function daysOffChange(before: unknown, after: unknown) {
-  const oldDays = Array.isArray(before) ? before.map(String) : [];
-  const newDays = Array.isArray(after) ? after.map(String) : [];
-  const added = newDays.filter((day) => !oldDays.includes(day));
-  const removed = oldDays.filter((day) => !newDays.includes(day));
-  if (!added.length && !removed.length) return "";
-  return `days off · added ${added.join(", ") || "none"} · removed ${removed.join(", ") || "none"}`;
+  return daysOffLogText({ do: before }, { do: after });
 }
 
 function conflictHTML() {
@@ -3597,23 +3616,19 @@ function conflictHTML() {
   const current = pendingConflict.current || {};
   const mine = pendingConflict.record as unknown as Record<string, unknown>;
   const theirs = current as unknown as Record<string, unknown>;
-  const keys = [...new Set([...Object.keys(mine), ...Object.keys(theirs)])].filter((key) => !sameFlag(key, mine[key], theirs[key]) && (key === "do" ? !!daysOffChange(theirs[key], mine[key]) : stableValue(mine[key]) !== stableValue(theirs[key])));
+  const keys = [...new Set([...Object.keys(mine), ...Object.keys(theirs)])].filter((key) => {
+    if (key === "wk" || key === "do" || key === "wkAdd" || key === "wkSkip") return false;
+    return !sameFlag(key, mine[key], theirs[key]) && stableValue(mine[key]) !== stableValue(theirs[key]);
+  });
+  const daysLine = daysOffLogText(theirs, mine);
   const conflictLine = (key: string, left: unknown, right: unknown, leftLabel: string, rightLabel: string) => {
-    if (key === "do") return `<div>${esc(daysOffChange(left, right))}</div>`;
-    if (key === "wk") {
-      const words = (rows: unknown) => {
-        const days = Array.isArray(rows) && rows[0] && Array.isArray((rows[0] as { days?: number[] }).days) ? (rows[0] as { days: number[] }).days : [];
-        return weekdayWords(days) || "none";
-      };
-      return `<div>days off: ${leftLabel} ${esc(words(left))}, ${rightLabel} ${esc(words(right))}</div>`;
-    }
     return `<div>${esc(FIELD_WORDS[key] || key)}: ${leftLabel} ${esc(plainField(left))}, ${rightLabel} ${esc(plainField(right))}</div>`;
   };
-  const rows = keys.map((key) => conflictLine(key, theirs[key], mine[key], "theirs", "yours")).join("");
+  const rows = `${daysLine ? `<div>${esc(daysLine.replace(/^days off · /, "days off: "))}</div>` : ""}${keys.map((key) => conflictLine(key, theirs[key], mine[key], "theirs", "yours")).join("")}`;
   const mineLabel = pendingConflict.undoId ? "Undo anyway" : "Save mine anyway";
   const mineHead = pendingConflict.undoId ? "undo would put back" : "yours";
   const undoRows = pendingConflict.undoId
-    ? keys.map((key) => conflictLine(key, theirs[key], mine[key], "now", mineHead)).join("")
+    ? `${daysLine ? `<div>${esc(daysLine.replace(/^days off · /, "days off: "))}</div>` : ""}${keys.map((key) => conflictLine(key, theirs[key], mine[key], "now", mineHead)).join("")}`
     : rows;
   return `<div class="stalewarn">${undoRows}<button type="button" id="keepTheirs">Keep theirs</button> <button type="button" id="saveMine">${mineLabel}</button></div>`;
 }
@@ -5152,12 +5167,14 @@ function bind() {
       if (!edWeekRows[row]) edWeekRows[row] = { days: [] };
       const days = edWeekRows[row].days;
       edWeekRows[row].days = days.includes(day) ? days.filter((item) => item !== day) : [...days, day];
+      captureEditorForm();
       editorDirty = false;
       render();
       editorDirty = true;
       return;
     }
     if (t.closest("[data-wkaddrow]")) {
+      captureEditorForm();
       edWeekChosen = true;
       edWeekRows.push({ days: [], from: "" });
       editorDirty = false;
@@ -5167,6 +5184,7 @@ function bind() {
     }
     const removeRow = t.closest("[data-wkremove]") as HTMLElement | null;
     if (removeRow?.dataset.wkremove) {
+      captureEditorForm();
       edWeekRows.splice(Number(removeRow.dataset.wkremove), 1);
       editorDirty = false;
       render();
@@ -5216,6 +5234,7 @@ function bind() {
         edPatternDates = null;
         edWeekRows = [{ days: [] }];
       }
+      captureEditorForm();
       editorDirty = false;
       render();
       editorDirty = true;
@@ -5237,6 +5256,7 @@ function bind() {
         edWkAdd.clear();
         edWkSkip.clear();
         edPatternDates = dates;
+        captureEditorForm();
         editorDirty = false;
         render();
         editorDirty = true;
@@ -5263,15 +5283,9 @@ function bind() {
       return;
     }
     if (t.closest("[data-mpadd]")) {
-      const read = edKind === "fleet" ? readTail(true) : readBase(true);
-      if ("error" in read) {
-        const errEl = document.getElementById("edErr");
-        if (errEl) errEl.textContent = read.error;
-        return;
-      }
-      const draft = "tail" in read ? read.tail : read.base;
-      draft.mp = [...(draft.mp ?? []), ["", ""]];
-      edDraft = draft;
+      captureEditorForm();
+      if (!edDraft) return;
+      edDraft.mp = [...(edDraft.mp ?? []), ["", ""]];
       editorDirty = false;
       render();
       editorDirty = true;
@@ -5279,14 +5293,13 @@ function bind() {
     }
     if (t.closest("[data-mpdel]")) {
       const rowEl = t.closest("[data-mp]") as HTMLElement | null;
-      const read = edKind === "fleet" ? readTail(true) : readBase(true);
-      if ("error" in read || !rowEl) return;
+      if (!rowEl) return;
+      captureEditorForm();
+      if (!edDraft) return;
       const rows = [...document.querySelectorAll("#edForm [data-mp]")];
       const idx = rows.indexOf(rowEl);
-      const draft = "tail" in read ? read.tail : read.base;
-      draft.mp = (draft.mp ?? []).filter((_, i) => i !== idx);
-      if (!draft.mp.length) delete draft.mp;
-      edDraft = draft;
+      edDraft.mp = (edDraft.mp ?? []).filter((_, i) => i !== idx);
+      if (!edDraft.mp.length) delete edDraft.mp;
       editorDirty = false;
       render();
       editorDirty = true;

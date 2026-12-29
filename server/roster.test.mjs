@@ -321,7 +321,7 @@ describe("shared roster", () => {
     const log = store.logPage(0, 50).rows[0];
     expect(log.summary).toMatch(/days off · added 2026-06-01/);
     expect(log.summary).toMatch(/removed /);
-    expect(log.summary).not.toMatch(/days off · .* to /);
+    expect(log.summary).not.toMatch(/days off · Wednesday/);
     expect(log.summary).not.toMatch(/Non-IA/);
     expect(log.summary).not.toMatch(/7 day staffing/);
   });
@@ -392,10 +392,42 @@ describe("shared roster", () => {
     const kept = await store.save({ kind: "fleet", key: ship.id, version: store.snapshot().versions.fleet[ship.id], record: { ...saved, wk: [{ days: [4] }] }, name: "Bob" });
     expect(kept.status).toBe(200);
     expect(store.snapshot().fleet.find((row) => row.id === ship.id).wk).toEqual([{ days: [4] }]);
-    expect(store.logPage(0, 10).rows[0].summary).toMatch(/days off · Wednesday to Thursday/);
+    expect(store.logPage(0, 10).rows[0].summary).toMatch(/days off · Wednesday, then Monday from Sep 9, 2027 to Thursday/);
     const undo = await store.undo({ id: store.logPage(0, 10).rows[0].id, name: "Ann", version: store.snapshot().versions.fleet[ship.id] });
     expect(undo.status).toBe(200);
     expect(store.snapshot().fleet.find((row) => row.id === ship.id).wk).toEqual([{ days: [3] }, { from: "2027-09-09", days: [1] }]);
+  });
+
+  it("writes every weekday row and shortens long single-date lists", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-roster-"));
+    const store = createRosterStore({ dataDir, fleet, bases });
+    const ship = fleet.find((row) => row.id === "T-40");
+    const first = await store.save({ kind: "fleet", key: ship.id, version: 0, record: { ...ship, wk: [{ days: [2] }] }, name: "Ann" });
+    expect(first.status).toBe(200);
+    const changed = await store.save({
+      kind: "fleet",
+      key: ship.id,
+      version: store.snapshot().versions.fleet[ship.id],
+      record: { ...ship, wk: [{ days: [2] }, { from: "2027-09-09", days: [1] }] },
+      name: "Bob",
+    });
+    expect(changed.status).toBe(200);
+    expect(store.logPage(0, 5).rows[0].summary).toContain("days off · Tuesday to Tuesday, then Monday from Sep 9, 2027");
+    const dates = Array.from({ length: 39 }, (_, i) => `2026-06-${String((i % 28) + 1).padStart(2, "0")}`);
+    const unique = [...new Set(dates)].sort();
+    while (unique.length < 39) unique.push(`2026-07-${String(unique.length - 20).padStart(2, "0")}`);
+    const many = unique.slice(0, 39).sort();
+    const dated = await store.save({ kind: "fleet", key: ship.id, version: store.snapshot().versions.fleet[ship.id], record: { ...ship, do: many }, name: "Ann" });
+    expect(dated.status).toBe(200);
+    const weekday = await store.save({ kind: "fleet", key: ship.id, version: store.snapshot().versions.fleet[ship.id], record: { ...ship, wk: [{ days: [3] }] }, name: "Bob" });
+    expect(weekday.status).toBe(200);
+    expect(store.logPage(0, 5).rows[0].summary).toContain("days off · 39 single dates in 2026 to Wednesday");
+    const six = ["2026-06-01", "2026-06-02", "2026-06-03", "2026-06-04", "2026-06-05", "2026-06-08"];
+    const cleared = await store.save({ kind: "fleet", key: ship.id, version: store.snapshot().versions.fleet[ship.id], record: { ...ship, do: ["2026-05-01"] }, name: "Ann" });
+    expect(cleared.status).toBe(200);
+    const added = await store.save({ kind: "fleet", key: ship.id, version: store.snapshot().versions.fleet[ship.id], record: { ...ship, do: six }, name: "Ann" });
+    expect(added.status).toBe(200);
+    expect(store.logPage(0, 5).rows[0].summary).toContain("added 6 dates, 2026-06-01 to 2026-06-08");
   });
 
   it("shows plain field names in the conflict box and does not read the old browser roster", () => {
@@ -403,12 +435,22 @@ describe("shared roster", () => {
     const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
     expect(app).toContain("o: \"owner\"");
     expect(app).toContain("mp: \"MAP dates\"");
-    expect(app).toContain("days off · added");
+    expect(app).toContain("daysOffLogText");
     expect(app).toContain("conflictLine(key, theirs[key], mine[key], \"theirs\", \"yours\")");
     expect(app).not.toContain("atv_roster_sent");
     expect(app).not.toContain("localStorage.getItem(ROSTER_KEY)");
     expect(app).not.toContain("This browser has changes that only you can see");
     expect(html).toContain("Save sends your change to everyone right away. You can undo it under Recent changes.");
     expect(html).not.toContain("rosterSend");
+    expect(app).toContain("function captureEditorForm()");
+    const redraw = app.slice(app.indexOf("const weekBtn"), app.indexOf("const workDay"));
+    expect(redraw).toContain("captureEditorForm()");
+    expect(app.indexOf("captureEditorForm()", app.indexOf("data-staff7"))).toBeGreaterThan(0);
+    expect(app).toContain("edPatApply") ;
+    const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+    expect(css).toContain(".weekdays{display:flex;flex-wrap:nowrap;gap:3px");
+    expect(css).toContain(".staff7{");
+    expect(app).toContain("class=\"staff7");
+    expect(app).not.toContain("data-staff7 aria-pressed=\"${edStaff7}\">7 day staffing</button></div>");
   });
 });

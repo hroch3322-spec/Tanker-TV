@@ -182,16 +182,49 @@ export function staleFirstDaySkips(skips: string[], starts: string[]): string[] 
   return skips.filter((day) => !keep.has(day));
 }
 
-export function weekdayOffLabel(h: MapCal): string | null {
+function everyWeekdayWords(days: number[]): string {
+  const words = weekdayWords(days);
+  return words ? words.split(", ").join(" and ") : "";
+}
+
+function labelDay(h: MapCal, when: Date, tz?: string): string {
+  const today = ymdInZone(when, tz);
+  if (!h.mp?.length) return today;
+  if (h.mp.some(([a, c]) => today >= a && today <= c)) return today;
+  const next = h.mp.filter((range) => range[0] > today).sort((a, b) => a[0].localeCompare(b[0]))[0];
+  return next ? next[0] : today;
+}
+
+function changeInsideMap(h: MapCal, day: string): boolean {
+  if (!h.mp?.length) return true;
+  return h.mp.some(([a, c]) => day >= a && day <= c);
+}
+
+/** Row in effect on the label day, plus the next change that falls inside the MAP. */
+export function weekdayOffLabel(h: MapCal, when: Date = new Date(), tz?: string): string | null {
   if (h.staff7) return "7 day staffing";
   if (!h.wk?.length) return null;
-  const days = h.wk[0]?.days || [];
-  if (!days.length && h.wk.length === 1) return "no days off listed";
-  const words = weekdayWords(days);
-  if (!words) return "no days off listed";
-  const every = words.split(", ").map((name) => name).join(" and ");
-  if (h.mp == null) return `Off every ${every}`;
-  return `Off every ${every} while on MAP`;
+  const day = labelDay(h, when, tz);
+  const row = weekRowOn(h.wk, day) || h.wk[0];
+  const every = everyWeekdayWords(row?.days || []);
+  let text = !every ? "no days off listed" : h.mp == null ? `Off every ${every}` : `Off every ${every} while on MAP`;
+  const coming = h.wk.find((item) => item.from && item.from > day && changeInsideMap(h, item.from));
+  if (coming?.from) {
+    const name = everyWeekdayWords(coming.days) || "no days off";
+    text += `. ${name} starting ${fmtMapDay(coming.from)}.`;
+  }
+  return text;
+}
+
+/** Every weekday row, for the editor. */
+export function weekdayRowsWords(h: MapCal): string {
+  if (h.staff7) return "7 day staffing";
+  if (!h.wk?.length) return "Days off not entered";
+  return h.wk.map((row, index) => {
+    const every = everyWeekdayWords(row.days) || "no days off";
+    if (index === 0 || !row.from) return h.mp == null ? `Off every ${every}` : `Off every ${every} while on MAP`;
+    return `${every} starting ${fmtMapDay(row.from, true)}`;
+  }).join(". ");
 }
 
 function rangeLabel(ranges: MapRange[]): string {
@@ -230,7 +263,7 @@ export function mapDatesLabel(h: MapCal, when: Date = new Date(), tz?: string): 
 /** Board label. Empty dates are not 7 day staffing unless that choice was saved. */
 export function daysOffLabel(h: MapCal, when: Date = new Date(), tz?: string): string | null {
   if (h.staff7) return "7 day staffing";
-  if (h.wk) return weekdayOffLabel(h);
+  if (h.wk) return weekdayOffLabel(h, when, tz);
   if (h.do == null) return "Days off not entered";
   if (!h.do.length) return "no days off listed";
   const year = yearInZone(when, tz);

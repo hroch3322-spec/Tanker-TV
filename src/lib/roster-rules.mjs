@@ -190,6 +190,53 @@ function cleanWeekOff(tail) {
   return {};
 }
 
+const LOG_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const LOG_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+function logDay(iso) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
+  if (!match) return String(iso || "");
+  return `${LOG_MONTHS[+match[2] - 1]} ${+match[3]}, ${match[1]}`;
+}
+
+function weekLogWords(rows) {
+  if (!Array.isArray(rows) || !rows.length) return "none";
+  return rows.map((row, index) => {
+    const days = Array.isArray(row?.days) ? row.days.map((day) => LOG_DAYS[day] || String(day)).join(", ") || "none" : "none";
+    if (!index || !row?.from) return days;
+    return `${days} from ${logDay(row.from)}`;
+  }).join(", then ");
+}
+
+function dateSpan(dates) {
+  const sorted = [...dates].sort();
+  if (sorted.length <= 5) return sorted.join(", ") || "none";
+  return `${sorted.length} dates, ${sorted[0]} to ${sorted[sorted.length - 1]}`;
+}
+
+/** Change-log and conflict text for days off. */
+export function daysOffLogText(before, after) {
+  const oldDo = Array.isArray(before?.do) ? before.do.map(String) : [];
+  const newDo = Array.isArray(after?.do) ? after.do.map(String) : [];
+  if (before?.wk || after?.wk || oldDo.length || newDo.length) {
+    if (oldDo.length && after?.wk && !before?.wk) {
+      const year = oldDo[0]?.slice(0, 4) || "";
+      const sameYear = oldDo.every((day) => day.slice(0, 4) === year);
+      const count = `${oldDo.length} single dates${sameYear && year ? " in " + year : ""}`;
+      return `days off · ${count} to ${weekLogWords(after.wk)}`;
+    }
+    if (before?.wk || after?.wk) {
+      if (JSON.stringify(before?.wk ?? null) === JSON.stringify(after?.wk ?? null) && JSON.stringify(before?.do ?? null) === JSON.stringify(after?.do ?? null)) return "";
+      if (before?.wk || after?.wk) return `days off · ${weekLogWords(before?.wk)} to ${weekLogWords(after?.wk)}`;
+    }
+    const added = newDo.filter((day) => !oldDo.includes(day));
+    const removed = oldDo.filter((day) => !newDo.includes(day));
+    if (!added.length && !removed.length) return "";
+    return `days off · added ${dateSpan(added)} · removed ${dateSpan(removed)}`;
+  }
+  return "";
+}
+
 export function cleanBase(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "Base record is missing." };
   const base = {};

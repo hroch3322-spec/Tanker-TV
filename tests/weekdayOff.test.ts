@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isDayOff, mapFirstDayNotes, staleFirstDaySkips, weekdayOffLabel } from "../src/lib/mapdates";
+import { daysOffLabel, isDayOff, mapFirstDayNotes, staleFirstDaySkips, weekdayOffLabel, weekdayRowsWords } from "../src/lib/mapdates";
 import fleet from "../src/data/fleet.json";
 import type { Tail } from "../src/types";
 
@@ -41,7 +41,7 @@ describe("weekday days off", () => {
     expect(isDayOff(ship, new Date("2027-09-13T18:00:00Z"), "America/Denver")).toBe(true);
     expect(isDayOff(ship, new Date("2027-09-14T18:00:00Z"), "America/Denver")).toBe(false);
     expect(isDayOff(ship, new Date("2027-09-10T18:00:00Z"), "America/Denver")).toBe(true);
-    expect(weekdayOffLabel(ship)).toBe("Off every Tuesday and Thursday while on MAP");
+    expect(weekdayOffLabel(ship, new Date("2027-09-07T18:00:00Z"), "America/Denver")).toBe("Off every Tuesday and Thursday while on MAP. Monday starting Sep 9.");
   });
 
   it("follows moved MAP dates, counts every week with no MAP, and waits when this year's dates are missing", () => {
@@ -53,9 +53,16 @@ describe("weekday days off", () => {
     expect(isDayOff({ wk: [{ days: [3] }] }, new Date("2027-06-02T18:00:00Z"), "America/Denver")).toBe(true);
     const old = { wk: [{ days: [3] }], mp: [["2026-01-01", "2026-12-31"]] as [string, string][] };
     expect(isDayOff(old, new Date("2027-01-06T18:00:00Z"), "America/Denver")).toBe(false);
-    expect(weekdayOffLabel(old)).toBe("Off every Wednesday while on MAP");
+    expect(weekdayOffLabel(old, new Date("2027-01-06T18:00:00Z"), "America/Denver")).toBe("Off every Wednesday while on MAP");
     old.mp = [["2026-01-01", "2026-12-31"], ["2027-01-01", "2027-12-31"]];
     expect(isDayOff(old, new Date("2027-01-06T18:00:00Z"), "America/Denver")).toBe(true);
+  });
+
+  it("shows the weekday row in effect today and the coming change", () => {
+    const ship = { mp: [["2026-06-01", "2026-12-31"]] as [string, string][], wk: [{ days: [2] }, { from: "2026-12-20", days: [1] }] };
+    expect(daysOffLabel(ship, new Date("2026-12-19T18:00:00Z"), "America/Denver")).toBe("Off every Tuesday while on MAP. Monday starting Dec 20.");
+    expect(daysOffLabel(ship, new Date("2026-12-20T18:00:00Z"), "America/Denver")).toBe("Off every Monday while on MAP");
+    expect(weekdayRowsWords(ship)).toBe("Off every Tuesday while on MAP. Monday starting Dec 20, 2026");
   });
 
   it("notes a Monday MAP start, skips that day, and clears the note when the start moves", () => {
