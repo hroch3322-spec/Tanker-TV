@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import fleet from "../src/data/fleet.json" with { type: "json" };
 import bases from "../src/data/bases.json" with { type: "json" };
 import { createRosterStore } from "./roster-store.mjs";
+import { daysOffConflictText } from "../src/lib/roster-rules.mjs";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 
@@ -435,7 +436,7 @@ describe("shared roster", () => {
     const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
     expect(app).toContain("o: \"owner\"");
     expect(app).toContain("mp: \"MAP dates\"");
-    expect(app).toContain("daysOffLogText");
+    expect(app).toContain("daysOffConflictText");
     expect(app).toContain("conflictLine(key, theirs[key], mine[key], \"theirs\", \"yours\")");
     expect(app).not.toContain("atv_roster_sent");
     expect(app).not.toContain("localStorage.getItem(ROSTER_KEY)");
@@ -449,6 +450,10 @@ describe("shared roster", () => {
     expect(app).toContain("edPatApply") ;
     const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
     expect(css).toContain(".weekdays{display:flex;flex-wrap:nowrap;gap:3px");
+    expect(css).toContain(".edlayout > *{min-width:0;max-width:100%}");
+    expect(css).toContain(".weekchange input,.mprow input");
+    expect(daysOffConflictText({ wk: [{ days: [4] }] }, { wk: [{ days: [3] }] })).toBe("days off: theirs Thursday, yours Wednesday");
+    expect(daysOffConflictText({ wk: [{ days: [4] }] }, { wk: [{ days: [3] }] }, true)).toBe("now Thursday, undo would put back Wednesday");
     expect(css).toContain(".staff7{");
     expect(app).toContain("class=\"staff7");
     expect(app).not.toContain("data-staff7 aria-pressed=\"${edStaff7}\">7 day staffing</button></div>");

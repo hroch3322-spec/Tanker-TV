@@ -317,6 +317,8 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
 .st.closed{background:#9C1B0F;color:#fff}
 .t.missing{background:#8A8478;color:#fff}
 .edlayout{display:grid;gap:12px}
+.edlayout > *{min-width:0;max-width:100%}
+#edList,#edForm,#edRecord{max-width:100%;min-width:0}
 @media(min-width:800px){.edlayout{grid-template-columns:250px 1fr;align-items:start}}
 #edList{max-height:70vh;overflow:auto;border:1px solid var(--line);border-radius:10px;background:#fff}
 @media(min-width:800px){
@@ -368,6 +370,9 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
 .weekday.on,.staff7.on{background:var(--ink);color:#fff;border-color:var(--ink)}
 .staff7{display:block;width:100%;margin-top:6px;min-height:44px;border:1.5px solid var(--line);border-radius:8px;background:#fff;font-weight:800;font-size:13px;color:var(--ink)}
 .weekchange{margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+.weekchange input,.mprow input{font:14px var(--mono);padding:7px 8px;border:1.5px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);max-width:100%;min-width:0}
+.weekchange input{width:100%}
+.mprow{flex-wrap:wrap}
 .linkish{margin-top:8px;border:none;background:none;color:var(--blue);font-weight:800;padding:8px 0;min-height:44px}
 #edFirstDayNotes .ednote{margin-top:8px}
 #edFirstDayNotes button{min-height:44px;margin-left:6px}

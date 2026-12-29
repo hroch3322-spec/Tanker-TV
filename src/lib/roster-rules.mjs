@@ -214,6 +214,25 @@ function dateSpan(dates) {
   return `${sorted.length} dates, ${sorted[0]} to ${sorted[sorted.length - 1]}`;
 }
 
+function daysOffSide(record) {
+  if (record?.staff7) return "7 day staffing";
+  if (record?.wk) return weekLogWords(record.wk);
+  if (Array.isArray(record?.do) && record.do.length) {
+    const year = String(record.do[0]).slice(0, 4);
+    return `${record.do.length} single dates in ${year}`;
+  }
+  return "none";
+}
+
+/** Conflict box text. The change log keeps the "to" wording. */
+export function daysOffConflictText(theirs, mine, undo = false) {
+  const left = daysOffSide(theirs);
+  const right = daysOffSide(mine);
+  if (left === right) return "";
+  if (undo) return `now ${left}, undo would put back ${right}`;
+  return `days off: theirs ${left}, yours ${right}`;
+}
+
 /** Change-log and conflict text for days off. */
 export function daysOffLogText(before, after) {
   const oldDo = Array.isArray(before?.do) ? before.do.map(String) : [];
