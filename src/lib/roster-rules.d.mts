@@ -4,3 +4,4 @@ export function cleanTail(raw: unknown): { tail: Record<string, unknown> } | { e
 export function cleanBase(raw: unknown): { base: Record<string, unknown> } | { error: string };
 export function cleanName(value: unknown): { name: string } | { error: string };
 export function daysOffLogText(before: { do?: unknown; wk?: unknown } | null | undefined, after: { do?: unknown; wk?: unknown } | null | undefined): string;
+export function daysOffConflictText(theirs: { do?: unknown; wk?: unknown; staff7?: unknown } | null | undefined, mine: { do?: unknown; wk?: unknown; staff7?: unknown } | null | undefined, undo?: boolean): string;

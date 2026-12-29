@@ -87,7 +87,7 @@ import { daySummary as historyDaySummary, histItemLine } from "./lib/historyView
 import { chartHeightLabels, chartViewBox, createTrackSession, feetLabel, joinTrackLines, markerFacts, segmentStyle, shouldRefreshLeg, takeoffIndex, trackColor, type TrackPoint } from "./lib/trackView";
 import { HOUSE_CLOSED, HOUSE_MISSING, HOUSE_OPEN, baseHouseColor, datesNotLoaded, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, mapFirstDayNotes, mapStatus, missingThisYear, onMap, staleFirstDaySkips, tankerMapNote, weekdayRowsWords, weekdayWords, yearInZone, type WeekRow } from "./lib/mapdates";
 import { cleanDaysOff, daysOffOutsideMap, daysOffToSave, patternDaysOff } from "./lib/daysOff";
-import { daysOffLogText } from "./lib/roster-rules.mjs";
+import { daysOffConflictText } from "./lib/roster-rules.mjs";
 import { cruiseTas, typicalCruiseKt } from "./lib/cruise";
 import { registryFill } from "./lib/registry";
 import { keyFor, shapeChoices, shapeKey, svg } from "./lib/silhouettes";
@@ -3607,10 +3607,6 @@ function sameFlag(key: string, left: unknown, right: unknown) {
   return off(left) && off(right);
 }
 
-function daysOffChange(before: unknown, after: unknown) {
-  return daysOffLogText({ do: before }, { do: after });
-}
-
 function conflictHTML() {
   if (!pendingConflict) return "";
   const current = pendingConflict.current || {};
@@ -3620,15 +3616,15 @@ function conflictHTML() {
     if (key === "wk" || key === "do" || key === "wkAdd" || key === "wkSkip") return false;
     return !sameFlag(key, mine[key], theirs[key]) && stableValue(mine[key]) !== stableValue(theirs[key]);
   });
-  const daysLine = daysOffLogText(theirs, mine);
+  const daysLine = daysOffConflictText(theirs, mine, !!pendingConflict.undoId);
   const conflictLine = (key: string, left: unknown, right: unknown, leftLabel: string, rightLabel: string) => {
     return `<div>${esc(FIELD_WORDS[key] || key)}: ${leftLabel} ${esc(plainField(left))}, ${rightLabel} ${esc(plainField(right))}</div>`;
   };
-  const rows = `${daysLine ? `<div>${esc(daysLine.replace(/^days off · /, "days off: "))}</div>` : ""}${keys.map((key) => conflictLine(key, theirs[key], mine[key], "theirs", "yours")).join("")}`;
+  const rows = `${daysLine ? `<div>${esc(daysLine)}</div>` : ""}${keys.map((key) => conflictLine(key, theirs[key], mine[key], "theirs", "yours")).join("")}`;
   const mineLabel = pendingConflict.undoId ? "Undo anyway" : "Save mine anyway";
   const mineHead = pendingConflict.undoId ? "undo would put back" : "yours";
   const undoRows = pendingConflict.undoId
-    ? `${daysLine ? `<div>${esc(daysLine.replace(/^days off · /, "days off: "))}</div>` : ""}${keys.map((key) => conflictLine(key, theirs[key], mine[key], "now", mineHead)).join("")}`
+    ? `${daysLine ? `<div>${esc(daysLine)}</div>` : ""}${keys.map((key) => conflictLine(key, theirs[key], mine[key], "now", mineHead)).join("")}`
     : rows;
   return `<div class="stalewarn">${undoRows}<button type="button" id="keepTheirs">Keep theirs</button> <button type="button" id="saveMine">${mineLabel}</button></div>`;
 }
