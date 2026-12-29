@@ -1,9 +1,9 @@
 import { esc } from "./html";
-import { buildBlob, deliver, heightsMissing, type SavedFile } from "./legFile";
+import { buildBlob, deliver, heightsMissing, savedNote, saveFile, type SavedFile } from "./legFile";
 
 type Ext = "kml" | "csv";
 type Job = { key: string; label: string; load: () => Promise<{ file: SavedFile; fireChecking: boolean }> };
-type State = { job: Job; step: "menu" | "busy" | "warn" | "ready" | "error"; ext?: Ext; file?: SavedFile; blob?: File; note?: string };
+type State = { job: Job; step: "menu" | "busy" | "warn" | "ready" | "saved" | "error"; ext?: Ext; file?: SavedFile; blob?: File; note?: string };
 
 /** One download control at a time. Its state outlives redraws of the panel it sits in. */
 export function createDownloader() {
@@ -17,7 +17,8 @@ export function createDownloader() {
     if (!mine || mine.step === "busy") return btn;
     const cancel = `<button type="button" data-dl="cancel">Cancel</button>`;
     if (mine.step === "menu") return `${btn}<div class="dlmenu"><button type="button" data-dl="kml">Map file (KML)</button><button type="button" data-dl="csv">Spreadsheet (CSV)</button></div>`;
-    const act = mine.step === "warn" ? `<button type="button" data-dl="go">Download anyway</button>` : mine.step === "ready" ? `<button type="button" data-dl="go">Share file</button>` : "";
+    if (mine.step === "saved") return `${btn}<div class="dlmenu" role="status"><span>${esc(mine.note || "")}</span></div>`;
+    const act = mine.step === "warn" ? `<button type="button" data-dl="go">Download anyway</button>` : mine.step === "ready" ? `<button type="button" data-dl="go">Share file</button><button type="button" data-dl="save">Save to this phone</button>` : "";
     return `${btn}<div class="dlmenu" role="status"><span>${esc(mine.note || "")}</span>${act}${cancel}</div>`;
   };
   const paint = () => document.querySelectorAll<HTMLElement>("[data-dlkey]").forEach((el) => {
@@ -26,12 +27,18 @@ export function createDownloader() {
   });
   const set = (next: State | null) => { s = next; paint(); };
 
-  async function hand(job: Job, file: SavedFile, ext: Ext) {
+  async function hand(job: Job, file: SavedFile, ext: Ext, how: "first" | "retry" | "save" = "first") {
     try {
       const blob = s?.blob || buildBlob(file, ext);
       set({ job, step: "busy" });
-      const r = await deliver(blob);
-      set(r === "again" ? { job, step: "ready", file, ext, blob, note: "Your file is ready." } : null);
+      const r = how === "save" ? saveFile(blob) : await deliver(blob, how === "retry");
+      const note = r === "saved" ? savedNote(blob) : "";
+      if (r === "again") set({ job, step: "ready", file, ext, blob, note: "Your file is ready." });
+      else if (note) {
+        const shown: State = { job, step: "saved", note };
+        set(shown);
+        setTimeout(() => { if (s === shown) set(null); }, 8000);
+      } else set(null);
     } catch {
       set({ job, step: "error", note: "The file couldn't be made." });
     }
@@ -56,9 +63,10 @@ export function createDownloader() {
     const job = b && jobs.get(b.closest<HTMLElement>("[data-dlkey]")?.dataset.dlkey || "");
     if (!b || !job || s?.step === "busy") return;
     const act = b.dataset.dl;
-    if (act === "open") set(s?.job.key === job.key ? null : { job, step: "menu" });
+    if (act === "open") set(s?.job.key === job.key && s.step !== "saved" ? null : { job, step: "menu" });
     else if (act === "cancel") set(null);
-    else if (act === "go" && s?.file && s.ext) void hand(s.job, s.file, s.ext);
+    else if (act === "go" && s?.file && s.ext) void hand(s.job, s.file, s.ext, s.step === "ready" ? "retry" : "first");
+    else if (act === "save" && s?.file && s.ext) void hand(s.job, s.file, s.ext, "save");
     else if (act === "kml" || act === "csv") void prepare(job, act);
   });
 
