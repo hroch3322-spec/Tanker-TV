@@ -89,7 +89,7 @@ import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
 import { daySummary as historyDaySummary, histItemLine } from "./lib/historyView";
 import { chartHeightLabels, chartViewBox, createTrackSession, feetLabel, joinTrackLines, markerFacts, segmentStyle, shouldRefreshLeg, takeoffIndex, trackColor, type TrackPoint } from "./lib/trackView";
-import { HOUSE_CLOSED, HOUSE_OPEN, baseHouseColor, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "./lib/mapdates";
+import { HOUSE_CLOSED, HOUSE_MISSING, HOUSE_OPEN, baseHouseColor, datesNotLoaded, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, mapStatus, missingThisYear, onMap, tankerMapNote, weekdaysIn, yearInZone } from "./lib/mapdates";
 import { cleanDaysOff, daysOffOutsideMap, daysOffToSave, likelyOldDaysOffDamage, patternDaysOff, sameDaysOff } from "./lib/daysOff";
 import { cruiseTas, typicalCruiseKt } from "./lib/cruise";
 import { registryFill } from "./lib/registry";
@@ -180,50 +180,67 @@ function zone(lat: number, lon: number): string {
 function mapBits(b: Base) {
   const tz = zone(b.la, b.lo);
   const now = new Date();
+  const status = mapStatus(b, now, tz);
   return {
-    dates: mapDatesLabel(b),
+    dates: mapDatesLabel(b, now, tz),
     note: mapClosedNote(b, now, tz),
-    closed: onMap(b, now, tz) === false,
+    closed: status === "closed",
+    missing: status === "missing",
+    missingText: status === "missing" ? datesNotLoaded(now, tz) : "",
   };
 }
 
 function mapInfoHTML(b: Base) {
   const m = mapBits(b);
-  const dates = m.dates
+  const dates = m.dates && m.dates !== m.missingText
     ? `<div class="rt">MAP <b>${esc(m.dates)}</b></div>`
     : "";
-  const note = m.note ? `<div class="closednote">${esc(m.note)}</div>` : "";
+  const note = m.missing
+    ? `<div class="rt">${esc(m.missingText)}</div>`
+    : m.note
+      ? `<div class="closednote">${esc(m.note)}</div>`
+      : "";
   return dates + note;
 }
 
 function mapTag(b: Base) {
-  return mapBits(b).closed ? '<span class="t closed">Closed</span>' : "";
+  const m = mapBits(b);
+  if (m.missing) return `<span class="t missing">${esc(m.missingText)}</span>`;
+  return m.closed ? '<span class="t closed">Closed</span>' : "";
 }
 
 function tankerMapBits(fl: Tail, a: AcRec | null) {
   let tz: string | undefined;
   if (a && a.lat != null && a.lon != null) tz = zone(a.lat, a.lon);
   const now = new Date();
+  const status = mapStatus(fl, now, tz);
   return {
-    dates: mapDatesLabel(fl),
-    daysOff: daysOffLabel(fl),
+    dates: mapDatesLabel(fl, now, tz),
+    daysOff: daysOffLabel(fl, now, tz),
     note: tankerMapNote(fl, now, tz),
     dayOff: isDayOff(fl, now, tz),
-    offMap: onMap(fl, now, tz) === false,
+    offMap: status === "closed",
+    missing: status === "missing",
+    missingText: status === "missing" ? datesNotLoaded(now, tz) : "",
   };
 }
 
 function tankerMapHTML(fl: Tail, a: AcRec | null) {
   const m = tankerMapBits(fl, a);
-  const dates = m.dates ? `<div class="rt">MAP <b>${esc(m.dates)}</b></div>` : "";
+  const dates = m.dates && m.dates !== m.missingText ? `<div class="rt">MAP <b>${esc(m.dates)}</b></div>` : "";
   const days = m.daysOff ? `<div class="rt">Days off: ${esc(m.daysOff)}</div>` : "";
-  const note = m.note ? `<div class="${m.dayOff ? "dayoffnote" : "closednote"}">${esc(m.note)}</div>` : "";
+  const note = m.missing && !m.dayOff
+    ? `<div class="rt">${esc(m.missingText)}</div>`
+    : m.note
+      ? `<div class="${m.dayOff ? "dayoffnote" : "closednote"}">${esc(m.note)}</div>`
+      : "";
   return dates + days + note;
 }
 
 function tankerMapTag(fl: Tail, a: AcRec | null) {
   const m = tankerMapBits(fl, a);
   if (m.dayOff) return '<span class="t dayoff">Day off</span>';
+  if (m.missing) return `<span class="t missing">${esc(m.missingText)}</span>`;
   if (m.offMap) return '<span class="t offmap">Off MAP</span>';
   return "";
 }
@@ -1160,14 +1177,14 @@ function houseLegend(color: string): string {
   return `<svg class="houseleg" viewBox="0 0 18 18" width="12" height="12" aria-hidden="true"><path d="M9 1.2 L16.2 8.2 V16.6 H11.2 V10.4 H6.8 V16.6 H1.8 V8.2 Z" fill="${color}"/></svg>`;
 }
 
-function baseHouseIcon(open: boolean, selected: boolean, faded: boolean) {
-  const fill = baseHouseColor(open);
+function baseHouseIcon(open: boolean, selected: boolean, faded: boolean, missing = false) {
+  const fill = baseHouseColor(open, missing);
   const size = 18;
   return L.divIcon({
     className: "basehouse",
     iconSize: [size, size],
     iconAnchor: [size / 2, size - 1],
-    html: `<svg viewBox="0 0 18 18" width="${size}" height="${size}" style="opacity:${faded ? 0.4 : 1}" aria-label="${open ? "Open base" : "Closed base"}"><path d="M9 1.2 L16.2 8.2 V16.6 H11.2 V10.4 H6.8 V16.6 H1.8 V8.2 Z" fill="${fill}" stroke="${selected ? "#16232E" : "#fff"}" stroke-width="${selected ? 1.8 : 1.1}" stroke-linejoin="round"/></svg>`,
+    html: `<svg viewBox="0 0 18 18" width="${size}" height="${size}" style="opacity:${faded ? 0.4 : 1}" aria-label="${missing ? "Dates not loaded" : open ? "Open base" : "Closed base"}"><path d="M9 1.2 L16.2 8.2 V16.6 H11.2 V10.4 H6.8 V16.6 H1.8 V8.2 Z" fill="${fill}" stroke="${selected ? "#16232E" : "#fff"}" stroke-width="${selected ? 1.8 : 1.1}" stroke-linejoin="round"/></svg>`,
   });
 }
 
@@ -1485,15 +1502,19 @@ function drawMap(_finderResults: RankedBase[] | null) {
     if (!Number.isFinite(b.la) || !Number.isFinite(b.lo)) continue;
     const bst = sunAt(b.la, b.lo);
     const mb = mapBits(b);
-    const open = onMap(b, new Date(), zone(b.la, b.lo));
+    const status = mapStatus(b, new Date(), zone(b.la, b.lo));
+    const open = status === "open" ? true : status === "closed" ? false : null;
+    const missing = status === "missing";
+    const missingText = missing ? datesNotLoaded(new Date(), zone(b.la, b.lo)) : "";
     const inScope = mode !== "tac" || tacScope === "national" || b.g === tacScope;
+    const mapWord = missing ? missingText : open === true ? "OPEN" : open === false ? "CLOSED" : "no MAP";
     const tacNote =
       mode === "tac"
-        ? `<br>${open === true ? "OPEN on MAP" : open === false ? "CLOSED on MAP" : "no MAP on the daily report"}`
+        ? `<br>${missing ? esc(missingText) : open === true ? "OPEN on MAP" : open === false ? "CLOSED on MAP" : "no MAP on the daily report"}`
         : "";
-    const m = L.marker([b.la, b.lo], { icon: baseHouseIcon(open === true, selBase === b.c, !inScope) })
+    const m = L.marker([b.la, b.lo], { icon: baseHouseIcon(open === true, selBase === b.c, !inScope, missing) })
       .bindTooltip(
-        `${esc(b.n)} (${esc(b.c)}) — ${b.v ? "VLAT" : "LAT"}${b.hl ? " · hot load" : ""}${open === true ? " · OPEN" : open === false ? " · CLOSED" : " · no MAP"}${tacNote}${mb.dates ? "<br>MAP " + esc(mb.dates) : ""}<br><span style="font-size:10px;color:#B2360F">🎃 ${clockAt(bst.pumpkin, b.la, b.lo)}${untilStr(bst.pumpkin) ? " (" + untilStr(bst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SR ${clockAt(bst.sunrise, b.la, b.lo)} · SS ${clockAt(bst.sunset, b.la, b.lo)}</span>`,
+        `${esc(b.n)} (${esc(b.c)}) — ${b.v ? "VLAT" : "LAT"}${b.hl ? " · hot load" : ""} · ${esc(mapWord)}${tacNote}${mb.dates ? "<br>MAP " + esc(mb.dates) : ""}<br><span style="font-size:10px;color:#B2360F">🎃 ${clockAt(bst.pumpkin, b.la, b.lo)}${untilStr(bst.pumpkin) ? " (" + untilStr(bst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SR ${clockAt(bst.sunrise, b.la, b.lo)} · SS ${clockAt(bst.sunset, b.la, b.lo)}</span>`,
       )
       .addTo(gBases);
     m.on("click", (e) => {
@@ -1569,10 +1590,10 @@ function drawMap(_finderResults: RankedBase[] | null) {
   }
   $("mapnote").innerHTML =
     mode === "finder"
-      ? `aircraft shape is the model (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;${houseLegend(HOUSE_OPEN)} open base &nbsp;${houseLegend(HOUSE_CLOSED)} closed base &nbsp;✕ <span style="color:var(--fire);font-weight:700">fire position</span> — tap the map to set it; tap a base for its ramp.`
+      ? `aircraft shape is the model (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;${houseLegend(HOUSE_OPEN)} open base &nbsp;${houseLegend(HOUSE_CLOSED)} closed base &nbsp;${houseLegend(HOUSE_MISSING)} ${esc(datesNotLoaded())} &nbsp;✕ <span style="color:var(--fire);font-weight:700">fire position</span> — tap the map to set it; tap a base for its ramp.`
       : mode === "tac"
-        ? `${houseLegend(HOUSE_OPEN)} open on MAP &nbsp;${houseLegend(HOUSE_CLOSED)} closed on MAP. Zoom in and the base code is on the house. A tanker on a ramp is its number. The aircraft shape is airborne, working a fire, or days off. Bases outside this report are faded.`
-        : `aircraft shape is the model (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;${houseLegend(HOUSE_OPEN)} open base &nbsp;${houseLegend(HOUSE_CLOSED)} closed base &nbsp;· all current wildfires (sized by acreage). Tap a base, aircraft, or fire. Use LAT / VLAT / Scooper / Leads / Air Attacks or Custom to hide the rest.`;
+        ? `${houseLegend(HOUSE_OPEN)} open on MAP &nbsp;${houseLegend(HOUSE_CLOSED)} closed on MAP &nbsp;${houseLegend(HOUSE_MISSING)} ${esc(datesNotLoaded())}. Zoom in and the base code is on the house. A tanker on a ramp is its number. The aircraft shape is airborne, working a fire, or days off. Bases outside this report are faded.`
+        : `aircraft shape is the model (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;${houseLegend(HOUSE_OPEN)} open base &nbsp;${houseLegend(HOUSE_CLOSED)} closed base &nbsp;${houseLegend(HOUSE_MISSING)} ${esc(datesNotLoaded())} &nbsp;· all current wildfires (sized by acreage). Tap a base, aircraft, or fire. Use LAT / VLAT / Scooper / Leads / Air Attacks or Custom to hide the rest.`;
   $("mapnote").innerHTML += ` Fire names show when ${FIRE_LABEL_MAX} or fewer fires are in view.`;
   appendBoundsNote();
   updateFireLabels();
@@ -2487,20 +2508,23 @@ function shipDuty(fl: Tail, a: AcRec | null): { daysOff: boolean; duty: string }
   const now = new Date();
   const daysOff = isDayOff(fl, now, tz);
   const open = onMap(fl, now, tz);
-  const duty = daysOff ? "Day off" : open === false ? "Off MAP" : open === true ? "On MAP" : "—";
+  const status = mapStatus(fl, now, tz);
+  const duty = daysOff ? "Day off" : status === "missing" ? datesNotLoaded(now, tz) : open === false ? "Off MAP" : open === true ? "On MAP" : "—";
   return { daysOff, duty };
 }
 
 function tacRows(): { bases: TacBaseRow[]; ships: TacShip[] } {
   const now = new Date();
   const bases: TacBaseRow[] = B.map((b) => {
-    const open = onMap(b, now, zone(b.la, b.lo));
+    const tz = zone(b.la, b.lo);
+    const status = mapStatus(b, now, tz);
     return {
       code: b.c,
       name: b.n,
       gacc: b.g,
-      status: open === true ? "open" : open === false ? "closed" : null,
-      map: mapDatesLabel(b),
+      status: status === "open" ? "open" : status === "closed" ? "closed" : status === "missing" ? "missing" : null,
+      statusText: status === "missing" ? datesNotLoaded(now, tz) : null,
+      map: mapDatesLabel(b, now, tz),
     };
   });
   const ships: TacShip[] = fleetStates().map((st) => {
@@ -2526,6 +2550,7 @@ function tacRows(): { bases: TacBaseRow[]; ships: TacShip[] } {
 function statusBits(status: TacBaseRow["status"]): { text: string; cls: string } {
   if (status === "open") return { text: "Open", cls: "open" };
   if (status === "closed") return { text: "Closed", cls: "shut" };
+  if (status === "missing") return { text: datesNotLoaded(), cls: "muted" };
   return { text: "No MAP", cls: "muted" };
 }
 
@@ -2546,7 +2571,7 @@ function renderTac() {
   const regions: string[] = [];
   for (const g of built.groups) {
     const bases = g.bases.map((row) => {
-      const st = statusBits(row.base.status);
+      const st = row.base.statusText ? { text: row.base.statusText, cls: "muted" } : statusBits(row.base.status);
       const open = tacExpanded.has(row.base.code);
       const plus = row.ships.length
         ? `<button type="button" class="tacplus" data-tacplus="${esc(row.base.code)}" aria-expanded="${open ? "true" : "false"}" aria-label="${open ? "Hide" : "Show"} tankers at ${esc(row.base.code)}">${open ? "−" : "+"}</button>`
@@ -2865,7 +2890,8 @@ function readBase(keepEmpty = false): { base: Base } | { error: string } {
 
 let edOffDates = new Set<string>();
 let edStaff7 = false;
-let edCalMonth = "2026-06";
+let edCalMonth = ymdNowMonth();
+let edMissingOnly = false;
 const DAYS_OFF_KEPT_KEY = "atv_days_off_kept";
 const daysOffChoiceKept = new Set<string>(readDaysOffKept());
 let daysOffReviewOpen = false;
@@ -3019,8 +3045,16 @@ function refreshOpenDaysOff(tail: Tail) {
 function loadDaysOffEditor(t: Tail) {
   edOffDates = new Set(cleanDaysOff(t.do));
   edStaff7 = !!t.staff7;
-  const first = t.do?.[0] || t.mp?.[0]?.[0] || "2026-06-01";
-  edCalMonth = first.slice(0, 7);
+  const nowMonth = ymdNowMonth();
+  const mapMonth = (t.mp || []).map((range) => range[0].slice(0, 7)).sort()[0] || "";
+  edCalMonth = mapMonth && mapMonth > nowMonth ? mapMonth : nowMonth;
+}
+
+function ymdNowMonth(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  return `${y}-${m}`;
 }
 
 function calMonthLabel(month: string): string {
@@ -3081,8 +3115,15 @@ function renderEditor(keepForm = false) {
   $("edFleet").classList.toggle("on", edKind === "fleet");
   $("edBases").classList.toggle("on", edKind === "base");
   ($("edQ") as HTMLInputElement).value = edQuery;
-  const fleetRows = F.filter((t) => matchTail(edQuery, t)).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
-  const baseRows = B.filter((b) => matchBase(edQuery, b)).sort((a, b) => a.n.localeCompare(b.n));
+  const fleetRows = F.filter((t) => matchTail(edQuery, t) && (!edMissingOnly || missingThisYear(t, new Date()))).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+  const baseRows = B.filter((b) => matchBase(edQuery, b) && (!edMissingOnly || missingThisYear(b, new Date(), zone(b.la, b.lo)))).sort((a, b) => a.n.localeCompare(b.n));
+  const missingCount = edKind === "fleet"
+    ? F.filter((t) => missingThisYear(t, new Date())).length
+    : B.filter((b) => missingThisYear(b, new Date(), zone(b.la, b.lo))).length;
+  const missingBtn = document.getElementById("edMissing");
+  if (missingBtn) missingBtn.textContent = `Missing this year's dates (${missingCount})`;
+  const missingNote = document.getElementById("edMissingCount");
+  if (missingNote) missingNote.textContent = edMissingOnly ? `${missingCount} missing this year's dates.` : "";
   const items =
     edKind === "fleet"
       ? fleetRows.map(
@@ -5077,6 +5118,10 @@ function bind() {
   $("edName").addEventListener("change", () => {
     localStorage.setItem(EDITOR_NAME_KEY, (($("edName") as HTMLInputElement).value || "").trim().slice(0, 40));
   });
+  $("edMissing").onclick = () => {
+    edMissingOnly = !edMissingOnly;
+    render();
+  };
   $("edAdd").onclick = () => {
     edNew = true;
     edKey = null;

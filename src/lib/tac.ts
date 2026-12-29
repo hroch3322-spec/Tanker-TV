@@ -24,7 +24,7 @@ export function gaccName(code: string): string {
   return GACCS.find((g) => g.code === code)?.name ?? code;
 }
 
-export type BaseStatus = "open" | "closed";
+export type BaseStatus = "open" | "closed" | "missing";
 export type TacKind = "base" | "air" | "fire" | "gndoff" | "nosig";
 
 export type TacShip = {
@@ -50,6 +50,7 @@ export type TacBaseRow = {
   /** From the base MAP window. Null means the daily report lists no MAP for this base. */
   status: BaseStatus | null;
   map: string | null;
+  statusText?: string | null;
 };
 
 export type TacGroup = {
@@ -152,9 +153,11 @@ export function buildTacReport(scope: string, bases: TacBaseRow[], ships: TacShi
   };
 }
 
-function statusWord(status: BaseStatus | null): string {
+function statusWord(status: BaseStatus | null, statusText?: string | null): string {
+  if (statusText) return statusText;
   if (status === "open") return "OPEN";
   if (status === "closed") return "CLOSED";
+  if (status === "missing") return "DATES NOT LOADED";
   return "NO MAP";
 }
 
@@ -174,7 +177,7 @@ export function formatTacReport(report: TacBuilt, generatedAt = new Date(), adsb
   for (const g of report.groups) {
     lines.push(`${g.name} — ${g.aircraft} aircraft`);
     for (const row of g.bases) {
-      lines.push(sheetLine([row.base.name, row.base.code, row.base.map ?? "", statusWord(row.base.status), typeCountText(row.ships)]));
+      lines.push(sheetLine([row.base.name, row.base.code, row.base.map ?? "", statusWord(row.base.status, row.base.statusText), typeCountText(row.ships)]));
       for (const s of row.ships) lines.push(sheetLine(["", s.id, s.duty]));
     }
     if (g.loose.length) {
@@ -190,7 +193,7 @@ export function formatTacReport(report: TacBuilt, generatedAt = new Date(), adsb
   }
   lines.push("");
   lines.push(
-    "Situational awareness only. Base open/closed is the 2026 MAP on the base. Aircraft duty is that ship's MAP. Not an IROC order.",
+    "Situational awareness only. Base open/closed is the MAP on the base. Aircraft duty is that ship's MAP. Not an IROC order.",
   );
   return lines.join("\n");
 }
