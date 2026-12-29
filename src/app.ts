@@ -6,7 +6,7 @@ import type { Base, FleetFilter, RankedBase, Tail } from "./types";
 import { rankingBriefing, parseShareQuery, shareQuery } from "./lib/briefing";
 import { isAppSignInRequired } from "./lib/appSession";
 import { doiPayCodes, fsAssistLabel } from "./lib/paycodes";
-import { buildTacReport, formatTacReport, GACCS, tacLastSeenPlace, tacShipHTML, typeCountText, type TacBaseRow, type TacPlace, type TacShip } from "./lib/tac";
+import { buildTacReport, formatTacReport, GACCS, tacLastSeenPlace, tacShipHTML, presentCountText, type TacBaseRow, type TacPlace, type TacShip } from "./lib/tac";
 import { baseCardSeen, createLastSeenLoader, holdRedraw, indexLastSeen, lastSeenCard, lastSeenLabel, rowStamp, usableForMatching, type LastSeenRow } from "./lib/lastSeen";
 import { terminatorCollection } from "./lib/terminator";
 import {
@@ -20,7 +20,7 @@ import {
   westLon,
 } from "./lib/roster";
 import { arrivesInSunsetSupervision, closestSupervision, SUNSET_SUPERVISION_MSG, supervisionEtaMin, supervisionKind, type SupFix } from "./lib/aerial";
-import { delayIsStandard, delayMinutes, eteModelFor, eteModelMatches, ETE_ALLOW_MIN, ETE_MODELS, ETE_SRC } from "./lib/ete";
+import { delayIsStandard, delayMinutes, eteRowFor, SEAT_ETE, ETE_ALLOW_MIN, ETE_MODELS, ETE_SRC } from "./lib/ete";
 import {
   HOLD_TEXT,
   LEAD_LABEL,
@@ -53,6 +53,12 @@ import {
   KIND_ORDER,
   classLine,
   filterFleet,
+  boardCounts,
+  compareIds,
+  homeBaseText,
+  reconButtonText,
+  NO_TRACKING,
+  RECON_KEY,
   hasHex,
   isTanker,
   kindOf,
@@ -94,7 +100,7 @@ import { daySummary as historyDaySummary, histItemLine } from "./lib/historyView
 import { chartHeightLabels, chartViewBox, createTrackSession, feetLabel, joinTrackLines, markerFacts, segmentStyle, shouldRefreshLeg, takeoffIndex, trackColor, type TrackPoint } from "./lib/trackView";
 import { HOUSE_CLOSED, HOUSE_MISSING, HOUSE_OPEN, baseHouseColor, datesNotLoaded, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, mapFirstDayNotes, mapStatus, missingThisYear, onMap, staleFirstDaySkips, tankerMapNote, weekdayRowsWords, weekdayWords, yearInZone, type WeekRow } from "./lib/mapdates";
 import { cleanDaysOff, daysOffOutsideMap, daysOffToSave, patternDaysOff } from "./lib/daysOff";
-import { baseValueText, daysOffConflictText, farJettisonNm, JA_MAX, jettisonFarError } from "./lib/roster-rules.mjs";
+import { baseValueText, daysOffConflictText, farJettisonNm, JA_MAX, jettisonFarError, kindWord } from "./lib/roster-rules.mjs";
 import { cruiseTas, typicalCruiseKt } from "./lib/cruise";
 import { registryFill } from "./lib/registry";
 import { keyFor, shapeChoices, shapeKey, svg } from "./lib/silhouettes";
@@ -410,7 +416,7 @@ function onStation(a: AcRec, hex: string) {
 
 function destETA(a: AcRec, fl: Tail, hex: string): Dest | null {
   if (!a || a.lat == null || a.lon == null || a.alt === "ground") return null;
-  if (rampParked(a, hex)) return null;
+  if (rampParked(a, hex) || kindOf(fl) === "recon") return null;
   if (!placeOf(a.lat, a.lon).region) return null;
   const os = onStation(a, hex);
   if (os)
@@ -1312,10 +1318,10 @@ function baseHouseIcon(open: boolean | null, selected: boolean, faded: boolean, 
   });
 }
 
-function acIcon(col: string, rot: number, sel: boolean, stale: boolean | "dim", type: string, icao = "", sil = "") {
+function acIcon(col: string, rot: number, sel: boolean, stale: boolean | "dim", type: string, icao = "", sil = "", floats = false) {
   const size = 36;
   const op = stale === "dim" ? 0.7 : stale ? 0.45 : 1;
-  const body = svg(shapeKey(type, icao, sil), { color: col, heading: rot, size });
+  const body = svg(shapeKey(type, icao, sil, floats), { color: col, heading: rot, size });
   return L.divIcon({
     className: "acsil",
     iconSize: [size, size],
@@ -1654,7 +1660,7 @@ function drawMap(_finderResults: RankedBase[] | null) {
   }
   if (mode === "fleet" || mode === "tac" || mode === "finder") {
     const rampStack = new Map<string, number>();
-    const drawn = mode === "fleet" ? shownStates() : fleetStates();
+    const drawn = mode === "fleet" ? shownStates() : fleetStates().filter((s) => showRecon || kindOf(s.fl) !== "recon" || s.fl.h === selHex);
     const stackedAt = new Map<string, number>();
     for (const st of drawn) {
       if (st.c.lastSeen && st.c.base) stackedAt.set(st.c.base.c, (stackedAt.get(st.c.base.c) || 0) + 1);
@@ -1696,7 +1702,7 @@ function drawMap(_finderResults: RankedBase[] | null) {
             (dst.lowConf ? " · low conf" : "")
         : "";
       const onRamp = st.c.code === "base" && !!st.c.base && (mode === "tac" || (!!st.c.lastSeen && (stackedAt.get(st.c.base.c) || 0) > 1));
-      let icon = acIcon(col, rot, selHex === st.fl.h, st.c.lastSeen || st.c.persisted ? "dim" : st.c.stale || st.c.code === "nosig", st.fl.t, a.icao, st.fl.sil);
+      let icon = acIcon(col, rot, selHex === st.fl.h, st.c.lastSeen || st.c.persisted ? "dim" : st.c.stale || st.c.code === "nosig", st.fl.t, a.icao, st.fl.sil, kindOf(st.fl) === "scooper");
       if (onRamp && st.c.base) {
         const n = rampStack.get(st.c.base.c) ?? 0;
         rampStack.set(st.c.base.c, n + 1);
@@ -1811,7 +1817,7 @@ function fleetStates(): FleetState[] {
   if (fleetStateCache) return fleetStateCache;
   const now = Date.now();
   fleetStateCache = F.map((fl) => {
-    const raw = ac[fl.h];
+    const raw = fl.h ? ac[fl.h] : undefined;
     const rec: AcRec | null = raw ? { ...raw, age: positionAgeSec(raw, now) } : null;
     if (rec && rec.age <= STALE_S && rec.lat != null && rec.lon != null) {
       return { fl, a: rec, c: classify(rec, fl.h) };
@@ -1843,8 +1849,16 @@ function matchStates(): FleetState[] {
   return states;
 }
 
+let showRecon = false;
+try {
+  showRecon = localStorage.getItem(RECON_KEY) === "1";
+} catch {
+  /* hidden by default */
+}
+const reconCount = () => F.filter((f) => kindOf(f) === "recon").length;
+
 function roster(): Tail[] {
-  return filterFleet(F, fleetFilter, customIds);
+  return filterFleet(F, fleetFilter, customIds, showRecon);
 }
 
 function shownStates(): FleetState[] {
@@ -1881,7 +1895,7 @@ function deckHTML() {
       const a = st.a;
       if (!a || a.lat == null || a.lon == null) continue;
       if (st.c.code === "base" && st.c.base && st.c.base.c === b.c) onDeck.push(st);
-      else if (!st.c.lastSeen && a.alt !== "ground" && typeof a.gs === "number" && a.gs > 60 && (!isTanker(st.fl) || baseTakes(b, st.fl)) && !!st.c.place?.region) {
+      else if (!st.c.lastSeen && a.alt !== "ground" && typeof a.gs === "number" && a.gs > 60 && kindOf(st.fl) !== "recon" && (!isTanker(st.fl) || baseTakes(b, st.fl)) && !!st.c.place?.region) {
         const d = distNM(a.lat, a.lon, b.la, b.lo);
         if (d < 60 && typeof a.track === "number") {
           const bg = brg(a.lat, a.lon, b.la, b.lo);
@@ -1956,14 +1970,14 @@ function eteHTML(b: Base, d: number) {
   const lowAmEnd = off(sun.sunrise, 30);
   const repo = eteProfile === "repo";
   const ramp = lastUpdate ? matchStates().filter((s) => s.c.code === "base" && s.c.base && s.c.base.c === b.c) : [];
-  const models = eteRowsFor(ETE_MODELS, b);
-  if (!models.length) return `<div class="ete" id="ete-${esc(b.c)}"><div class="etenote">${seatOnly(b) ? "SEAT only. No ETE speeds are listed for SEATs." : "No ETE rows for this base."}</div></div>`;
+  const models = eteRowsFor([...ETE_MODELS, ...SEAT_ETE], b);
+  if (!models.length) return `<div class="ete" id="ete-${esc(b.c)}"><div class="etenote">No ETE rows for this base.</div></div>`;
   const rows = models.map((m) => {
     const spd = repo ? (m.repo ?? m.fire) : m.fire;
     const min = (d / spd) * 60 + ETE_ALLOW_MIN;
-    const ships = m.match ? F.filter((f) => eteModelMatches(m, f.t) && tankerListedAsAvailable(f)) : [];
+    const ships = m.match ? F.filter((f) => eteRowFor(f) === m && tankerListedAsAvailable(f)) : [];
     const gal = m.gal || (ships.length ? Math.max(...ships.map((f) => f.g)) : 0);
-    const here = m.match ? ramp.filter((s) => eteModelMatches(m, s.fl.t)).map((s) => s.fl.id) : [];
+    const here = m.match ? ramp.filter((s) => eteRowFor(s.fl) === m).map((s) => s.fl.id) : [];
     const na = eteRefusal(m, b);
     const arr = new Date(now + min * 60000);
     let light = "";
@@ -2006,7 +2020,7 @@ function eteHTML(b: Base, d: number) {
         ? `<div class="eteleg">Depart <b>${esc(b.c)}</b> ${fmtClock(departNow, baseTz, true)} → ${repo ? "arrive" : "over"} <b>${esc(dest)}</b> ${fmtClock(r.arr, tz, true)} <span>· ${fmtETE(r.min)} en route</span></div>`
         : "";
     h += `<div class="eterow${r.na ? " na" : ""}">
-      <div class="mdl">${r.m.n}${r.here.map((id) => `<span class="ramp">${esc(rampHereLabel(id))}</span>`).join("")}</div>
+      <div class="mdl">${r.m.n}${r.m.estimate ? ' <span class="t notype">Estimate</span>' : ""}${r.here.map((id) => `<span class="ramp">${esc(rampHereLabel(id))}</span>`).join("")}</div>
       <div class="spd">${r.m.fire} kt loaded${r.m.repo == null ? " · no unloaded speed" : " · " + r.m.repo + " kt unloaded"}${r.m.sym || ""}<small>${r.spd} kt${r.estSpd ? "*" : ""} in this view</small></div>
       <div class="tm">${fmtETE(r.min)}<small>${tmSmall}</small></div>
       ${legLine}
@@ -2435,7 +2449,7 @@ function renderFleetKindBar() {
   $("fleetKind").innerHTML = FLEET_FILTERS.map((f) => {
     const n = f.id === "all" ? F.length : f.id === "custom" ? customIds.size : F.filter((t) => kindOf(t) === f.id).length;
     return `<button type="button" data-ff="${f.id}" class="${fleetFilter === f.id ? "on" : ""}" aria-pressed="${fleetFilter === f.id}">${esc(f.label)} <span class="n">${n}</span></button>`;
-  }).join("");
+  }).join("") + (fleetFilter === "all" && reconCount() ? `<button type="button" data-recon aria-pressed="${showRecon}">${reconButtonText(reconCount(), showRecon)}</button>` : "");
 }
 
 function renderCustomPanel() {
@@ -2443,7 +2457,7 @@ function renderCustomPanel() {
   const hint = $("fleetFilterHint");
   const shown = roster().length;
   if (fleetFilter === "all") {
-    hint.textContent = `Tracking all ${F.length} aircraft. Star a ship to add it to Custom, or tap a type to hide the rest.`;
+    hint.textContent = `${shown < F.length ? `Showing ${shown} of ${F.length}` : `Tracking all ${F.length}`} aircraft. Star a ship to add it to Custom, or tap a type to hide the rest.`;
   } else if (fleetFilter === "custom") {
     hint.textContent = shown
       ? `Custom watchlist — ${shown} aircraft. Only these show on the map and board.`
@@ -2465,7 +2479,7 @@ function renderCustomPanel() {
   if (customOpen) {
     h += `<input class="customq" id="customQ" type="search" placeholder="Filter by callsign, N-number, type…" value="${esc(customQuery)}">`;
     for (const k of KIND_ORDER) {
-      const group = F.filter((f) => kindOf(f) === k);
+      const group = F.filter((f) => kindOf(f) === k).sort((a, b) => compareIds(a.id, b.id));
       const vis = q
         ? group.filter((f) => (f.id + " " + f.r + " " + f.t + " " + f.o).toLowerCase().includes(q))
         : group;
@@ -2477,7 +2491,7 @@ function renderCustomPanel() {
         const on = customIds.has(f.id);
         h += `<label class="customitem${hasHex(f) ? "" : " nohex"}"><input type="checkbox" data-watch="${esc(f.id)}" ${on ? "checked" : ""}>
           <span><span class="cid">${esc(f.id)}</span>${f.r ? " · " + esc(f.r) : ""}
-          <span class="csub">${esc(f.t)}${hasHex(f) ? "" : " · no tail on daily report"}</span></span></label>`;
+          <span class="csub">${esc(f.t)}${hasHex(f) ? "" : " · no tracking code"}</span></span></label>`;
       }
       h += `</div>`;
     }
@@ -2516,7 +2530,7 @@ function bindCustomPanel() {
     const g = t.closest("[data-watchgrp]") as HTMLElement | null;
     if (g) {
       const k = g.dataset.watchgrp as ReturnType<typeof kindOf>;
-      const group = F.filter((f) => kindOf(f) === k);
+      const group = F.filter((f) => kindOf(f) === k).sort((a, b) => compareIds(a.id, b.id));
       const vis = customQuery.trim()
         ? group.filter((f) => (f.id + " " + f.r + " " + f.t + " " + f.o).toLowerCase().includes(customQuery.trim().toLowerCase()))
         : group;
@@ -2543,15 +2557,15 @@ function renderFleet() {
   renderFleetKindBar();
   renderCustomPanel();
   const states = shownStates();
-  const cts = { fire: 0, base: 0, air: 0, gndoff: 0, nosig: 0, lastseen: 0 };
-  states.forEach((s) => {
-    cts[s.c.code]++;
-  });
+  const cts = boardCounts(states);
+  const hiddenRecon = fleetFilter === "all" && !showRecon ? reconCount() : 0;
   $("counts").innerHTML = `<span class="cnt fire"><b>${cts.fire}</b> on fires</span>
      <span class="cnt air"><b>${cts.air + cts.gndoff}</b> airborne/off-base</span>
      <span class="cnt base"><b>${cts.base}</b> at bases</span>
      <span class="cnt"><b>${cts.lastseen}</b> last seen</span>
-     <span class="cnt"><b>${cts.nosig}</b> no signal</span>`;
+     <span class="cnt"><b>${cts.nosig}</b> no signal</span>
+     ${cts.untracked ? `<span class="cnt"><b>${cts.untracked}</b> can't be tracked</span>` : ""}
+     ${hiddenRecon ? `<span class="cnt"><b>${hiddenRecon}</b> detection and recon hidden</span>` : ""}`;
   const pollSec = Math.max(1, Math.round(fleetPollMs / 1000));
   const feedEl = $("fleetFeed");
   if (feedEl) feedEl.textContent = acSource ? "Feed: " + acSource : "";
@@ -2568,12 +2582,13 @@ function renderFleet() {
       " s"
     : "Not yet updated — press Refresh or wait for auto-poll (" + pollSec + " s).";
   const order = [...states].sort((a, b) => {
-    const p = PRI[a.c.code] - PRI[b.c.code];
+    const rank = (s: FleetState) => (hasHex(s.fl) ? PRI[s.c.code] : 9);
+    const p = rank(a) - rank(b);
     if (p) return p;
     if (a.c.code === "lastseen" && b.c.code === "lastseen") return (b.c.seenAt || 0) - (a.c.seenAt || 0);
     const ka = KIND_ORDER.indexOf(kindOf(a.fl)) - KIND_ORDER.indexOf(kindOf(b.fl));
     if (ka) return ka;
-    return a.fl.id.localeCompare(b.fl.id, undefined, { numeric: true });
+    return compareIds(a.fl.id, b.fl.id);
   });
   let h = "",
     lastGrp = "";
@@ -2589,7 +2604,8 @@ function renderFleet() {
     h = `<div class="empty">${fleetFilter === "custom" ? "No aircraft on your custom list. Check the ones you want to track." : "No aircraft match this filter."}</div>`;
   }
   for (const s of order) {
-    const g = GRP[s.c.code];
+    const untracked = !hasHex(s.fl);
+    const g = untracked ? "Can't be tracked" : GRP[s.c.code];
     if (g !== lastGrp) {
       h += `<div class="grp">${g}</div>`;
       lastGrp = g;
@@ -2619,7 +2635,7 @@ function renderFleet() {
       }
       if (s.c.code === "gndoff" && s.c.nb) det += ` · nearest base ${s.c.nb.item.c} ${Math.round(s.c.nb.d)} NM`;
     } else if (!hasHex(s.fl)) {
-      det = "No N-number on the 2026 daily report — ADS-B tracking needs a tail.";
+      det = "No tracking code on the roster.";
     } else det = "Never seen this session — LADD-blocked, transponder off, or out of coverage.";
     const watching = customIds.has(s.fl.id);
     h += `<div class="arow ${selHex === s.fl.h ? "sel" : ""}" data-h="${s.fl.h}" data-id="${esc(s.fl.id)}">
@@ -2627,10 +2643,11 @@ function renderFleet() {
         <button class="histbtn" data-hh="${s.fl.h || ""}" data-id="${esc(s.fl.id)}">HIST</button>
         <button class="watchbtn${watching ? " on" : ""}" data-watchrow="${esc(s.fl.id)}" title="Add to custom watchlist">${watching ? "WATCHING" : "WATCH"}</button></div>
       <div class="amain">
-        <div class="aline1">${seenCard ? seenCard.chips : `<span class="st ${s.c.code}">${s.c.code === "fire" ? "ON FIRE TRAFFIC" : s.c.code === "base" ? "AT BASE" : s.c.code === "air" ? "AIRBORNE" : s.c.code === "gndoff" ? "GND OFF-BASE" : "NO SIGNAL"}</span>`}
-        ${kindChip(s.fl)}${tankerMapTag(s.fl, s.a)}<span class="where">${esc(s.c.label)}</span></div>
+        <div class="aline1">${seenCard ? seenCard.chips : `<span class="st ${s.c.code}">${untracked ? "NOT TRACKED" : s.c.code === "fire" ? "ON FIRE TRAFFIC" : s.c.code === "base" ? "AT BASE" : s.c.code === "air" ? "AIRBORNE" : s.c.code === "gndoff" ? "GND OFF-BASE" : "NO SIGNAL"}</span>`}
+        ${kindChip(s.fl)}${tankerMapTag(s.fl, s.a)}<span class="where">${esc(untracked ? NO_TRACKING : s.c.label)}</span></div>
         <div class="adet">${det}</div>
         <div class="aop">${s.fl.r ? esc(s.fl.r) + " · " : ""}${esc(s.fl.t)} · ${esc(s.fl.o)}</div>
+        ${s.fl.hb ? `<div class="aop">${esc(homeBaseText(s.fl, B))}</div>` : ""}
         ${leadFlagHTML(s.fl)}
         ${tankerMapHTML(s.fl, s.a)}
       </div></div>`;
@@ -2756,7 +2773,7 @@ function renderTac() {
         ? `<button type="button" class="tacplus" data-tacplus="${esc(row.base.code)}" aria-expanded="${open ? "true" : "false"}" aria-label="${open ? "Hide" : "Show"} tankers at ${esc(row.base.code)}">${open ? "−" : "+"}</button>`
         : `<span class="tacplus blank" aria-hidden="true"></span>`;
       const ships = open ? `<ul class="tacships">${row.ships.map((s) => tacShipLine(s, false)).join("")}</ul>` : "";
-      return `<div class="tacbase"><div class="tacbaserow">${plus}<button type="button" class="sheetbase" data-tacbase="${esc(row.base.code)}">${esc(row.base.name)}</button><span class="mono">${esc(row.base.code)}</span><span class="${st.cls}">${st.text}</span><span class="taccounts">${esc(typeCountText(row.ships))}</span></div>${ships}</div>`;
+      return `<div class="tacbase"><div class="tacbaserow">${plus}<button type="button" class="sheetbase" data-tacbase="${esc(row.base.code)}">${esc(row.base.name)}</button><span class="mono">${esc(row.base.code)}</span><span class="${st.cls}">${st.text}</span><span class="taccounts">${esc(presentCountText(row.ships))}</span></div>${ships}</div>`;
     };
     const bases = g.bases.map(baseRow);
     const seatsOpen = tacSeats.get(g.gacc) ?? g.seatsOpen;
@@ -3035,6 +3052,8 @@ function readTail(keepEmpty = false): { tail: Tail } | { error: string } {
   };
   const sil = fieldVal("sil");
   if (sil) tail.sil = sil;
+  if (fieldVal("hb")) tail.hb = fieldVal("hb");
+  if (fieldVal("src")) tail.src = fieldVal("src");
   if (k === "lat" || k === "vlat") {
     if (k === "lat" && fieldOn("mf")) tail.mf = true;
     const locked = k === "vlat" || !!tail.mf;
@@ -3382,7 +3401,7 @@ function renderEditor(keepForm = false) {
   $("edFleet").classList.toggle("on", edKind === "fleet");
   $("edBases").classList.toggle("on", edKind === "base");
   ($("edQ") as HTMLInputElement).value = edQuery;
-  const fleetRows = F.filter((t) => matchTail(edQuery, t) && (!edMissingOnly || missingThisYear(t, new Date()))).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+  const fleetRows = F.filter((t) => matchTail(edQuery, t) && (!edMissingOnly || missingThisYear(t, new Date()))).sort((a, b) => compareIds(a.id, b.id));
   const baseRows = B.filter((b) => matchBase(edQuery, b) && (!edMissingOnly || missingThisYear(b, new Date(), zone(b.la, b.lo)))).sort((a, b) => a.n.localeCompare(b.n));
   const missingCount = edKind === "fleet"
     ? F.filter((t) => missingThisYear(t, new Date())).length
@@ -3395,7 +3414,7 @@ function renderEditor(keepForm = false) {
     edKind === "fleet"
       ? fleetRows.map(
           (t) =>
-            `<button type="button" class="editem${edKey === t.id && !edNew ? " on" : ""}" data-edkey="${esc(t.id)}"><b>${esc(t.id)}</b><small>${esc(t.r || "no N-number")} · ${esc(t.t || t.k)} · ${esc(t.k)}</small></button>`,
+            `<button type="button" class="editem${edKey === t.id && !edNew ? " on" : ""}" data-edkey="${esc(t.id)}"><b>${esc(t.id)}</b><small>${esc(t.r || "no N-number")} · ${esc(t.t || t.k)} · ${esc(KIND_LABEL[t.k] || t.k)}</small></button>`,
         )
       : baseRows.map(
           (b) =>
@@ -3423,7 +3442,9 @@ function edFormHTML(): string {
         ${input("t", "Make and model", t.t)}
         <label class="wide">Silhouette<br><span class="silrow"><select data-f="sil">${silOptions(t.sil)}</select><span id="edSilPrev"></span></span></label>
         ${input("o", "Owner", t.o)}
-        <label>Kind<br><select data-f="k">${["lat", "vlat", "scooper", "lead", "aa"].map((k) => `<option value="${k}"${t.k === k ? " selected" : ""}>${esc(KIND_LABEL[k as Tail["k"]])}</option>`).join("")}</select></label>
+        <label>Home base<br>${note("A base code or plain text. Never used as a position.")}<input data-f="hb" maxlength="80" value="${esc(t.hb || "")}"></label>
+        <label>Source<br>${note("Where the data came from.")}<input data-f="src" maxlength="80" value="${esc(t.src || "")}"></label>
+        <label>Kind<br><select data-f="k">${KIND_ORDER.map((k) => `<option value="${k}"${t.k === k ? " selected" : ""}>${esc(KIND_LABEL[k as Tail["k"]])}</option>`).join("")}</select></label>
         <label class="edcheck"><input type="checkbox" data-f="v"${t.v ? " checked" : ""}> VLAT flag</label>
       </div>
       <div id="edMaffs" class="edchecks" style="margin-top:8px"${t.k === "lat" ? "" : " hidden"}>
@@ -3522,7 +3543,7 @@ function paintSilPreview() {
   if (!el) return;
   const sil = fieldVal("sil");
   const type = fieldVal("t");
-  const key = sil ? shapeKey(type, "", sil) : keyFor(type);
+  const key = shapeKey(type, "", sil, fieldVal("k") === "scooper");
   el.innerHTML = svg(key, { color: "#20558A", heading: 0, size: 44 });
 }
 
@@ -3531,7 +3552,7 @@ let edCruiseSil = "";
 
 function shapeNow(): string {
   const sil = fieldVal("sil");
-  return sil ? shapeKey(fieldVal("t"), "", sil) : keyFor(fieldVal("t"));
+  return shapeKey(fieldVal("t"), "", sil, fieldVal("k") === "scooper");
 }
 
 function paintCruiseNote() {
@@ -3539,7 +3560,7 @@ function paintCruiseNote() {
   if (!note) return;
   const typed = fieldVal("spd").trim();
   const typical = typicalCruiseKt(fieldVal("t")) ?? cruiseTas(shapeNow());
-  const ete = eteModelFor(fieldVal("t"));
+  const ete = eteRowFor({ k: fieldVal("k") as Tail["k"], t: fieldVal("t") });
   if (typed && typical != null && typed === String(typical)) note.textContent = "typical";
   else if (typed) note.textContent = "entered by editor";
   else if (typical != null) note.textContent = "typical";
@@ -3596,7 +3617,8 @@ async function lookupReg() {
     }
     const spdEl = document.querySelector('#edForm [data-f="spd"]') as HTMLInputElement | null;
     if (fill.spd == null) {
-      const ete = eteModelFor(fill.label) || eteModelFor(fieldVal("t"));
+      const kind = fieldVal("k") as Tail["k"];
+      const ete = eteRowFor({ k: kind, t: fill.label }) || eteRowFor({ k: kind, t: fieldVal("t") });
       const miss = ete ? `Uses ${ete.fire} loaded / ${ete.repo == null ? "no unloaded speed" : ete.repo + " unloaded"}` : "Model not recognized. Speed left blank.";
       note = note ? note + " " + miss : miss;
     }
@@ -3834,9 +3856,11 @@ const FIELD_WORDS: Record<string, string> = {
   s2: "takes S-2Ts",
   ja: "jettison area",
   src: "source",
+  hb: "home base",
 };
 
 function plainField(value: unknown, key = ""): string {
+  if (key === "k" && value) return kindWord(value);
   if (["s", "s2", "ja", "src"].includes(key)) return baseValueText(key, value);
   if (value === true) return "Yes";
   if (value == null || value === "" || value === false) return value === false ? "No" : "blank";
@@ -3878,8 +3902,8 @@ function groupUndoHTML(): string {
   if (!groupUndo) return "";
   const list = esc(groupUndo.changed.join(", "));
   return groupUndo.rest
-    ? `<div class="stalewarn">These bases changed since: ${list}. Undo the other ${groupUndo.rest} and leave these alone? <button type="button" id="groupUndoYes">Undo the rest</button> <button type="button" id="groupUndoNo">Cancel</button></div>`
-    : `<div class="stalewarn">Every base in this group changed since (${list}), so nothing can be undone. <button type="button" id="groupUndoNo">OK</button></div>`;
+    ? `<div class="stalewarn">These changed since: ${list}. Undo the other ${groupUndo.rest} and leave these alone? <button type="button" id="groupUndoYes">Undo the rest</button> <button type="button" id="groupUndoNo">Cancel</button></div>`
+    : `<div class="stalewarn">Everything in this group changed since (${list}), so nothing can be undone. <button type="button" id="groupUndoNo">OK</button></div>`;
 }
 function afterGroupSave(body: Record<string, unknown>, message: string) {
   applyRoster(body.bases as Base[], body.fleet as Tail[], body.versions as { fleet: Record<string, number>; bases: Record<string, number> }, Number(body.rev));
@@ -5193,6 +5217,7 @@ function bind() {
   mountImport({
     box: $("impBox"),
     button: $("edImport"),
+    fleetButton: $("edImportFleet"),
     input: $("edImportFile") as HTMLInputElement,
     post: postRoster,
     name: editorName,
@@ -5839,6 +5864,16 @@ function bind() {
   });
   $("refreshBtn").onclick = () => refresh();
   $("fleetKind").onclick = (e) => {
+    if ((e.target as HTMLElement).closest("[data-recon]")) {
+      showRecon = !showRecon;
+      try {
+        localStorage.setItem(RECON_KEY, showRecon ? "1" : "0");
+      } catch {
+        /* this visit only */
+      }
+      render();
+      return;
+    }
     const btn = (e.target as HTMLElement).closest("[data-ff]") as HTMLElement | null;
     if (!btn || !btn.dataset.ff) return;
     setFleetFilter(btn.dataset.ff as FleetFilter);

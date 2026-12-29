@@ -1,6 +1,7 @@
-const KINDS = ["lat", "vlat", "scooper", "lead", "aa"];
+export const KINDS = ["lat", "vlat", "seat", "scooper", "lead", "aa", "recon"];
+export const isFireBoss = (t) => /fire\s*-?\s*boss/i.test(String(t || ""));
 const GACCS = new Set(["AKCC", "NWCC", "NOCC", "SOCC", "NRCC", "GBCC", "SWCC", "RMCC", "EACC", "SACC"]);
-const TAIL_FIELDS = ["id", "r", "h", "sil", "t", "o", "g", "v", "k", "nia", "aktp", "mf", "role", "spd", "su", "delay", "mp", "do", "wk", "wkAdd", "wkSkip", "staff7", "leadMatch"];
+const TAIL_FIELDS = ["id", "r", "h", "sil", "t", "o", "g", "v", "k", "nia", "aktp", "mf", "role", "spd", "su", "delay", "mp", "do", "wk", "wkAdd", "wkSkip", "staff7", "leadMatch", "hb", "src"];
 const BASE_FIELDS = ["n", "c", "g", "la", "lo", "el", "v", "l", "m", "p", "pk", "ls", "oc", "hl", "fl", "hr", "rt", "rf", "d", "hz", "bf", "mp", "s", "s2", "ja", "src"];
 export const BASE_TEXT_FIELDS = ["n", "c", "g", "p", "pk", "ls", "oc", "rt", "rf", "d", "hz", "src"];
 export const JA_MAX = 5;
@@ -188,6 +189,14 @@ export function cleanTail(raw) {
     if (tail.do.length > 400) return { error: "At most 400 days off." };
     tail.do = tail.do.map((day) => String(day));
   }
+  for (const [key, words] of [["hb", "Home base"], ["src", "Source"]]) {
+    if (raw[key] != null && typeof raw[key] !== "string") return { error: words + " must be text." };
+    const text = String(raw[key] || "").trim();
+    if (text.length > SRC_MAX) return { error: words + " must be 80 characters or less." };
+    if (text) tail[key] = text;
+    else delete tail[key];
+  }
+  if (tail.k === "seat" && isFireBoss(tail.t)) return { error: "A Fire Boss is a scooper. Pick Scooper." };
   const week = cleanWeekOff(tail);
   if (week.error) return week;
   return { tail };
@@ -382,8 +391,146 @@ export function baseDiff(before, after) {
   return out;
 }
 
+/** U.S. N-number to the FAA Mode S address. Letters I and O are not used. */
+const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+const HEX_BASE = 0xa00000;
+const SUFFIX_CNT = { 1: 601, 2: 601, 3: 601, 4: 25, 5: 1 };
+const SUBTREE_CNT = { 5: 1 };
+for (let len = 4; len >= 1; len--) SUBTREE_CNT[len] = SUFFIX_CNT[len] + 10 * SUBTREE_CNT[len + 1];
+
+const N_RE = /^N([1-9]\d{0,4})([A-HJ-NP-Z]{0,2})$/;
+
+function suffixOffset(rootLen, suffix) {
+  if (!suffix) return 0;
+  const first = LETTERS.indexOf(suffix[0]);
+  if (first < 0) return -1;
+  if (suffix.length === 1) return 1 + (rootLen === 4 ? first : first * 25);
+  if (rootLen >= 4 || suffix.length > 2) return -1;
+  const second = LETTERS.indexOf(suffix[1]);
+  if (second < 0) return -1;
+  return 2 + first * 25 + second;
+}
+
+/** Canonical hex for a U.S. N-number, or "" when the registration is not a U.S. N-number. */
+export function hexForNNumber(raw) {
+  const n = String(raw || "")
+    .trim()
+    .toUpperCase();
+  const match = N_RE.exec(n);
+  if (!match) return "";
+  const digits = match[1];
+  const suffix = match[2];
+  const rootLen = digits.length;
+  if (rootLen === 5 && suffix) return "";
+  if (rootLen === 4 && suffix.length > 1) return "";
+  let idx = (Number(digits[0]) - 1) * SUBTREE_CNT[1];
+  let prefixLen = 1;
+  for (const digit of digits.slice(1)) {
+    idx += SUFFIX_CNT[prefixLen];
+    idx += Number(digit) * SUBTREE_CNT[prefixLen + 1];
+    prefixLen += 1;
+  }
+  const off = suffixOffset(rootLen, suffix);
+  if (off < 0) return "";
+  idx += off;
+  return (HEX_BASE + idx + 1).toString(16).padStart(6, "0");
+}
+
+/* ---------- Shared import for bases and aircraft ---------- */
+
+export const TAIL_TEXT_FIELDS = ["id", "r", "h", "sil", "t", "o", "k", "role", "hb", "src"];
+export const TAIL_WORDS = {
+  id: "tanker number", r: "N-number", h: "hex", sil: "silhouette", t: "type", o: "owner", g: "gallons", v: "VLAT", k: "kind",
+  nia: "Non-IA", aktp: "AKTP", mf: "MAFFS", role: "role", spd: "cruise speed", su: "startup", delay: "delay",
+  mp: "MAP dates", do: "days off", wk: "weekday days off", wkAdd: "added days off", wkSkip: "skipped days off",
+  staff7: "7 day staffing", leadMatch: "Lead/ASM matching", hb: "home base", src: "source",
+};
+const KIND_WORDS = { lat: "LAT", vlat: "VLAT", seat: "SEAT", scooper: "Scooper", lead: "Lead/ASM", aa: "Air Attack", recon: "Detection / Recon" };
+export const kindWord = (k) => KIND_WORDS[k] || String(k ?? "");
+
+export function tailValueText(key, value) {
+  if (key === "leadMatch") return value === false ? "No" : "Yes";
+  if (["v", "nia", "aktp", "mf", "staff7"].includes(key)) return value ? "Yes" : "No";
+  if (key === "k") return value ? kindWord(value) : "blank";
+  if (key === "wk") return weekLogWords(value);
+  if (key === "mp") return baseValueText(key, value);
+  if (Array.isArray(value)) return value.length ? dateSpan(value) : "blank";
+  if (value == null || value === "") return "blank";
+  return String(value);
+}
+
+export function tailDiff(before, after) {
+  const out = [];
+  for (const key of TAIL_FIELDS) {
+    const a = tailValueText(key, before ? before[key] : undefined);
+    const b = tailValueText(key, after ? after[key] : undefined);
+    if (a !== b) out.push({ key, label: TAIL_WORDS[key] || key, from: a, to: b });
+    else if (Array.isArray(before?.[key]) && JSON.stringify(before[key]) !== JSON.stringify(after?.[key])) out.push({ key, label: TAIL_WORDS[key] || key, from: a, to: b + ", some dates differ" });
+  }
+  return out;
+}
+
+const KEEP_FIELDS = ["mp", "do", "wk", "wkAdd", "wkSkip", "staff7"];
+const BLANK_TAIL = { id: "", r: "", h: "", t: "", o: "", g: 0, v: false };
+const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+const upper = (v) => (typeof v === "string" || typeof v === "number" ? String(v).trim().toUpperCase() : "");
+const isEmpty = (v) => v === "" || v === false || (Array.isArray(v) && !v.length);
+
+export function checkImportTail(current, raw, src, others) {
+  if (!isObj(raw)) return { error: "Aircraft record is missing." };
+  for (const key of TAIL_TEXT_FIELDS) {
+    if (raw[key] != null && typeof raw[key] === "object") return { error: TAIL_WORDS[key] + " must be text." };
+  }
+  const merged = { ...(current || BLANK_TAIL) };
+  const given = (key) => Object.prototype.hasOwnProperty.call(raw, key) && raw[key] != null && !(KEEP_FIELDS.includes(key) && isEmpty(raw[key]));
+  for (const key of TAIL_FIELDS) if (given(key)) merged[key] = raw[key];
+  // Switching between the three ways of storing days off would erase the old one.
+  if (current) {
+    const has = (k) => current[k] != null && !isEmpty(current[k]);
+    if ((given("wk") && (has("do") || has("staff7"))) || (given("do") && (has("wk") || has("staff7"))) || (given("staff7") && (has("do") || has("wk")))) {
+      return { error: "This would replace the days off already saved. Change them in the Editor." };
+    }
+  }
+  if (current) merged.id = current.id;
+  if (raw.src == null && src) merged.src = src;
+  if (typeof merged.k === "string") merged.k = merged.k.trim().toLowerCase();
+  if (given("k") && !given("v")) merged.v = merged.k === "vlat";
+  if (given("r")) merged.r = upper(raw.r);
+  if (isFireBoss(merged.t) && (merged.k === "seat" || !merged.k)) merged.k = "scooper";
+  const cleaned = cleanTail(merged);
+  if (cleaned.error) return cleaned;
+  const tail = cleaned.tail;
+  const reg = upper(tail.r);
+  for (const o of others) {
+    if (tail.h && String(o.h || "").toLowerCase() === tail.h) return { error: `Hex ${tail.h} is already on ${o.id}. This looks like the same airplane.` };
+    if (reg && upper(o.r) === reg) return { error: `N-number ${reg} is already on ${o.id}.` };
+  }
+  const problem = tailError(tail, others);
+  if (problem) return { error: problem };
+  const expected = hexForNNumber(reg);
+  if (expected && tail.h && expected !== tail.h) return { error: `Hex ${tail.h} doesn't match ${reg}. The standard U.S. hex is ${expected}.` };
+  return { record: tail };
+}
+
+const IMPORTS = {
+  base: {
+    list: "bases", noun: "bases", one: "base",
+    key: importCode, keyOf: (r) => r.c, name: (r) => (isObj(r) && typeof r.n === "string" ? r.n : ""),
+    diff: baseDiff,
+    check: (cur, raw, src, others, ok) => { const c = checkImportBase(cur, raw, src, others, ok); return { ...c, record: c.base }; },
+    dupes: [],
+  },
+  fleet: {
+    list: "aircraft", noun: "aircraft", one: "aircraft",
+    key: (raw) => (isObj(raw) ? upper(raw.id) : ""), keyOf: (r) => r.id, name: (r) => (isObj(r) && typeof r.r === "string" ? r.r : ""),
+    diff: tailDiff, check: checkImportTail,
+    dupes: [["h", "Hex", (v) => upper(v).toLowerCase()], ["r", "N-number", upper]],
+  },
+};
+export const importKind = (kind) => IMPORTS[kind === "fleet" ? "fleet" : "base"];
+
 /** Read an import file. Returns { file } or { error }. */
-export function parseImport(text) {
+export function parseImport(text, kind = "base") {
   if (typeof text !== "string") return { error: "Choose a .json file." };
   if (new TextEncoder().encode(text).length > IMPORT_MAX_BYTES) return { error: "That file is over 1 MB." };
   let file;
@@ -392,14 +539,15 @@ export function parseImport(text) {
   } catch {
     return { error: "That file is not valid JSON." };
   }
-  const problem = importShapeError(file);
+  const problem = importShapeError(file, kind);
   return problem ? { error: problem } : { file };
 }
 
-function importShapeError(file) {
-  if (!file || typeof file !== "object" || Array.isArray(file) || !Array.isArray(file.bases)) return 'The file needs a "bases" list.';
-  if (!file.bases.length) return "The file lists no bases.";
-  if (file.bases.length > 500) return "One import can hold at most 500 bases.";
+function importShapeError(file, kind) {
+  const K = importKind(kind);
+  if (!isObj(file) || !Array.isArray(file[K.list])) return `The file needs a "${K.list}" list.`;
+  if (!file[K.list].length) return `The file lists no ${K.noun}.`;
+  if (file[K.list].length > 500) return `One import can hold at most 500 ${K.noun}.`;
   if (file.src != null && typeof file.src !== "string") return "Source must be text.";
   if (String(file.src || "").trim().length > SRC_MAX) return "Source must be 80 characters or less.";
   return null;
@@ -444,34 +592,47 @@ export function importCode(raw) {
   return raw && typeof raw === "object" && (typeof raw.c === "string" || typeof raw.c === "number") ? String(raw.c).trim().toUpperCase() : "";
 }
 
-/** Sort a file into new, changed, unchanged, and problem bases. */
-export function planImport(file, bases, versions = {}) {
-  const shape = importShapeError(file);
+/** Sort a file into new, changed, unchanged, and problem rows. */
+export function planImport(file, records, versions = {}, kind = "base") {
+  const shape = importShapeError(file, kind);
   if (shape) return { error: shape };
+  const K = importKind(kind);
+  const rows = file[K.list];
   const src = String(file.src || "").trim();
-  const byCode = new Map(bases.map((b) => [b.c, b]));
-  const counts = new Map();
-  for (const raw of file.bases) {
-    const code = importCode(raw);
-    if (code) counts.set(code, (counts.get(code) || 0) + 1);
-  }
+  const byKey = new Map(records.map((r) => [K.key(r), r]));
+  const tally = (get) => {
+    const m = new Map();
+    for (const raw of rows) { const v = get(raw); if (v) m.set(v, (m.get(v) || 0) + 1); }
+    return m;
+  };
+  const counts = tally(K.key);
+  const dupes = K.dupes.map(([f, label, get]) => [f, label, get, tally((raw) => (isObj(raw) ? get(raw[f]) : ""))]);
   const plan = { src, added: [], changed: [], same: [], problems: [] };
-  file.bases.forEach((raw, index) => {
-    const code = importCode(raw);
-    const name = raw && typeof raw.n === "string" ? raw.n.slice(0, 120) : "";
-    const row = { index, code: code.slice(0, 120), name };
-    if (code && counts.get(code) > 1) {
+  const old = new Map(Object.entries(versions).map(([k, v]) => [k.toUpperCase(), v]));
+  rows.forEach((raw, index) => {
+    const key = K.key(raw);
+    const row = { index, code: (kind === "fleet" && key ? String(raw.id).trim() : key).slice(0, 120), name: K.name(raw).slice(0, 120) };
+    if (key && counts.get(key) > 1) {
       plan.problems.push({ ...row, reason: `${row.code} appears more than once in the file.` });
       return;
     }
-    const current = byCode.get(code) || null;
-    const checked = checkImportBase(current, raw, src, [], false);
+    for (const [f, label, get, seen] of dupes) {
+      const v = isObj(raw) ? get(raw[f]) : "";
+      if (v && seen.get(v) > 1) {
+        plan.problems.push({ ...row, reason: `${label} ${v.slice(0, 40)} is used more than once in the file.` });
+        return;
+      }
+    }
+    const current = byKey.get(key) || null;
+    const others = kind === "fleet" ? records.filter((r) => r !== current) : [];
+    const checked = K.check(current, raw, src, others, false);
     if (checked.error && checked.far == null) {
       plan.problems.push({ ...row, reason: checked.error });
       return;
     }
-    const entry = { ...row, code: checked.base.c, name: checked.base.n, version: versions[code] || 0, base: checked.base };
-    const changes = current ? baseDiff(current, checked.base) : [];
+    const code = K.keyOf(checked.record);
+    const entry = { ...row, code, name: K.name(checked.record), version: versions[code] || (kind === "fleet" ? old.get(key) : 0) || 0, base: checked.record };
+    const changes = current ? K.diff(current, checked.record) : [];
     if (current && !changes.length) {
       plan.same.push(row);
       return;

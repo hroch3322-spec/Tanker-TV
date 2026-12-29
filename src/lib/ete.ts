@@ -1,4 +1,4 @@
-import type { EteModel } from "../types";
+import type { EteModel, Tail } from "../types";
 
 export const ETE_MODELS: EteModel[] = [
   {
@@ -55,6 +55,12 @@ export const ETE_MODELS: EteModel[] = [
   },
 ];
 
+/** SEAT estimates. Change the numbers here. */
+export const SEAT_ETE: EteModel[] = [
+  { k: "at802", n: "Air Tractor AT-802", match: /AT-?\s?802|AT8T|AIR\s*TRACTOR/i, gal: 800, fire: 160, repo: 170, needs: "s", estimate: true },
+  { k: "s2r", n: "Thrush S2R", match: /THRUSH|S-?2R/i, gal: 500, fire: 130, repo: 140, needs: "s", estimate: true },
+];
+
 export const ETE_SRC = "FS Standards for Airtanker Operations, 2026";
 export const ETE_ALLOW_MIN = 10;
 
@@ -86,4 +92,11 @@ export function eteMinutes(
   allowMin = ETE_ALLOW_MIN,
 ): number {
   return (distanceNM / tasKt) * 60 + allowMin;
+}
+
+/** The ETE row for one aircraft. Its kind decides which rows apply. */
+export function eteRowFor(fl: Pick<Tail, "k" | "t">): EteModel | undefined {
+  if (fl.k === "seat") return SEAT_ETE.find((m) => eteModelMatches(m, fl.t));
+  if (fl.k === "recon" || fl.k === "lead" || fl.k === "aa") return undefined;
+  return eteModelFor(fl.t);
 }

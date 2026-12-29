@@ -32,7 +32,7 @@ export type Base = {
   mp?: [string, string][];
 };
 
-export type FleetKind = "lat" | "vlat" | "scooper" | "lead" | "aa";
+export type FleetKind = "lat" | "vlat" | "seat" | "scooper" | "lead" | "aa" | "recon";
 export type FleetFilter = "all" | FleetKind | "custom";
 
 export type Tail = {
@@ -46,6 +46,9 @@ export type Tail = {
   g: number;
   v: boolean;
   k: FleetKind;
+  /** Home base or starting location. Never a position. */
+  hb?: string;
+  src?: string;
   /** Non-IA rated airtanker: a Leadplane or ASM must be on scene before this ship. */
   nia?: boolean;
   /** Carded airtanker training pilot in the right seat. Clears the Non-IA requirement only. */
@@ -84,7 +87,8 @@ export type EteModel = {
   repo: number | null;
   sym?: string;
   note?: string;
-  needs?: "v" | "m";
+  needs?: "v" | "m" | "s";
+  estimate?: boolean;
   gal?: number;
   mil?: boolean;
 };

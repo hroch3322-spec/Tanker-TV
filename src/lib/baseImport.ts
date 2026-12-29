@@ -1,11 +1,12 @@
 import { esc } from "./html";
 import { baseTypes } from "./place-rules.mjs";
-import { IMPORT_MAX_BYTES, importCode, parseImport, type BaseChange, type ImportFile, type ImportPlan, type ImportRow } from "./roster-rules.mjs";
+import { IMPORT_MAX_BYTES, importKind, kindWord, parseImport, type ImportKind, type BaseChange, type ImportFile, type ImportPlan, type ImportRow } from "./roster-rules.mjs";
 
 export type ImportConflict = { key: string; version: number; current: unknown; mine: unknown; changes: BaseChange[]; error: string };
 type Reply = { status: number; body: Record<string, unknown> };
 
 export type ImportState = {
+  kind: ImportKind;
   file: ImportFile;
   plan: ImportPlan;
   checked: Set<number>;
@@ -17,9 +18,11 @@ export type ImportState = {
   busy: boolean;
 };
 
-export function startImport(file: ImportFile, plan: ImportPlan): ImportState {
-  return { file, plan, checked: new Set(plan.added.map((r) => r.index)), farOk: new Set(), conflicts: [], choice: new Map(), error: "", busy: false };
+export function startImport(file: ImportFile, plan: ImportPlan, kind: ImportKind = "base"): ImportState {
+  return { kind, file, plan, checked: new Set(plan.added.map((r) => r.index)), farOk: new Set(), conflicts: [], choice: new Map(), error: "", busy: false };
 }
+
+const rowsIn = (state: ImportState) => state.file[importKind(state.kind).list] || [];
 
 function rowsOf(state: ImportState): ImportRow[] {
   return [...state.plan.added, ...state.plan.changed, ...state.plan.problems.filter((r) => r.far != null)];
@@ -28,13 +31,13 @@ function rowsOf(state: ImportState): ImportRow[] {
 export function importPicks(state: ImportState) {
   return rowsOf(state)
     .filter((r) => state.checked.has(r.index))
-    .map((r) => ({ record: state.file.bases[r.index], version: r.version, ...(state.farOk.has(r.index) ? { jaFar: true } : {}) }));
+    .map((r) => ({ record: rowsIn(state)[r.index], version: r.version, ...(state.farOk.has(r.index) ? { jaFar: true } : {}) }));
 }
 
 /** Apply the theirs/yours choices to the pending picks. */
 export function settleConflicts(state: ImportState) {
   for (const c of state.conflicts) {
-    const row = rowsOf(state).find((r) => importCode(state.file.bases[r.index]) === c.key);
+    const row = rowsOf(state).find((r) => importKind(state.kind).key(rowsIn(state)[r.index]) === importKind(state.kind).key({ id: c.key, c: c.key }));
     if (!row) continue;
     if (state.choice.get(c.key)) row.version = c.version;
     else state.checked.delete(row.index);
@@ -50,6 +53,7 @@ const pick = (state: ImportState, r: ImportRow, body: string) =>
 
 export function importHTML(state: ImportState): string {
   const { plan } = state;
+  const K = importKind(state.kind);
   const err = state.error ? `<div class="ederr">${esc(state.error)}</div>` : "";
   if (state.conflicts.length) {
     const boxes = state.conflicts.map((c) => {
@@ -59,7 +63,7 @@ export function importHTML(state: ImportState): string {
         <div class="sharebar"><button type="button" data-imptheirs="${esc(c.key)}" aria-pressed="${choice === false}">Keep theirs</button>${c.mine ? `<button type="button" data-impmine="${esc(c.key)}" aria-pressed="${choice === true}">Save mine anyway</button>` : ""}</div></div>`;
     }).join("");
     const done = state.conflicts.every((c) => state.choice.has(c.key));
-    return `<div class="impbox"><h3>Choose for each base</h3>${boxes}${err}<div class="sharebar"><button type="button" id="impGo"${done && !state.busy ? "" : " disabled"}>Finish import</button><button type="button" id="impCancel">Cancel</button></div></div>`;
+    return `<div class="impbox"><h3>Choose for each ${esc(K.one)}</h3>${boxes}${err}<div class="sharebar"><button type="button" id="impGo"${done && !state.busy ? "" : " disabled"}>Finish import</button><button type="button" id="impCancel">Cancel</button></div></div>`;
   }
   const problems = plan.problems.map((r) => {
     const far = r.far != null
@@ -70,10 +74,10 @@ export function importHTML(state: ImportState): string {
   const n = state.checked.size;
   return `<div class="impbox"><h3>Check this import</h3>
     <div class="ednote">${plan.src ? "Source: " + esc(plan.src) + ". " : ""}Nothing is saved until you press Save.${plan.same.length ? ` ${plan.same.length} already match.` : ""}</div>
-    <h4>New (${plan.added.length})</h4>${plan.added.map((r) => pick(state, r, ` <small>${esc(baseTypes(r.base).join(", "))}</small>`)).join("") || '<div class="ednote">None</div>'}
+    <h4>New (${plan.added.length})</h4>${plan.added.map((r) => pick(state, r, ` <small>${esc(state.kind === "fleet" ? [kindWord(r.base.k), r.base.t].filter(Boolean).join(" · ") : baseTypes(r.base).join(", "))}</small>`)).join("") || '<div class="ednote">None</div>'}
     <h4>Changed (${plan.changed.length})</h4>${plan.changed.length > 1 ? '<div class="sharebar"><button type="button" id="impAll">Check all changed</button></div>' : ""}${plan.changed.map((r) => pick(state, r, changeLines(r.changes))).join("") || '<div class="ednote">None</div>'}
     <h4>Problems (${plan.problems.length})</h4>${problems || '<div class="ednote">None</div>'}
-    ${err}<div class="sharebar"><button type="button" id="impGo"${n && !state.busy ? "" : " disabled"}>${state.busy ? "Saving..." : `Save ${n} ${n === 1 ? "base" : "bases"}`}</button><button type="button" id="impCancel">Cancel</button></div></div>`;
+    ${err}<div class="sharebar"><button type="button" id="impGo"${n && !state.busy ? "" : " disabled"}>${state.busy ? "Saving..." : `Save ${n} ${n === 1 ? K.one : K.noun}`}</button><button type="button" id="impCancel">Cancel</button></div></div>`;
 }
 
 export function logGroupHTML(summary: string, group: { text: string }[], undo: string): string {
@@ -83,12 +87,14 @@ export function logGroupHTML(summary: string, group: { text: string }[], undo: s
 export function mountImport(opts: {
   box: HTMLElement;
   button: HTMLElement;
+  fleetButton?: HTMLElement;
   input: HTMLInputElement;
   post: (path: string, body: Record<string, unknown>) => Promise<Reply>;
   name: () => string;
   saved: (body: Record<string, unknown>, message: string) => void;
 }) {
   let state: ImportState | null = null;
+  let kind: ImportKind = "base";
   const paint = () => {
     const top = opts.box.querySelector(".impbox")?.scrollTop || 0;
     opts.box.innerHTML = state ? importHTML(state) : "";
@@ -118,7 +124,7 @@ export function mountImport(opts: {
     s.busy = true;
     s.error = "";
     paint();
-    const reply = await opts.post("/api/roster/import", { name, src: s.plan.src, picks });
+    const reply = await opts.post("/api/roster/import", { kind: s.kind, name, src: s.plan.src, picks });
     s.busy = false;
     if (reply.status === 409 && reply.body.importConflict) {
       s.conflicts = reply.body.conflicts as ImportConflict[];
@@ -134,18 +140,20 @@ export function mountImport(opts: {
     opts.saved(reply.body, "Saved for everyone.");
   }
 
-  opts.button.onclick = () => opts.input.click();
+  opts.button.onclick = () => { kind = "base"; opts.input.click(); };
+  if (opts.fleetButton) opts.fleetButton.onclick = () => { kind = "fleet"; opts.input.click(); };
   opts.input.onchange = async () => {
     const chosen = opts.input.files?.[0];
     opts.input.value = "";
     if (!chosen) return;
+    const k = kind;
     if (chosen.size > IMPORT_MAX_BYTES) return fail("That file is over 1 MB.");
-    const parsed = parseImport(await chosen.text());
+    const parsed = parseImport(await chosen.text(), k);
     if (!parsed.file) return fail(parsed.error);
     opts.box.innerHTML = `<div class="ednote">Checking the file...</div>`;
-    const reply = await opts.post("/api/roster/import-preview", { file: parsed.file });
+    const reply = await opts.post("/api/roster/import-preview", { kind: k, file: parsed.file });
     if (reply.status !== 200 || !reply.body.plan) return fail(String(reply.body.error || "The file could not be checked."));
-    state = startImport(parsed.file, reply.body.plan as ImportPlan);
+    state = startImport(parsed.file, reply.body.plan as ImportPlan, k);
     paint();
   };
   opts.box.addEventListener("change", (e) => {

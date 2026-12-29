@@ -102,6 +102,7 @@ export function createFireHistory({ recorder, dataDir, settings, nowMs = Date.no
       points: raw.pts.map((p) => ({ ...p, ground: p.alt_baro === "ground" })),
       origin: raw.origin,
       landed: raw.landed,
+      landedAt: raw.landed ? fieldNear(raw.landed.lat, raw.landed.lon, cfg.baseNearNm ?? 3)?.item.c || null : null,
       zone: item.zone,
       inUS(p) {
         const c = p.lat.toFixed(1) + "," + p.lon.toFixed(1);

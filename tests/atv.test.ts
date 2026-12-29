@@ -34,7 +34,7 @@ describe("data integrity", () => {
   });
 
   it("includes LAT, VLAT, scooper, lead/ASM, and air attack tails", () => {
-    const counts = { lat: 0, vlat: 0, scooper: 0, lead: 0, aa: 0 };
+    const counts = { lat: 0, vlat: 0, scooper: 0, lead: 0, aa: 0, seat: 0, recon: 0 };
     for (const f of F) counts[kindOf(f)]++;
     expect(counts.lat).toBe(66);
     expect(counts.vlat).toBe(4);
@@ -574,17 +574,17 @@ describe("tactical report", () => {
     expect(report.groups[0].loose).toEqual([]);
     const cos = report.groups[0].bases.find((row) => row.base.code === "COS");
     expect(cos?.ships.map((s) => s.id)).toEqual(["T-101", "T-910"]);
-    expect(typeCountText(cos?.ships ?? [])).toBe("1 VLAT · 1 LAT · 0 Scooper · 0 Air Attack · 0 Lead/ASM");
+    expect(typeCountText(cos?.ships ?? [])).toBe("1 VLAT · 1 LAT · 0 SEAT · 0 Scooper · 0 Air Attack · 0 Lead/ASM · 0 Recon");
     expect(report.offRamp.map((s) => s.id)).toEqual([]);
     expect(report.unassigned).toEqual([]);
     expect(report.daysOffCount).toBe(1);
     const text = formatTacReport(report, new Date("2026-09-23T16:00:00Z"), "4:00 PM");
     expect(text).toContain("TANKER TV TACTICAL REPORT — ROCKY MOUNTAIN (RMCC)");
-    expect(text).toContain("Colorado Springs\tCOS\tJan 12 – Oct 15, 2026\tOPEN\t1 VLAT · 1 LAT · 0 Scooper · 0 Air Attack · 0 Lead/ASM");
+    expect(text).toContain("Colorado Springs\tCOS\tJan 12 – Oct 15, 2026\tOPEN\t1 VLAT · 1 LAT · 0 SEAT · 0 Scooper · 0 Air Attack · 0 Lead/ASM · 0 Recon");
     expect(text).toContain("\tT-101\tOn MAP");
     expect(text).toContain("\tT-910\tDay off");
     expect(text).toContain("Bases open 1 · closed 0 · not loaded 0 · no MAP 1");
-    expect(text).toContain("Denver\tDEN\t\tNO MAP\t0 VLAT · 0 LAT · 0 Scooper · 0 Air Attack · 0 Lead/ASM");
+    expect(text).toContain("Denver\tDEN\t\tNO MAP\t0 VLAT · 0 LAT · 0 SEAT · 0 Scooper · 0 Air Attack · 0 Lead/ASM · 0 Recon");
     expect(text).not.toContain("Billings");
     expect(text).not.toContain("T-01");
     expect(text).not.toContain("T-40");
@@ -603,7 +603,7 @@ describe("tactical report", () => {
     const text = formatTacReport(report, new Date("2026-09-23T16:00:00Z"), null);
     expect(text).toContain("TANKER TV TACTICAL REPORT — NATIONAL");
     expect(text.indexOf("Rocky Mountain — 2 aircraft")).toBeLessThan(text.indexOf("Northern Rockies — 1 aircraft"));
-    expect(text).toContain("Billings\tBIL\tMay 1 – Aug 31, 2026\tCLOSED\t0 VLAT · 0 LAT · 0 Scooper · 0 Air Attack · 0 Lead/ASM");
+    expect(text).toContain("Billings\tBIL\tMay 1 – Aug 31, 2026\tCLOSED\t0 VLAT · 0 LAT · 0 SEAT · 0 Scooper · 0 Air Attack · 0 Lead/ASM · 0 Recon");
     expect(text).toContain("Not at a base");
     expect(text).toContain("\tT-01\tBIL");
     expect(text).toContain("Not in a region");

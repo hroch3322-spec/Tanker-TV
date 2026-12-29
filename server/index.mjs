@@ -7,6 +7,7 @@ import { gzipSync } from "node:zlib";
 import { buildDayItems, rulesVersion, setLegBases, setLegFleet } from "./legs.mjs";
 import { createRosterStore } from "./roster-store.mjs";
 import { legTrack } from "./leg-track.mjs";
+import { fetchGroups, groupLimit } from "./feed-groups.mjs";
 import { createFireHistory } from "./fire-history.mjs";
 import { prepareTerrain, savedElevations, trimTerrain } from "./terrain.mjs";
 import { loadRecorderSettings } from "./recorder.mjs";
@@ -227,9 +228,6 @@ const extraAsked = new Map();
 /** Bundled roster plus approved extras. Built-in hexes are never dropped. */
 let pollHexes = HEXES.slice();
 
-function hexQuery() {
-  return pollHexes.join(",");
-}
 
 function rebuildPollHexes() {
   pollHexes = normalizeHexList([...HEXES, ...extraAsked.keys()]);
@@ -502,6 +500,8 @@ function aircraftMeta(settings) {
   else if (acState.liveFailed && source && source !== "api.airplanes.live") {
     feedWarning = "airplanes.live is failing. Using a backup feed.";
   }
+  const held = acState.payload?.staleHexes?.length;
+  if (held) feedWarning = (feedWarning ? feedWarning + " " : "") + `Positions for ${held} aircraft are delayed.`;
   return {
     live: !!settings.configured,
     pollMs: settings.configured ? settings.pollMs : 30_000,
@@ -564,11 +564,12 @@ async function loadAircraft() {
     if (now >= airplanesNextTry && now >= airplanesSkipUntil) {
       airplanesNextTry = now + settings.pollMs;
       try {
-        const j = await callAirplanesLive(hexes, settings);
+        const j = await fetchGroups(hexes, groupLimit(), (g) => callAirplanesLive(g, settings), { previous: acState.payload, now: nowMs, maxAgeMs: AC_STALE_MS });
         acState.at = now;
         acState.payload = j;
         acState.source = "api.airplanes.live";
-        acState.lastError = null;
+        acState.lastError = j.groupError ? redactSecret(j.groupError, settings.key) : null;
+        delete j.groupError;
         acState.liveFailed = false;
         acState.publicFailed = false;
         return packAircraft(settings, { cached: false, ageSec: 0, stale: false });
@@ -598,15 +599,20 @@ async function loadAircraft() {
     }
     publicAttempted = true;
     try {
-      const r = await fetchTO(base + hexQuery(), 8000);
-      if (r.status === 429) {
-        const wait = Math.max(AC_FRESH_MS, retryAfterMs(r));
-        adsbSkipUntil.set(base, nowMs() + wait);
-        throw new Error("HTTP 429");
-      }
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      const j = await r.json();
-      if (!j || !Array.isArray(j.ac)) throw new Error("bad payload");
+      const j = await fetchGroups(pollHexes, groupLimit(), async (g) => {
+        const r = await fetchTO(base + g.join(","), 8000);
+        if (r.status === 429) {
+          const wait = Math.max(AC_FRESH_MS, retryAfterMs(r));
+          adsbSkipUntil.set(base, nowMs() + wait);
+          throw Object.assign(new Error("HTTP 429"), { status: 429 });
+        }
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        const body = await r.json();
+        if (!body || !Array.isArray(body.ac)) throw new Error("bad payload");
+        return body;
+      }, { wait: () => sleep(AIRPLANES_MIN_GAP_MS), previous: acState.payload, now: nowMs, maxAgeMs: AC_STALE_MS });
+      if (j.groupError) errors.push(`${host}: ${j.groupError}`);
+      delete j.groupError;
       acState.at = now;
       acState.payload = j;
       acState.source = host;

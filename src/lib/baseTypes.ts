@@ -52,6 +52,7 @@ export function destinationBases(bases: Base[], fl: Tail): Base[] {
 
 /** Why an ETE row can't be used from this base, or "" when it can. */
 export function eteRefusal(m: EteModel, b: Base): string {
+  if (m.needs === "s") return b.s ? "" : "Base does not take SEATs";
   if (m.needs === "v") return b.v ? "" : "Base not VLAT-rated";
   if (m.needs === "m") return b.m ? "" : "Not a MAFFS base";
   if (m.k === "s2t") return b.s2 || b.l ? "" : "Base does not take S-2Ts";
@@ -60,7 +61,7 @@ export function eteRefusal(m: EteModel, b: Base): string {
 
 /** Rows worth listing. Bases without LAT service list only what they take. */
 export function eteRowsFor(models: EteModel[], b: Base): EteModel[] {
-  if (b.l) return models;
+  if (b.l) return models.filter((m) => m.needs !== "s" || b.s);
   return models.filter((m) => !eteRefusal(m, b));
 }
 

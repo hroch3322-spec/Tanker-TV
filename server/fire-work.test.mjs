@@ -242,3 +242,35 @@ describe("recording and background work", () => {
     expect(at(0, 0, o)).toEqual(o);
   });
 });
+
+describe("landing after a pass, and disaster TFRs", () => {
+  const circle = () => {
+    const z = tfr();
+    z.data.areas[0].geometry = { type: "Polygon", coordinates: [Array.from({ length: 33 }, (_, i) => { const p = at(5 * Math.cos((i / 32) * 2 * Math.PI), 5 * Math.sin((i / 32) * 2 * Math.PI)); return [p.lon, p.lat]; })] };
+    return z;
+  };
+  const way = [[-20, 0, 6000, 250], [-8, 0, 3000], [-4, 1, 1800], [-1, 0, 200], [1, 0, 200], [3, 0, 1500], [5, 0, 1500], [6.5, 0, 300]];
+  it("counts a landing as leaving", () => {
+    const leg = { ...fly(way), landedAt: "SBD" };
+    const [a] = judge(leg, { fires: [bear], tfrs: [circle()] });
+    expect(a.kind).toBe("drop");
+    expect(a.why).toMatch(/Then landed at SBD\.$/);
+    const slowWay = [...way.slice(0, 5), [2, 0, 1200, 60], [-2, 2, 1500, 60], [2, 2, 1500, 60], [-2, 3, 1500, 60], [3, 2, 300]];
+    const [b] = judge({ ...fly(slowWay), landedAt: "SBD" }, { fires: [bear] });
+    expect(b.why).toMatch(/Then landed at SBD\.$/);
+    expect(kinds(judge({ ...fly(way.slice(0, 6), { land: false }), landedAt: null }, { fires: [bear], tfrs: [circle()] }))).toEqual(["worked"]);
+  });
+  it("needs an active fire when the TFR gives no fire word", () => {
+    const old = fire("Old", 0, 0, { pc: 100, disc: T0 - 90 * DAY });
+    const relief = tfr({ reason: "TO PROVIDE A SAFE ENVIRONMENT FOR DISASTER RELIEF ACFT OPS" });
+    expect(judge(fly(run()), { fires: [old], tfrs: [relief] })).toEqual([]);
+    expect(judge(fly(run()), { fires: [fire("Unk", 0, 0, { ac: undefined })], tfrs: [relief] })).toEqual([]);
+    expect(kinds(judge(fly(run()), { fires: [bear], tfrs: [relief] }))).toEqual(["drop"]);
+    const faa = tfr({ reason: "TO PROVIDE A SAFE ENVIRONMENT FOR FIRE FIGHTING ACFT OPS" });
+    expect(judge(fly(run()), { tfrs: [faa] })[0].text).toBe("Likely dropped · TFR 5/6914");
+  });
+  it("gives SEATs every answer and recon none", () => {
+    expect(workRole({ k: "seat", t: "AT-802" })).toBe("drop");
+    expect(workRole({ k: "recon", t: "King Air" })).toBe(null);
+  });
+});

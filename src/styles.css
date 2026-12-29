@@ -450,3 +450,6 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
 .toright .firelab{transform:translate(-15%,-100%)}
 .toleft .firelab.low{transform:translate(-85%,10px)}
 .toright .firelab.low{transform:translate(-15%,10px)}
+.t.recon{background:#E8E6E1;color:#55504A}
+.aop,.where{overflow-wrap:anywhere}
+.fleetkind{max-width:100%}

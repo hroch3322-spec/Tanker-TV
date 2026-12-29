@@ -101,7 +101,7 @@ export function matchTail(q: string, t: Tail): boolean {
   const s = q.trim().toLowerCase();
   if (!s) return true;
   const role = t.role === "asm" ? "asm" : t.k === "lead" ? "leadplane" : "";
-  return [t.id, t.r, t.h, t.t, t.o, t.k, role].join(" ").toLowerCase().includes(s);
+  return [t.id, t.r, t.h, t.t, t.o, t.k, role, t.hb || ""].join(" ").toLowerCase().includes(s);
 }
 
 export function matchBase(q: string, b: Base): boolean {

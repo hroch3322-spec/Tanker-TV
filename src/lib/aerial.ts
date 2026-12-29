@@ -10,6 +10,7 @@ export const SUNSET_SUPERVISION_MSG = "Aerial supervision needs to be on scene w
 export const SUPERVISION_GS_MIN = 60;
 
 export function supervisionKind(fl: Pick<Tail, "k" | "role" | "t" | "id">): SupervisionKind | null {
+  if (fl.k === "recon" || fl.k === "seat") return null;
   if (fl.role === "hlco" || /hlco/i.test(fl.t || "") || /hlco/i.test(fl.id || "")) return "HLCO";
   if (fl.k === "aa") return "Air Attack";
   if (fl.k === "lead") return fl.role === "asm" ? "ASM" : "Lead";

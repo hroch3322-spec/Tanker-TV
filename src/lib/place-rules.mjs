@@ -31,7 +31,6 @@ export function inHawaii(lat, lon) {
 }
 
 const S2T = /S-?2(?:[A-Z0-9]+)?|TRACKER/i;
-const SEAT = /AT-?[4-8]0\d|AIR\s*TRACTOR|THRUSH|DROMADER|M-?18|\bSEAT\b/i;
 
 export function hasBaseType(b) {
   return !!(b && (b.v || b.l || b.m || b.s2 || b.s));
@@ -57,17 +56,18 @@ export function baseTypes(b) {
 export function tankerClass(fl) {
   if (!fl) return null;
   const kind = fl.k || (fl.v ? "vlat" : "lat");
+  if (kind === "seat") return "seat";
   if (kind !== "lat" && kind !== "vlat") return null;
   const type = String(fl.t || "");
   if (fl.mf || /MAFFS/i.test(type)) return "maffs";
-  if (fl.v || kind === "vlat") return "vlat";
+  if (kind === "vlat" || fl.v) return "vlat";
   if (fl.sil === "S2T" || S2T.test(type)) return "s2t";
-  if (SEAT.test(type)) return "seat";
   return "lat";
 }
 
 /** Whether a base can be offered to this aircraft. */
 export function baseTakes(b, fl) {
+  if (fl && fl.k === "recon") return true;
   if (!hasBaseType(b)) return false;
   switch (tankerClass(fl)) {
     case "maffs":
