@@ -160,7 +160,7 @@
     "rt": "LCE20Fx",
     "rf": "123.9750",
     "d": "CNIDC Phone:(775) 623-1558",
-    "hz": "General aviation activity on airport. Military SUA/training route in area FBO: 775-635-2245 MAFFs: 1. Taxiway limit ST 157; Don't use western-most TWY",
+    "hz": "General aviation activity on airport. Military SUA/training route in area MAFFs: 1. Taxiway limit ST 157; Don't use western-most TWY",
     "bf": false,
     "mp": [
       [
@@ -189,7 +189,7 @@
     "rt": "LCE20Fx",
     "rf": "120.1250",
     "d": "MN Interagency Coordination Center Phone:(218) 327-4582",
-    "hz": "Birds Please call Fixed-Wing Operations Specialist during off season- Dan Olds (218) 322-",
+    "hz": "Birds Please call Fixed-Wing Operations Specialist during off season",
     "bf": false,
     "mp": []
   },
@@ -213,7 +213,7 @@
     "rt": "LCE20Fx",
     "rf": "123.9750",
     "d": "Billings Interagency Dispatch Center Phone:(406) 896-2900",
-    "hz": "Center website under aviation. Updated annually Radio/Time Keeper (Hot Box) staffed only during flight operations (406) 896-2926",
+    "hz": "Center website under aviation. Updated annually Radio/Time Keeper (Hot Box) staffed only during flight operations",
     "bf": false,
     "mp": [
       [
@@ -294,7 +294,7 @@
     "rt": "Phos-Chek LC-95A-Fx",
     "rf": "120.1250",
     "d": "Minnesota Interagency Fire Center Phone:(218) 327-4582",
-    "hz": "Training South of Brainerd. Please call Fixed-Wing Operations Specialist during off season Dan Olds. 218-322-",
+    "hz": "Training South of Brainerd. Please call Fixed-Wing Operations Specialist during off season",
     "bf": false,
     "mp": [
       [
@@ -821,7 +821,7 @@
     "rt": "Phos-Chek LC-95A-Fx",
     "rf": "120.1250",
     "d": "MN Interagency Coordination Center Phone:(218) 327-4558",
-    "hz": "Contact base staff for info Please call Fixed-Wing Operations Specialist Dan Olds during off season; 218- 322-",
+    "hz": "Contact base staff for info Please call Fixed-Wing Operations Specialist during off season",
     "bf": false,
     "mp": []
   },
@@ -1134,7 +1134,7 @@
     "rt": "Phos-Chek MVP-Fx",
     "rf": "122.6750",
     "d": "Missoula Dispatch Phone:(406) 829-7060",
-    "hz": "specific information. No locked-wheel turns on the airport. Flight Following/ (406) 829-7060 or FAX (406) 829-7083. Hot loading for SEATs and",
+    "hz": "specific information. No locked-wheel turns on the airport. Flight Following. Hot loading for SEATs and",
     "bf": false,
     "mp": [
       [
@@ -1531,7 +1531,7 @@
     "rt": "Phos-Chek MVP-Fx",
     "rf": "122.6750",
     "d": "Alamogordo Interagency Dispatch Phone:(575) 437-0778",
-    "hz": "Caution: 747 aircraft parked along TWY may present wingtip clearance hazard. To activate the base contact Nate Curnutt :575-628-0311 Main Runway 13,000 ft.",
+    "hz": "Caution: 747 aircraft parked along TWY may present wingtip clearance hazard. To activate the base contact the base. Main Runway 13,000 ft.",
     "bf": false,
     "mp": [
       [
