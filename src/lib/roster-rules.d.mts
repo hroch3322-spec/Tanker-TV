@@ -35,3 +35,8 @@ export function mergeImportBase(current: object | null, raw: object, src?: strin
 export function checkImportBase(current: object | null, raw: unknown, src: string, others: object[], confirmed?: boolean): { base?: Rec; error?: string; far?: number };
 export function importCode(raw: unknown): string;
 export function planImport(file: unknown, bases: object[], versions?: Record<string, number>, kind?: ImportKind): ImportPlan & { error?: string };
+export type StateContract = { st: string; from: string; to: string };
+export const STATES: Record<string, string>;
+export function contractError(list: unknown): string | null;
+export function contractSpan(c: { from: string; to: string }): string;
+export function contractLogText(list: unknown): string;

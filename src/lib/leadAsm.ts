@@ -2,7 +2,7 @@ import type { Tail } from "../types";
 import { kindOf } from "./fleetFilter";
 import { distNM } from "./geo";
 import { cruiseTas, typicalCruiseKt } from "./cruise";
-import { isDayOff, mapStatus, onMap } from "./mapdates";
+import { dutyStatus, isDayOff, mapStatus, onMap } from "./mapdates";
 import { fmtAge } from "./parse";
 import { keyFor } from "./silhouettes";
 
@@ -102,11 +102,15 @@ export type LeadDuty = "on" | "off" | "unknown";
 
 /** Duty uses the lead's own time zone. Missing MAP, missing days off, or a missing time zone stay unknown. */
 export function leadDuty(
-  fl: Pick<Tail, "mp" | "do" | "wk" | "wkAdd" | "wkSkip" | "staff7">,
+  fl: Pick<Tail, "sc" | "mp" | "do" | "wk" | "wkAdd" | "wkSkip" | "staff7">,
   when: Date,
   tz: string | null | undefined,
 ): LeadDuty {
   if (!tz) return "unknown";
+  if (fl.sc?.length) {
+    const d = dutyStatus(fl, when, tz);
+    if (d.contractOnly) return d.dayOff ? "off" : "unknown";
+  }
   if (fl.mp == null) return "unknown";
   if (mapStatus(fl, when, tz) === "missing") return "unknown";
   if (!fl.staff7 && fl.do == null && fl.wk == null) return "unknown";
@@ -134,12 +138,17 @@ const DUTY_ZONES = [
  * With no time zone, hide the tanker if any US zone used by this tool would call it off.
  */
 export function tankerAvailableForEte(
-  fl: Pick<Tail, "mp" | "do" | "wk" | "wkAdd" | "wkSkip" | "staff7">,
+  fl: Pick<Tail, "sc" | "mp" | "do" | "wk" | "wkAdd" | "wkSkip" | "staff7">,
   when: Date,
   tz: string | null | undefined,
 ): boolean {
   if (tz) return leadDuty(fl, when, tz) !== "off";
   return !DUTY_ZONES.some((zone) => leadDuty(fl, when, zone) === "off");
+}
+
+/** "TX contract, check availability", or "" when the aircraft isn't on a state contract alone. */
+export function contractCheck(fl: Pick<Tail, "sc" | "mp">, when: Date, tz: string | null | undefined): string {
+  return fl.sc?.length ? dutyStatus({ mp: fl.mp, sc: fl.sc }, when, tz || undefined).check : "";
 }
 
 export function leadCanBeTracked(fl: Pick<Tail, "r" | "h">): boolean {
@@ -152,6 +161,7 @@ export type LeadSight = {
   r: string;
   h: string;
   mp?: [string, string][];
+  sc?: Tail["sc"];
   do?: string[];
   wk?: { days: number[]; from?: string }[];
   wkAdd?: string[];
@@ -240,7 +250,11 @@ export function assessLeadMatch(
     reasons.push("can't be tracked");
     return { id: sight.id, kept: true, listed: true, usePosition: false, canGreen: false, reasons, notes };
   }
-  if (duty === "unknown") {
+  const check = sight.sc?.length && sight.tz ? dutyStatus(sight, when, sight.tz).check : "";
+  if (check) {
+    notes.push(check);
+    reasons.push(check);
+  } else if (duty === "unknown") {
     notes.push("duty status unknown");
     reasons.push("duty status unknown");
   }

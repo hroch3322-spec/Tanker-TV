@@ -1,6 +1,6 @@
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
-import { baseError, baseValueText, cleanBase, cleanName, cleanTail, daysOffLogText, importKind, jettisonFarError, kindWord, planImport, tailError } from "../src/lib/roster-rules.mjs";
+import { contractLogText, baseError, baseValueText, cleanBase, cleanName, cleanTail, daysOffLogText, importKind, jettisonFarError, kindWord, planImport, tailError } from "../src/lib/roster-rules.mjs";
 
 const refuse = (status, error, extra = {}) => ({ error: { status, body: { ok: false, error, ...extra } } });
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -267,6 +267,11 @@ export function createRosterStore(opts) {
       }
       if (key === "k" && left && right && left !== right) {
         fields.push(`kind · ${kindWord(left)} to ${kindWord(right)}`);
+        continue;
+      }
+      if (key === "sc") {
+        const [was, now] = [contractLogText(left), contractLogText(right)];
+        if (was !== now) fields.push(`state contract · ${was} to ${now}`);
         continue;
       }
       if (key === "wk" || key === "do") {

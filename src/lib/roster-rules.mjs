@@ -1,7 +1,7 @@
 export const KINDS = ["lat", "vlat", "seat", "scooper", "lead", "aa", "recon"];
 export const isFireBoss = (t) => /fire\s*-?\s*boss/i.test(String(t || ""));
 const GACCS = new Set(["AKCC", "NWCC", "NOCC", "SOCC", "NRCC", "GBCC", "SWCC", "RMCC", "EACC", "SACC"]);
-const TAIL_FIELDS = ["id", "r", "h", "sil", "t", "o", "g", "v", "k", "nia", "aktp", "mf", "role", "spd", "su", "delay", "mp", "do", "wk", "wkAdd", "wkSkip", "staff7", "leadMatch", "hb", "src"];
+const TAIL_FIELDS = ["id", "r", "h", "sil", "t", "o", "g", "v", "k", "nia", "aktp", "mf", "role", "spd", "su", "delay", "mp", "do", "wk", "wkAdd", "wkSkip", "staff7", "leadMatch", "hb", "src", "sc"];
 const BASE_FIELDS = ["n", "c", "g", "la", "lo", "el", "v", "l", "m", "p", "pk", "ls", "oc", "hl", "fl", "hr", "rt", "rf", "d", "hz", "bf", "mp", "s", "s2", "ja", "src"];
 export const BASE_TEXT_FIELDS = ["n", "c", "g", "p", "pk", "ls", "oc", "rt", "rf", "d", "hz", "src"];
 export const JA_MAX = 5;
@@ -53,6 +53,8 @@ export function tailError(t, others) {
     if (!iso(range[0]) || !iso(range[1])) return "Each MAP window needs a start and end date.";
     if (range[0] > range[1]) return "A MAP window ends before it starts.";
   }
+  const contract = contractError(t.sc);
+  if (contract) return contract;
   for (const day of t.do ?? []) {
     if (!iso(day)) return `Day off ${day} needs YYYY-MM-DD.`;
   }
@@ -142,6 +144,42 @@ function cleanRanges(value) {
   return ranges;
 }
 
+export const STATES = Object.fromEntries("AL Alabama|AK Alaska|AZ Arizona|AR Arkansas|CA California|CO Colorado|CT Connecticut|DE Delaware|DC District of Columbia|FL Florida|GA Georgia|HI Hawaii|ID Idaho|IL Illinois|IN Indiana|IA Iowa|KS Kansas|KY Kentucky|LA Louisiana|ME Maine|MD Maryland|MA Massachusetts|MI Michigan|MN Minnesota|MS Mississippi|MO Missouri|MT Montana|NE Nebraska|NV Nevada|NH New Hampshire|NJ New Jersey|NM New Mexico|NY New York|NC North Carolina|ND North Dakota|OH Ohio|OK Oklahoma|OR Oregon|PA Pennsylvania|RI Rhode Island|SC South Carolina|SD South Dakota|TN Tennessee|TX Texas|UT Utah|VT Vermont|VA Virginia|WA Washington|WV West Virginia|WI Wisconsin|WY Wyoming|AS American Samoa|GU Guam|MP Northern Mariana Islands|PR Puerto Rico|VI U.S. Virgin Islands".split("|").map((s) => [s.slice(0, 2), s.slice(3)]));
+
+export function contractError(list) {
+  if (list == null) return null;
+  if (!Array.isArray(list)) return "State contracts must be a list.";
+  if (list.length > 20) return "An aircraft can have at most 20 state contracts.";
+  for (const c of list) {
+    if (!c || typeof c !== "object" || typeof c.st !== "string" || !Object.prototype.hasOwnProperty.call(STATES, c.st)) return "Pick a U.S. state or territory for each state contract.";
+    if (!realDate(c.from) || !realDate(c.to)) return "Each state contract needs a real start and end date.";
+    if (c.from > c.to) return "A state contract ends before it starts.";
+  }
+  for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+    const a = list[i], b = list[j];
+    if (a.st === b.st && a.from <= b.to && b.from <= a.to) return `Two ${a.st} contracts overlap.`;
+  }
+  return null;
+}
+
+function cleanContracts(value) {
+  if (value == null) return { sc: [] };
+  const list = Array.isArray(value) ? value.map((c) => (c && typeof c === "object" ? { st: typeof c.st === "string" ? c.st.trim().toUpperCase() : c.st, from: c.from, to: c.to } : c)) : value;
+  const error = contractError(list);
+  if (error) return { error };
+  return { sc: list.sort((a, b) => a.from.localeCompare(b.from) || a.st.localeCompare(b.st)) };
+}
+
+/** "Jan 5 - Mar 31, 2027" */
+export function contractSpan(c) {
+  const from = c.from.slice(0, 4) === c.to.slice(0, 4) ? logDay(c.from).replace(/, \d{4}$/, "") : logDay(c.from);
+  return `${from} - ${logDay(c.to)}`;
+}
+
+export function contractLogText(list) {
+  return Array.isArray(list) && list.length ? list.map((c) => `${c.st} ${contractSpan(c)}`).join("; ") : "none";
+}
+
 export function cleanTail(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "Aircraft record is missing." };
   const tail = {};
@@ -196,6 +234,10 @@ export function cleanTail(raw) {
     if (text) tail[key] = text;
     else delete tail[key];
   }
+  const contracts = cleanContracts(raw.sc);
+  if (contracts.error) return contracts;
+  if (contracts.sc.length) tail.sc = contracts.sc;
+  else delete tail.sc;
   if (tail.k === "seat" && isFireBoss(tail.t)) return { error: "A Fire Boss is a scooper. Pick Scooper." };
   const week = cleanWeekOff(tail);
   if (week.error) return week;
@@ -443,7 +485,7 @@ export const TAIL_WORDS = {
   id: "tanker number", r: "N-number", h: "hex", sil: "silhouette", t: "type", o: "owner", g: "gallons", v: "VLAT", k: "kind",
   nia: "Non-IA", aktp: "AKTP", mf: "MAFFS", role: "role", spd: "cruise speed", su: "startup", delay: "delay",
   mp: "MAP dates", do: "days off", wk: "weekday days off", wkAdd: "added days off", wkSkip: "skipped days off",
-  staff7: "7 day staffing", leadMatch: "Lead/ASM matching", hb: "home base", src: "source",
+  staff7: "7 day staffing", leadMatch: "Lead/ASM matching", hb: "home base", src: "source", sc: "state contract",
 };
 const KIND_WORDS = { lat: "LAT", vlat: "VLAT", seat: "SEAT", scooper: "Scooper", lead: "Lead/ASM", aa: "Air Attack", recon: "Detection / Recon" };
 export const kindWord = (k) => KIND_WORDS[k] || String(k ?? "");
@@ -453,6 +495,7 @@ export function tailValueText(key, value) {
   if (["v", "nia", "aktp", "mf", "staff7"].includes(key)) return value ? "Yes" : "No";
   if (key === "k") return value ? kindWord(value) : "blank";
   if (key === "wk") return weekLogWords(value);
+  if (key === "sc") return contractLogText(value);
   if (key === "mp") return baseValueText(key, value);
   if (Array.isArray(value)) return value.length ? dateSpan(value) : "blank";
   if (value == null || value === "") return "blank";
@@ -470,7 +513,7 @@ export function tailDiff(before, after) {
   return out;
 }
 
-const KEEP_FIELDS = ["mp", "do", "wk", "wkAdd", "wkSkip", "staff7"];
+const KEEP_FIELDS = ["mp", "sc", "do", "wk", "wkAdd", "wkSkip", "staff7"];
 const BLANK_TAIL = { id: "", r: "", h: "", t: "", o: "", g: 0, v: false };
 const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 const upper = (v) => (typeof v === "string" || typeof v === "number" ? String(v).trim().toUpperCase() : "");

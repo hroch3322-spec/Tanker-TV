@@ -31,6 +31,7 @@ import {
   fireConflict,
   leadDuty,
   tankerAvailableForEte,
+  contractCheck,
   typicalLeadSpeed,
   leadOnSceneNow,
   leadTimingTone,
@@ -100,9 +101,9 @@ import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
 import { daySummary as historyDaySummary, histItemLine } from "./lib/historyView";
 import { chartHeightLabels, chartViewBox, createTrackSession, feetLabel, joinTrackLines, markerFacts, segmentStyle, shouldRefreshLeg, takeoffIndex, trackColor, type TrackPoint } from "./lib/trackView";
-import { HOUSE_CLOSED, HOUSE_MISSING, HOUSE_OPEN, baseHouseColor, datesNotLoaded, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, mapFirstDayNotes, mapStatus, missingThisYear, onMap, staleFirstDaySkips, tankerMapNote, weekdayRowsWords, weekdayWords, yearInZone, type WeekRow } from "./lib/mapdates";
+import { HOUSE_CLOSED, HOUSE_MISSING, HOUSE_OPEN, baseHouseColor, datesNotLoaded, daysOffLabel, dutyStatus, isDayOff, mapClosedNote, mapDatesLabel, mapFirstDayNotes, mapStatus, missingThisYear, staleFirstDaySkips, tankerMapNote, weekdayRowsWords, weekdayWords, yearInZone, type WeekRow } from "./lib/mapdates";
 import { cleanDaysOff, daysOffOutsideMap, daysOffToSave, patternDaysOff } from "./lib/daysOff";
-import { baseValueText, daysOffConflictText, farJettisonNm, JA_MAX, jettisonFarError, kindWord } from "./lib/roster-rules.mjs";
+import { baseValueText, daysOffConflictText, farJettisonNm, JA_MAX, jettisonFarError, kindWord, contractLogText, STATES, type StateContract } from "./lib/roster-rules.mjs";
 import { cruiseTas, typicalCruiseKt } from "./lib/cruise";
 import { registryFill } from "./lib/registry";
 import { keyFor, shapeChoices, shapeKey, svg } from "./lib/silhouettes";
@@ -258,12 +259,14 @@ function tankerMapBits(fl: Tail, a: AcRec | null) {
   let tz: string | undefined;
   if (a && a.lat != null && a.lon != null) tz = shipZone(a.lat, a.lon);
   const now = new Date();
-  const status = mapStatus(fl, now, tz);
+  const d = dutyStatus(fl, now, tz);
+  const status = d.contractOnly ? "none" : d.federal;
   return {
-    dates: mapDatesLabel(fl, now, tz),
+    d,
+    dates: d.contractOnly ? null : mapDatesLabel(fl, now, tz),
     daysOff: daysOffLabel(fl, now, tz),
-    note: tankerMapNote(fl, now, tz),
-    dayOff: isDayOff(fl, now, tz),
+    note: d.contractOnly ? (d.dayOff ? "Day off today." : null) : tankerMapNote(fl, now, tz),
+    dayOff: d.dayOff,
     offMap: status === "closed",
     missing: status === "missing",
     missingText: status === "missing" ? datesNotLoaded(now, tz) : "",
@@ -279,11 +282,17 @@ function tankerMapHTML(fl: Tail, a: AcRec | null) {
     : m.note
       ? `<div class="${m.dayOff ? "dayoffnote" : "closednote"}">${esc(m.note)}</div>`
       : "";
-  return dates + days + note;
+  const contracts = m.d.lines.map((line) => `<div class="rt scline">${esc(line)}</div>`).join("");
+  const coming = m.d.upcoming ? `<div class="rt scline">${esc(m.d.upcoming)}</div>` : "";
+  return dates + contracts + days + note + coming;
 }
 
 function tankerMapTag(fl: Tail, a: AcRec | null) {
   const m = tankerMapBits(fl, a);
+  if (m.d.states.length) {
+    const first = m.dayOff ? '<span class="t dayoff">Day off</span>' : m.d.federal === "open" ? '<span class="t onmap">On MAP</span>' : "";
+    return first + m.d.states.map((s) => `<span class="t contract">${esc(s)} CONTRACT</span>`).join("");
+  }
   if (m.dayOff) return '<span class="t dayoff">Day off</span>';
   if (m.missing) return `<span class="t missing">${esc(m.missingText)}</span>`;
   if (m.offMap) return '<span class="t offmap">Off MAP</span>';
@@ -1712,7 +1721,7 @@ function drawMap(_finderResults: RankedBase[] | null) {
       }
       const m = L.marker([a.lat, a.lon], { icon })
         .bindTooltip(
-          `${esc(st.fl.id)} · ${esc(st.fl.r)} · ${esc(st.fl.t)}<br>${esc(st.c.label)}${off ? "<br><b>DAYS OFF</b>" : ""}${leadNeed(st.fl) ? "<br><b>" + esc(LEAD_LABEL[leadNeed(st.fl)!]) + "</b>" : ""}${st.c.lastSeen ? "" : " · " + alt + (typeof a.gs === "number" ? " · " + Math.round(a.gs) + " kt" : "")}${dstTxt}`,
+          `${esc(st.fl.id)} · ${esc(st.fl.r)} · ${esc(st.fl.t)}<br>${esc(st.c.label)}${off ? "<br><b>DAYS OFF</b>" : ""}${contractTip(st.fl, a.lat, a.lon)}${leadNeed(st.fl) ? "<br><b>" + esc(LEAD_LABEL[leadNeed(st.fl)!]) + "</b>" : ""}${st.c.lastSeen ? "" : " · " + alt + (typeof a.gs === "number" ? " · " + Math.round(a.gs) + " kt" : "")}${dstTxt}`,
         )
         .addTo(gAc);
       m.on("click", (e) => {
@@ -1931,6 +1940,19 @@ function inAlaska(la: number, lo: number) {
   if (hit === "no") return false;
   return nearest(la, lo, B, (x) => x.la, (x) => x.lo)?.item.g === "AKCC";
 }
+function contractTip(fl: Tail, lat: number, lon: number): string {
+  if (!fl.sc?.length) return "";
+  const d = dutyStatus(fl, new Date(), shipZone(lat, lon));
+  const lines = [...(d.states.length && d.federal === "open" ? ["On MAP"] : []), ...d.lines, ...(d.check ? [d.check] : []), ...(d.upcoming ? [d.upcoming] : [])];
+  return lines.map((l) => `<br><b>${esc(l)}</b>`).join("");
+}
+
+function shipCheck(fl: Tail): string {
+  if (!fl.sc?.length) return "";
+  const st = matchStates().find((row) => row.fl.id === fl.id);
+  return contractCheck(fl, new Date(), st ? leadTimeZone(st) : null);
+}
+
 function rampHereLabel(id: string): string {
   const tail = F.find((item) => item.id === id);
   if (!tail) return id + " here";
@@ -1941,7 +1963,8 @@ function rampHereLabel(id: string): string {
     if (tz && isDayOff(tail, new Date(), tz)) return id + " here · day off";
     return id + " here · off MAP";
   }
-  return id + " here";
+  const check = contractCheck(tail, new Date(), tz);
+  return id + " here" + (check ? " · " + check : "");
 }
 
 function customDelayHTML(ships: Tail[], distanceNm: number, spd: number): string {
@@ -2013,7 +2036,7 @@ function eteHTML(b: Base, d: number) {
     const who = r.m.mil
       ? "Military (MAFFS wings)"
       : r.ships.length
-        ? `${r.ships.length} on roster · ${r.ships.map((f) => f.id).join(", ")}`
+        ? `${r.ships.length} on roster · ${r.ships.map((f) => { const c = shipCheck(f); return c ? `${esc(f.id)} (${esc(c)})` : f.id; }).join(", ")}`
         : "None on roster";
     const arrVerb = repo ? "arrives " : "over fire ";
     const tmSmall = r.na ? "—" : crossTz ? arrVerb.trim() : arrVerb + fmtClock(r.arr, tz, true);
@@ -2156,7 +2179,7 @@ function supervisionFixes(): SupFix[] {
       kind,
       where:
         place.where +
-        (duty === "unknown" ? " · duty status unknown" : "") +
+        (duty === "unknown" ? " · " + (contractCheck(st.fl, when, leadTimeZone(st)) || "duty status unknown") : "") +
         (place.airborne || age == null ? "" : st.c.seen ? " · last seen " + rowStamp(st.c.seen) : " · last seen " + fmtAge(age) + " ago") +
         (conflict === "different" ? " · working a different fire" : conflict === "unknown" ? " · fire assignment unknown" : "") +
         (speed?.typical ? " · typical speed" : ""),
@@ -2282,6 +2305,7 @@ function leadFixes(): LeadFix[] {
         wk: st.fl.wk,
         wkAdd: st.fl.wkAdd,
         wkSkip: st.fl.wkSkip,
+        sc: st.fl.sc,
         staff7: st.fl.staff7,
         lat,
         lon,
@@ -2338,6 +2362,7 @@ function leadMatchNotes(): string[] {
         wk: st.fl.wk,
         wkAdd: st.fl.wkAdd,
         wkSkip: st.fl.wkSkip,
+        sc: st.fl.sc,
         staff7: st.fl.staff7,
         lat,
         lon,
@@ -2402,6 +2427,7 @@ function vlatOnSceneLine(): string {
   for (const st of matchStates()) {
     if (kindOf(st.fl) !== "lead" || st.fl.leadMatch === false) continue;
     if (!st.a || st.a.lat == null || st.a.lon == null) continue;
+    if (contractCheck(st.fl, new Date(), leadTimeZone(st))) continue;
     const airborne = !st.c.lastSeen && st.a.alt !== "ground" && st.c.code !== "base" && st.c.code !== "gndoff";
     if (leadOnSceneNow({ lat: st.a.lat, lon: st.a.lon, airborne, ageSec: st.a.age }, fire[0], fire[1], acStale)) {
       return "A lead appears to be on scene now";
@@ -2433,7 +2459,7 @@ function leadAsmPanel(need: LeadNeed, tankerMin: number, boxKey: string, legs: {
   const rows = shown
     .map((r) => {
       const delay = r.fix.airborne ? "no delay" : (r.fix.launchMin ?? 0) + " min delay";
-      return `<div class="leadrow"><span class="mono">${esc(r.fix.id)}</span> · ${esc(leadTypeLabel(r.fix.id))} · ${esc(r.fix.base)} · ${Math.round(r.dist)} NM · ${esc(delay)} · ETE ${fmtHM(r.eta)}${r.fix.speedTypical ? " · typical" : ""}</div>`;
+      return `<div class="leadrow"><span class="mono">${esc(r.fix.id)}</span> · ${esc(leadTypeLabel(r.fix.id))} · ${esc(r.fix.base)} · ${Math.round(r.dist)} NM · ${esc(delay)} · ETE ${fmtHM(r.eta)}${r.fix.speedTypical ? " · typical" : ""}${(r.fix.notes || []).filter((n) => n.endsWith("check availability")).map((n) => " · " + esc(n)).join("")}</div>`;
     })
     .join("");
   const unused = open
@@ -2704,14 +2730,10 @@ function tacWhere(st: FleetState): TacPlace {
   return { where: c.label, atBase: null, area: null, near: null };
 }
 
-function shipDuty(fl: Tail, a: AcRec | null): { daysOff: boolean; duty: string } {
+function shipDuty(fl: Tail, a: AcRec | null) {
   const tz = a && a.lat != null && a.lon != null ? shipZone(a.lat, a.lon) : undefined;
-  const now = new Date();
-  const daysOff = isDayOff(fl, now, tz);
-  const open = onMap(fl, now, tz);
-  const status = mapStatus(fl, now, tz);
-  const duty = daysOff ? "Day off" : status === "missing" ? datesNotLoaded(now, tz) : open === false ? "Off MAP" : open === true ? "On MAP" : "—";
-  return { daysOff, duty };
+  const d = dutyStatus(fl, new Date(), tz);
+  return { daysOff: d.dayOff, duty: d.duty, onMap: !d.dayOff && d.federal === "open", onContract: !d.dayOff && d.states.length > 0 };
 }
 
 function tacRows(): { bases: TacBaseRow[]; ships: TacShip[] } {
@@ -2738,6 +2760,8 @@ function tacRows(): { bases: TacBaseRow[]; ships: TacShip[] } {
       type: st.fl.t,
       daysOff: duty.daysOff,
       duty: duty.duty,
+      onMap: duty.onMap,
+      onContract: duty.onContract,
       ...place,
       kind: st.c.code === "lastseen" ? "nosig" : st.c.code,
       fleet: kindOf(st.fl),
@@ -2765,7 +2789,7 @@ function renderTac() {
   const asOf = lastUpdate ? new Date(lastUpdate).toLocaleTimeString() : null;
   $("stat").innerHTML = "";
   $("list").innerHTML = "";
-  $("tacStat").innerHTML = `<b>${built.openCount}</b> open · <b>${built.closedCount}</b> closed · <b>${built.notLoadedCount}</b> not loaded · <b>${built.unmarkedCount}</b> no MAP · <b>${built.daysOffCount}</b> day off · <b>${built.shipCount}</b> aircraft · <b>${built.liveCount}</b> live now · <b>${built.lastSeenCount}</b> last seen${asOf ? " · positions " + esc(asOf) : " · no ADS-B snapshot yet"}`;
+  $("tacStat").innerHTML = `<b>${built.openCount}</b> open · <b>${built.closedCount}</b> closed · <b>${built.notLoadedCount}</b> not loaded · <b>${built.unmarkedCount}</b> no MAP · <b>${built.onMapCount}</b> on MAP · <b>${built.contractCount}</b> state contract · <b>${built.daysOffCount}</b> day off · <b>${built.shipCount}</b> aircraft · <b>${built.liveCount}</b> live now · <b>${built.lastSeenCount}</b> last seen${asOf ? " · positions " + esc(asOf) : " · no ADS-B snapshot yet"}`;
   const regions: string[] = [];
   for (const g of built.groups) {
     const baseRow = (row: (typeof g.bases)[number]) => {
@@ -3026,6 +3050,29 @@ function readMapRanges(keepEmpty = false): { ranges: [string, string][] } | { er
   return { ranges };
 }
 
+function scRow(c: StateContract): string {
+  const opts = Object.entries(STATES).map(([k, n]) => `<option value="${k}"${k === c.st ? " selected" : ""}>${k} · ${esc(n)}</option>`).join("");
+  return `<div class="mprow scrow" data-sc><select data-scst aria-label="Contract state"><option value="">State</option>${opts}</select><input type="date" data-scfrom value="${esc(c.from)}" aria-label="Contract start"><input type="date" data-scto value="${esc(c.to)}" aria-label="Contract end"><button type="button" class="edbtn" data-scdel>Remove</button></div>`;
+}
+
+function readContracts(keepEmpty = false): StateContract[] {
+  const out: StateContract[] = [];
+  for (const row of document.querySelectorAll<HTMLElement>("#edForm [data-sc]")) {
+    const v = (k: string) => row.querySelector<HTMLInputElement>(`[data-sc${k}]`)!.value;
+    const c = { st: v("st"), from: v("from"), to: v("to") };
+    if (keepEmpty || c.st || c.from || c.to) out.push(c);
+  }
+  return out;
+}
+
+function editorContracts(): StateContract[] | undefined {
+  if (document.getElementById("edContracts")) {
+    const list = readContracts().filter((c) => c.st && c.from && c.to);
+    return list.length ? list : undefined;
+  }
+  return (edDraft as Tail | null)?.sc;
+}
+
 function fieldVal(name: string): string {
   const el = document.querySelector(`#edForm [data-f="${name}"]`) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
   return el ? el.value.trim() : "";
@@ -3072,6 +3119,8 @@ function readTail(keepEmpty = false): { tail: Tail } | { error: string } {
     tail.leadMatch = fieldOn("leadMatch");
   }
   if (maps.ranges.length) tail.mp = maps.ranges;
+  const sc = readContracts(keepEmpty);
+  if (sc.length) tail.sc = sc;
   dropStaleFirstDaySkips(maps.ranges);
   writeDaysOff(tail, staff7);
   return { tail };
@@ -3188,7 +3237,7 @@ function weekWordsNow(): string {
   if (edLegacyDates && !edWeekChosen) return savedNowLabel(edLegacyDates);
   if (edPatternDates) return "Plain dates from the pattern. The weekday is off.";
   if (!edWeekChosen) return "Days off not entered";
-  return weekdayRowsWords({ wk: edWeekRows, mp: (edDraft as Tail | null)?.mp }) || "Days off not entered";
+  return weekdayRowsWords({ wk: edWeekRows, mp: (edDraft as Tail | null)?.mp, sc: editorContracts() }) || "Days off not entered";
 }
 
 function captureEditorForm() {
@@ -3212,15 +3261,17 @@ function captureEditorForm() {
   if (ranges.length) (edDraft as Tail | Base).mp = ranges;
   else delete (edDraft as Tail | Base).mp;
   if (edKind === "base") (edDraft as Base).ja = readJettison(true);
+  else (edDraft as Tail).sc = readContracts(true);
 }
 
 function paintDaysOffWarn() {
   const warn = document.getElementById("edOffWarn");
   if (!warn) return;
   const typed = readMapRanges(true);
-  const outside = daysOffOutsideMap([...edOffDates], "error" in typed ? [] : typed.ranges);
+  const sc = editorContracts() || [];
+  const outside = daysOffOutsideMap([...edOffDates], [...("error" in typed ? [] : typed.ranges), ...sc.map((c): [string, string] => [c.from, c.to])]);
   warn.textContent = outside.length
-    ? "Outside the MAP: " + outside.join(", ")
+    ? (sc.length ? "Outside the MAP and contracts: " : "Outside the MAP: ") + outside.join(", ")
     : edStaff7
       ? "7 day staffing"
       : edOffDates.size
@@ -3282,7 +3333,7 @@ function loadDaysOffEditor(t: Tail) {
   edStaff7 = !!t.staff7;
   edWkAdd = new Set(t.wkAdd || []);
   edWkSkip = new Set(t.wkSkip || []);
-  edFirstDaySkips = new Set((t.wkSkip || []).filter((day) => (t.mp || []).some((range) => range[0] === day)));
+  edFirstDaySkips = new Set((t.wkSkip || []).filter((day) => (t.mp || []).some((range) => range[0] === day) || (t.sc || []).some((c) => c.from === day)));
   edWeekChosen = !!t.wk;
   edPatternDates = null;
   edLegacyDates = !t.wk && !t.staff7 && t.do?.length ? [...t.do] : null;
@@ -3342,8 +3393,8 @@ function daysOffEditorHTML(t: Tail): string {
     </details>`;
 }
 
-function editorMapCal(): { mp?: [string, string][]; wk: WeekRow[]; wkAdd: string[]; wkSkip: string[]; staff7?: boolean } {
-  return { mp: (edDraft as Tail | null)?.mp, wk: edWeekRows, wkAdd: [...edWkAdd], wkSkip: [...edWkSkip], staff7: edStaff7 || undefined };
+function editorMapCal(): { sc?: StateContract[]; mp?: [string, string][]; wk: WeekRow[]; wkAdd: string[]; wkSkip: string[]; staff7?: boolean } {
+  return { sc: editorContracts(), mp: (edDraft as Tail | null)?.mp, wk: edWeekRows, wkAdd: [...edWkAdd], wkSkip: [...edWkSkip], staff7: edStaff7 || undefined };
 }
 
 function firstDayNotesHTML(): string {
@@ -3356,8 +3407,17 @@ function paintFirstDayNotes() {
   if (box) box.innerHTML = firstDayNotesHTML();
 }
 
+function contractsEdited() {
+  const typed = readMapRanges(true);
+  if (!("error" in typed)) dropStaleFirstDaySkips(typed.ranges);
+  paintDaysOffWarn();
+  paintFirstDayNotes();
+  const cal = document.getElementById("edCal");
+  if (cal) cal.innerHTML = monthCalendarHTML();
+}
+
 function dropStaleFirstDaySkips(ranges: [string, string][]) {
-  const stale = staleFirstDaySkips([...edFirstDaySkips], ranges.map((range) => range[0]).filter(Boolean));
+  const stale = staleFirstDaySkips([...edFirstDaySkips], [...ranges.map((range) => range[0]), ...readContracts().map((c) => c.from)].filter(Boolean));
   for (const day of stale) {
     edWkSkip.delete(day);
     edFirstDaySkips.delete(day);
@@ -3368,7 +3428,7 @@ function calendarDayOn(iso: string): boolean {
   if (edStaff7) return false;
   if (edLegacyDates && !edWeekChosen && !edPatternDates) return edOffDates.has(iso);
   if (edPatternDates) return edPatternDates.includes(iso);
-  return isDayOff({ mp: (edDraft as Tail | null)?.mp, wk: edWeekRows, wkAdd: [...edWkAdd], wkSkip: [...edWkSkip] }, new Date(iso + "T12:00:00Z"));
+  return isDayOff({ sc: editorContracts(), mp: (edDraft as Tail | null)?.mp, wk: edWeekRows, wkAdd: [...edWkAdd], wkSkip: [...edWkSkip] }, new Date(iso + "T12:00:00Z"));
 }
 
 function monthCalendarHTML(): string {
@@ -3472,9 +3532,13 @@ function edFormHTML(): string {
         ${input("g", "Gallons", String(t.g), note("Used on ETE and the ramp line."))}
       </div></div>
       <div class="edsec"><h3>MAP and days off</h3>
+        <div class="edsub">Federal MAP</div>
         <div class="ednote">MAP windows decide On MAP and Off MAP.</div>
         <div id="edMaps">${mapRows(t.mp)}</div>
         <button type="button" class="edbtn" data-mpadd>Add MAP window</button>
+        <div class="edsub" style="margin-top:12px">State contract</div>
+        <div id="edContracts">${(t.sc || []).map(scRow).join("")}</div>
+        <button type="button" class="edbtn" data-scadd>Add state contract</button>
         <div class="ednote" style="margin-top:8px">Days off</div>
         ${daysOffEditorHTML(t)}
       </div>
@@ -3859,10 +3923,12 @@ const FIELD_WORDS: Record<string, string> = {
   ja: "jettison area",
   src: "source",
   hb: "home base",
+  sc: "state contract",
 };
 
 function plainField(value: unknown, key = ""): string {
   if (key === "k" && value) return kindWord(value);
+  if (key === "sc") return contractLogText(value);
   if (["s", "s2", "ja", "src"].includes(key)) return baseValueText(key, value);
   if (value === true) return "Yes";
   if (value == null || value === "" || value === false) return value === false ? "No" : "blank";
@@ -4968,6 +5034,7 @@ function keepEditorTyping() {
   });
   const maps = readMapRanges(true);
   if (!("error" in maps)) (edDraft as Tail | Base).mp = maps.ranges;
+  if (edKind === "fleet" && document.getElementById("edContracts")) (edDraft as Tail).sc = readContracts(true);
   if (!("error" in maps)) dropStaleFirstDaySkips(maps.ranges);
   if (edDraft && "g" in edDraft) {
     writeDaysOff(edDraft as Tail, edStaff7);
@@ -5553,6 +5620,11 @@ function bind() {
   };
   $("editorUI").addEventListener("change", (e) => {
     const t = e.target as HTMLElement;
+    if (t.closest("[data-sc]")) {
+      editorDirty = true;
+      contractsEdited();
+      return;
+    }
     if (!(t instanceof HTMLInputElement || t instanceof HTMLSelectElement)) return;
     if (t.dataset.f === "sil" || t.dataset.f === "t") paintSilPreview();
     if (t.dataset.f === "sil") onSilhouetteChange();
@@ -5783,6 +5855,17 @@ function bind() {
         else showEdErr("Not saved. " + String(result.body.error || "Undo failed."));
         render();
       });
+      return;
+    }
+    if (t.closest("[data-scadd]")) {
+      const box = $("edContracts");
+      if (box.children.length >= 20) showEdErr("An aircraft can have at most 20 state contracts.");
+      else box.insertAdjacentHTML("beforeend", scRow({ st: "", from: "", to: "" }));
+      return;
+    }
+    if (t.closest("[data-scdel]")) {
+      t.closest("[data-sc]")?.remove();
+      contractsEdited();
       return;
     }
     if (t.closest("[data-mpadd]")) {
