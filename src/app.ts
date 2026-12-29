@@ -4331,14 +4331,22 @@ function clearTrack() {
   if (histState) paintHistory();
 }
 
-function drawFireWork() {
+function drawFireWork(bounds: L.LatLngExpression[]) {
   const fire = trackMeta?.fire as LegFire;
   if (!gHist || !fire || fire === "checking") return;
-  const label = (at: [number, number], text: string, kind: string) =>
-    L.marker(at, { interactive: false, keyboard: false, icon: L.divIcon({ className: "firelabwrap", iconSize: [0, 0], html: fireLabelHTML(text, kind) }) }).addTo(gHist!);
+  const lons = trackPoints.map((p) => p.lon);
+  const west = Math.min(...lons), span = Math.max(...lons) - west || 1;
+  const label = (at: [number, number], text: string, kind: string) => {
+    const u = (at[1] - west) / span;
+    const side = u > 0.6 ? " toleft" : u < 0.4 ? " toright" : "";
+    L.marker(at, { interactive: false, keyboard: false, icon: L.divIcon({ className: "firelabwrap" + side, iconSize: [0, 0], html: fireLabelHTML(text, kind) }) }).addTo(gHist!);
+  };
   for (const s of fireShapes(fire, String(trackMeta?.zone || "UTC"))) {
     const edge = s.kind === "edge";
-    L.geoJSON(s.geometry, { interactive: false, style: { color: edge ? "#C2410C" : "#6B2D8B", weight: 2, dashArray: edge ? undefined : "6 5", fillOpacity: edge ? 0.15 : 0.05 } }).addTo(gHist);
+    const shape = L.geoJSON(s.geometry, { interactive: false, style: { color: edge ? "#C2410C" : "#6B2D8B", weight: 2, dashArray: edge ? undefined : "6 5", fillOpacity: edge ? 0.15 : 0.05 } });
+    const box = shape.getBounds();
+    shape.addTo(gHist);
+    if (box.isValid() && box.getNorth() - box.getSouth() < 1) bounds.push(box.getNorthEast(), box.getSouthWest());
     const top = shapeTop(s.geometry);
     if (top) label(top, s.label, s.kind);
   }
@@ -4353,7 +4361,7 @@ function drawTrack(points: TrackPoint[], fit: boolean) {
   if (!map || !gHist) return;
   gHist.clearLayers();
   const bounds: L.LatLngExpression[] = [];
-  drawFireWork();
+  drawFireWork(bounds);
   const lines = joinTrackLines(points);
   for (const line of lines) {
     const latlngs = line.points.map((point) => [point.lat, point.lon] as L.LatLngExpression);

@@ -446,3 +446,7 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
 .firelab{position:absolute;left:0;top:0;transform:translate(-50%,-100%);white-space:nowrap;font-size:11px;font-weight:700;line-height:15px;padding:0 4px;border-radius:3px;background:rgba(255,255,255,.9);color:#A33A0B}
 .firelab.tfr{color:#6B2D8B}
 .firelab.low{transform:translate(-50%,10px);background:#A33A0B;color:#fff}
+.toleft .firelab{transform:translate(-85%,-100%)}
+.toright .firelab{transform:translate(-15%,-100%)}
+.toleft .firelab.low{transform:translate(-85%,10px)}
+.toright .firelab.low{transform:translate(-15%,10px)}
