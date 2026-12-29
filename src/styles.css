@@ -428,4 +428,9 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
 .loggroup summary{cursor:pointer}
 .loggroup div{padding:2px 0 2px 14px;overflow-wrap:anywhere}
 #edJa .mprow input{flex:1 1 90px;width:90px}
-.trackfacts div{min-width:0;overflow-wrap:anywhere}
+.trackfacts .factwide{grid-column:1/-1}
+.trackfacts .factwide:has(b:empty){display:none}
+.tracklab.trackfar{background:none;border:none;padding:0;white-space:normal}
+.tracklab.trackfar span{position:absolute;top:10px;left:-6px;width:max-content;max-width:170px;background:#fff;border:1px solid #c5cdd2;border-radius:4px;padding:1px 4px;line-height:1.25}
+.tracklab.trackfar.left span{left:auto;right:-6px;top:auto;bottom:10px}
+.jettpop .fpbtn{display:block;width:auto;margin-top:6px;padding:6px 14px;font-size:12px;cursor:pointer}

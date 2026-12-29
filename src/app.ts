@@ -63,7 +63,7 @@ import {
 } from "./lib/fleetFilter";
 import { airportAt } from "./lib/airports";
 import { baseCountText, baseTypeTags, destinationBases, eteRefusal, eteRowsFor, finderBases, rankBases, type FinderClass } from "./lib/baseTypes";
-import { baseTakes, baseTypes, seatOnly } from "./lib/place-rules.mjs";
+import { baseTakes, baseTypes, isFarPlace, seatOnly } from "./lib/place-rules.mjs";
 import { aircraftPlace, liveWords, type AircraftPlace } from "./lib/place";
 import { createJettisonView, jettisonCardHTML, jettisonNote, jettisonPopupHTML } from "./lib/jettison";
 import { logGroupHTML, mountImport } from "./lib/baseImport";
@@ -1259,7 +1259,7 @@ const jettison = createJettisonView({
         zIndexOffset: 1000,
         title: p.label,
         icon: L.divIcon({ className: "jettmark", iconSize: [24, 24], iconAnchor: [12, 12], popupAnchor: [0, -10], html: `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M12 1 L23 12 L12 23 L1 12 Z" fill="#B0127A" stroke="#fff" stroke-width="2.5"/><path d="M12 7 V14 M12 16.5 V18" stroke="#fff" stroke-width="2.5"/></svg><span>${esc(p.label)}</span>` }),
-      }).bindPopup(jettisonPopupHTML(b, p), { className: "firepop", maxWidth: 280 });
+      }).bindPopup(jettisonPopupHTML(b, p), { className: "firepop", maxWidth: 260, autoPanPaddingTopLeft: [50, 60], autoPanPaddingBottomRight: [20, 20] });
       m.addTo(gJett);
     }
     const note = $("jettNote");
@@ -4341,8 +4341,11 @@ function drawTrack(points: TrackPoint[], fit: boolean) {
     const startLabel = String(trackMeta?.startLabel || "Start");
     const endLabel = String(trackMeta?.endLabel || "End");
     const samePlace = startLabel === endLabel && startLabel !== "Start" && startLabel !== "Signal lost";
-    L.marker([start.lat, start.lon], { icon: L.divIcon({ className: "tracklab", html: esc(samePlace ? startLabel : "Start " + startLabel) }) }).addTo(gHist);
-    if (!samePlace) L.marker([end.lat, end.lon], { icon: L.divIcon({ className: "tracklab", html: esc("End " + endLabel) }) }).addTo(gHist);
+    const mid = points.reduce((sum, p) => sum + p.lon, 0) / points.length;
+    const lab = (text: string, at: TrackPoint) =>
+      L.divIcon({ className: isFarPlace(text) ? "tracklab trackfar" + (at.lon > mid ? " left" : "") : "tracklab", html: isFarPlace(text) ? `<span>${esc(text)}</span>` : esc(text) });
+    L.marker([start.lat, start.lon], { icon: lab(samePlace ? startLabel : "Start " + startLabel, start) }).addTo(gHist);
+    if (!samePlace) L.marker([end.lat, end.lon], { icon: lab("End " + endLabel, end) }).addTo(gHist);
     const markerIndex = Math.max(0, Math.min(points.length - 1, trackSession.refreshKeeps().marker));
     const markerPoint = points[markerIndex] || start;
     trackMarker = L.circleMarker([markerPoint.lat, markerPoint.lon], { radius: 8, color: "#fff", weight: 3, fillColor: trackColor(markerPoint), fillOpacity: 1 }).addTo(gHist);
@@ -4372,12 +4375,13 @@ function showMarker(index: number) {
   }
   const zone = point.far ? "UTC" : String(trackMeta?.zone || "America/Denver");
   const clock = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit", second: "2-digit" }).format(new Date(point.t));
-  const facts = markerFacts(point, clock, point.far ? "UTC · " + point.far : String(trackMeta?.zoneShort || ""));
+  const facts = markerFacts(point, clock, point.far ? "UTC" : String(trackMeta?.zoneShort || ""));
   const setFact = (id: string, value: string) => {
     const node = document.getElementById(id);
     if (node) node.textContent = value;
   };
   setFact("factTime", facts.time);
+  setFact("factPlace", point.far || "");
   setFact("factAbove", facts.above);
   setFact("factAlt", facts.altitude);
   setFact("factSpeed", facts.speed);
@@ -4427,8 +4431,8 @@ function drawChart(points: TrackPoint[]) {
 
 const TRACK_CREDIT = "Approximate. From ADS-B and terrain tiles (Mapzen, USGS 3DEP, SRTM and GMTED2010, NOAA ETOPO1). Trees, towers and buildings aren't included. Not for navigation.";
 
-function factsHtml() {
-  return `<div id="trackFacts" class="trackfacts"><div><span>Time</span><b id="factTime"></b></div><div><span>Above ground</span><b id="factAbove"></b></div><div><span>Altitude</span><b id="factAlt"></b></div><div><span>Speed</span><b id="factSpeed"></b></div></div>`;
+function factsHtml(points: TrackPoint[]) {
+  return `<div id="trackFacts" class="trackfacts"><div><span>Time</span><b id="factTime"></b></div><div><span>Above ground</span><b id="factAbove"></b></div><div><span>Altitude</span><b id="factAlt"></b></div><div><span>Speed</span><b id="factSpeed"></b></div>${points.some((p) => p.far) ? `<div class="factwide"><span>Position</span><b id="factPlace"></b></div>` : ""}</div>`;
 }
 
 function nearestPointIndex(points: TrackPoint[], time: number) {
@@ -4487,7 +4491,7 @@ function drawChartNow(points: TrackPoint[]) {
   const keepMarker = trackSession.refreshKeeps().marker;
   const focusId = document.activeElement instanceof HTMLElement && chart.contains(document.activeElement) ? document.activeElement.id : "";
   const groundOnly = trackMeta.kind === "ground";
-  chart.innerHTML = `<div class="charthead"><div class="bname">${esc(String(title))}</div><button type="button" id="trackClose">Close</button></div>${unavailable}${factsHtml()}${groundOnly ? "" : `<svg role="img" aria-label="Height above ground"></svg>`}${sliderHtml(points, !groundOnly)}${groundOnly ? "" : `<div class="hint">Height above ground, approx.</div>`}<div class="hint">${TRACK_CREDIT}</div>`;
+  chart.innerHTML = `<div class="charthead"><div class="bname">${esc(String(title))}</div><button type="button" id="trackClose">Close</button></div>${unavailable}${factsHtml(points)}${groundOnly ? "" : `<svg role="img" aria-label="Height above ground"></svg>`}${sliderHtml(points, !groundOnly)}${groundOnly ? "" : `<div class="hint">Height above ground, approx.</div>`}<div class="hint">${TRACK_CREDIT}</div>`;
   chart.querySelector("#trackClose")?.addEventListener("click", () => clearTrack());
   chart.querySelector("#trackRetry")?.addEventListener("click", () => retryTrack());
   bindSlider(points);
