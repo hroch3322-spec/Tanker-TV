@@ -22,6 +22,7 @@ import {
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { extendSlowRun, slowRunFrom, slowRunStart } from "./slow-run.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_SETTINGS = join(HERE, "recorder-settings.json");
@@ -424,6 +425,7 @@ function sameLatLon(a, b) {
 export function createRecorder(opts) {
   const settings = opts.settings || loadRecorderSettings();
   const setting = (name, fallback) => (settings[name] == null ? fallback : settings[name]);
+  const slowRules = { parkMaxKt: setting("parkMaxKt", 40) };
   const dataDir = opts.dataDir;
   const nowMs = opts.nowMs || Date.now;
   const fetchJson = opts.fetchJson;
@@ -451,6 +453,7 @@ export function createRecorder(opts) {
     seenDay: "",
     lastByHex: new Map(),
     lastObserved: new Map(),
+    slowRuns: new Map(),
     lost: new Set(),
     fires: new Map(),
     tfrs: new Map(),
@@ -557,6 +560,8 @@ export function createRecorder(opts) {
       if (!point || point.t > nowMs() + settings.futureSlackMs) continue;
       mem.lastByHex.set(hex, point);
       mem.lastObserved.set(hex, point);
+      const saved = state.slowRuns && state.slowRuns[hex];
+      if (Array.isArray(saved) && saved.length && saved.every((spot) => Array.isArray(spot) && spot[0] && spot[1])) mem.slowRuns.set(hex, saved);
     }
     if (existsSync(pointsDir)) {
       for (const hex of readdirSync(pointsDir)) {
@@ -567,11 +572,14 @@ export function createRecorder(opts) {
           .sort()
           .reverse();
         let last = null;
-        for (const name of days) {
-          const rows = readPointFile(join(dir, name), hex);
+        let tail = [];
+        let at = 0;
+        for (; at < days.length; at++) {
+          const rows = readPointFile(join(dir, days[at]), hex);
           const point = rows[rows.length - 1];
           if (point) {
             last = point;
+            tail = rows;
             break;
           }
         }
@@ -580,6 +588,20 @@ export function createRecorder(opts) {
         if (!prev || last.t >= prev.t) {
           mem.lastByHex.set(hex, last);
           mem.lastObserved.set(hex, last);
+          const kept = mem.slowRuns.get(hex);
+          let run = slowRunFrom(tail, slowRules);
+          if (run && slowRunStart(tail, slowRules) === 0) {
+            if (kept && kept[0][0].t < run[0][0].t) run = slowRunFrom(tail, slowRules, kept);
+            else if (at + 1 < days.length && last.alt_baro !== "ground") {
+              const before = slowRunFrom(readPointFile(join(dir, days[at + 1]), hex), slowRules);
+              if (before) run = slowRunFrom(tail, slowRules, before);
+            }
+          } else if (run && kept && kept[0][0].t > run[0][0].t) {
+            // A fast point seen only in memory ended the stretch after the files say it began.
+            run = slowRunFrom(tail.filter((p) => p.t >= kept[0][0].t), slowRules, kept);
+          }
+          if (run) mem.slowRuns.set(hex, run);
+          else mem.slowRuns.delete(hex);
         }
       }
     }
@@ -601,7 +623,9 @@ export function createRecorder(opts) {
     const lastByHex = {};
     for (const [hex, point] of mem.lastByHex) lastByHex[hex] = point;
     try {
-      atomicWrite(stateFile, JSON.stringify({ lastSave: mem.lastSave, lastByHex }));
+      const slowRuns = {};
+      for (const [hex, run] of mem.slowRuns) slowRuns[hex] = run;
+      atomicWrite(stateFile, JSON.stringify({ lastSave: mem.lastSave, lastByHex, slowRuns }));
       mem.stateAt = nowMs();
     } catch (e) {
       noteError(e);
@@ -721,6 +745,9 @@ export function createRecorder(opts) {
       if (cameBack) mem.lost.add(point.hex);
       return;
     }
+    const run = extendSlowRun(mem.slowRuns.get(point.hex), point, slowRules);
+    if (run) mem.slowRuns.set(point.hex, run);
+    else mem.slowRuns.delete(point.hex);
     if (isRepeat(prevSaved, point) && !transition) return;
     if (!prevSaved || transition || cameBack) {
       savePoint(point);
@@ -1587,6 +1614,9 @@ export function createRecorder(opts) {
     health,
     readHistory,
     lastPointBefore,
+    slowRuns() {
+      return mem.slowRuns;
+    },
     lastPoints() {
       const out = new Map();
       for (const [hex, point] of mem.lastByHex) out.set(hex, point);

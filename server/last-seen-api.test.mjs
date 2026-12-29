@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { startTestServer } from "./test-server.mjs";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,8 +22,8 @@ describe("last seen endpoint", () => {
   });
 
   async function boot(dataDir) {
-    const port = 47000 + Math.floor(Math.random() * 800);
-    child = spawn(process.execPath, ["server/index.mjs"], {
+    let port;
+    ({ child, port } = await startTestServer({
       cwd: ROOT,
       env: {
         ...process.env,
@@ -35,11 +35,9 @@ describe("last seen endpoint", () => {
         ATV_AIRPLANES_LIVE_HEX: "http://127.0.0.1:9/v2/hex/",
         ATV_ADSB_FI: "http://127.0.0.1:9/fi/",
         ATV_ADSB_LOL: "http://127.0.0.1:9/lol/",
-        PORT: String(port),
         ATV_DATA_DIR: dataDir,
       },
-      stdio: "ignore",
-    });
+    }));
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline) {
       try {

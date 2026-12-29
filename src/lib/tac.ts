@@ -1,4 +1,6 @@
 import type { Base, FleetKind } from "../types";
+import { esc } from "./html";
+import { baseCardSeen, lastSeenLabel, rowStamp, type LastSeenRow } from "./lastSeen";
 
 /** Geographic area codes stored on each base (`g` in the ATBD roster). */
 export const GACCS: { code: string; name: string; short: string }[] = [
@@ -46,6 +48,7 @@ export type TacShip = {
   /** Place-local last seen stamp, when this ship is not live. */
   seen?: string | null;
   live?: boolean;
+  landingNotSeen?: boolean;
 };
 
 export type TacBaseRow = {
@@ -77,6 +80,8 @@ export type TacBuilt = {
   notLoadedCount: number;
   daysOffCount: number;
   shipCount: number;
+  liveCount: number;
+  lastSeenCount: number;
   groups: TacGroup[];
   offRamp: TacShip[];
   /** Off-ramp ships with no region. */
@@ -157,6 +162,8 @@ export function buildTacReport(scope: string, bases: TacBaseRow[], ships: TacShi
     notLoadedCount: inBases.filter((b) => b.status === "missing").length,
     daysOffCount: inShips.filter((s) => s.daysOff).length,
     shipCount: inShips.length,
+    liveCount: inShips.filter((s) => s.live).length,
+    lastSeenCount: inShips.filter((s) => !s.live && s.seen).length,
     groups,
     offRamp: off,
     unassigned,
@@ -192,23 +199,21 @@ export function formatTacReport(report: TacBuilt, generatedAt = new Date(), adsb
       for (const s of row.ships) {
         const cells = ["", s.id, s.duty];
         if (s.seen) cells.push("last seen " + s.seen);
-        if (s.where.includes("landing not seen")) cells.push("landing not seen");
+        if (s.seen && s.landingNotSeen) cells.push("landing not seen");
         lines.push(sheetLine(cells));
       }
     }
     if (g.loose.length) {
       lines.push("Not at a base");
       for (const s of g.loose) {
-        if (s.seen && !s.where.includes("last seen")) lines.push(sheetLine(["", s.id, s.where, "last seen " + s.seen]));
-        else if (s.seen) lines.push(sheetLine(["", s.id, s.where]));
-        else lines.push(sheetLine(["", s.id, s.near ?? ""]));
+        lines.push(sheetLine(["", s.id, s.seen ? s.where : s.near ?? ""]));
       }
     }
     lines.push("");
   }
   if (report.unassigned.length) {
     lines.push("Not in a region");
-    for (const s of report.unassigned) lines.push(sheetLine(["", s.id, s.near ?? "", s.duty]));
+    for (const s of report.unassigned) lines.push(sheetLine(["", s.id, s.seen ? s.where : s.near ?? "", s.duty]));
     lines.push("");
   }
   if (report.quiet.length) {
@@ -226,4 +231,30 @@ export function formatTacReport(report: TacBuilt, generatedAt = new Date(), adsb
 /** Every roster base belongs to a known geographic area. */
 export function unknownGaccs(bases: Pick<Base, "c" | "g">[]): string[] {
   return bases.filter((b) => !isGacc(b.g)).map((b) => `${b.c}:${b.g}`);
+}
+
+export type TacPlace = Pick<TacShip, "where" | "atBase" | "area" | "near" | "quiet" | "seen" | "landingNotSeen">;
+
+/** Where a ship that is not live goes in the Tac Report. */
+export function tacLastSeenPlace(row: LastSeenRow, atBase: Pick<Base, "c" | "n" | "g"> | null, nearestBase: Pick<Base, "c" | "g"> | null): TacPlace {
+  const seen = rowStamp(row);
+  if (!seen) return { where: "Never recorded", atBase: null, area: null, near: null, quiet: true, seen: null };
+  const label = lastSeenLabel(row, atBase?.n);
+  if (row.status === "not seen in 30 days") {
+    return { where: "Not seen in 30 days · " + label, atBase: null, area: null, near: row.code, quiet: true, seen };
+  }
+  if (atBase) {
+    return { where: baseCardSeen(row), atBase: atBase.c, area: atBase.g, near: atBase.c, quiet: false, seen, landingNotSeen: row.place === "likely landed" };
+  }
+  return { where: label, atBase: null, area: nearestBase?.g ?? null, near: row.code ?? nearestBase?.c ?? null, quiet: false, seen };
+}
+
+/** One ship line on the Tac Report page. */
+export function tacShipHTML(s: TacShip, loose: boolean, extraHTML = ""): string {
+  const id = `<span class="mono tacid">${esc(s.id)}</span>`;
+  if (loose && s.seen) return `<li>${id}<span class="tacwhere">${esc(s.where)}</span>${extraHTML}</li>`;
+  const dutyCls = s.daysOff ? "off" : s.duty === "Off MAP" ? "shut" : "";
+  const extra = loose ? `<span class="mono">${s.near ? esc(s.near) : "—"}</span>` : `<span class="${dutyCls}">${esc(s.duty)}</span>`;
+  const seen = s.seen ? `<span class="muted tacseen">last seen ${esc(s.seen)}${s.landingNotSeen ? " · landing not seen" : ""}</span>` : "";
+  return `<li>${id}${extra}${seen}${extraHTML}</li>`;
 }

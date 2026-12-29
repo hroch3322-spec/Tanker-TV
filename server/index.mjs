@@ -7,7 +7,7 @@ import { gzipSync } from "node:zlib";
 import { buildDayItems, rulesVersion, setLegBases } from "./legs.mjs";
 import { createRosterStore } from "./roster-store.mjs";
 import { legTrack } from "./leg-track.mjs";
-import { prepareTerrain, trimTerrain } from "./terrain.mjs";
+import { prepareTerrain, savedElevations, trimTerrain } from "./terrain.mjs";
 import { loadRecorderSettings } from "./recorder.mjs";
 import {
   appCookie,
@@ -43,16 +43,21 @@ const ROOT = join(__dirname, "..");
 const PORT = Number(process.env.PORT || 43147);
 
 /** Tests can advance this file. Production leaves it unset and uses the real clock. */
+let lastTestClock = null;
 function nowMs() {
   const file = process.env.ATV_CLOCK_FILE;
   if (!file) return Date.now();
   try {
+    // A read during a rewrite can see an empty file, which Number() turns into 0.
     const n = Number(readFileSync(file, "utf8"));
-    if (Number.isFinite(n)) return n;
+    if (Number.isFinite(n) && n > 0) {
+      lastTestClock = n;
+      return n;
+    }
   } catch {
     // Fall back to the real clock if the test file is missing.
   }
-  return Date.now();
+  return lastTestClock ?? Date.now();
 }
 
 function editorPass() {
@@ -880,6 +885,31 @@ const recorder = createRecorder({
     FIRE_BASE + "WFIGS_Interagency_Perimeters_Current/FeatureServer/0/query",
 });
 
+const savedElevation = savedElevations(dataDir());
+
+function lastSeenNow(fleetRows = rosterStore.snapshot().fleet, bases = rosterStore.snapshot().bases) {
+  return lastSeenRows(fleetRows, bases, recorder.lastPoints(), recorder.settings, nowMs(), {
+    slowRuns: recorder.slowRuns(),
+    elevationAt: savedElevation,
+  });
+}
+
+/** Read saved terrain heights one aircraft at a time, ahead of the first request. */
+function warmLastSeen() {
+  const snap = rosterStore.snapshot();
+  let i = 0;
+  const step = () => {
+    if (i >= snap.fleet.length) return;
+    try {
+      lastSeenNow([snap.fleet[i++]], snap.bases);
+    } catch {
+      // The request path still answers.
+    }
+    setImmediate(step);
+  };
+  setImmediate(step);
+}
+
 function applyRosterRuntime(history) {
   const snap = rosterStore.snapshot();
   fleet = snap.fleet;
@@ -1409,9 +1439,7 @@ async function handleApi(req, res) {
       json(res, 401, { ok: false, error: "Sign in required" });
       return true;
     }
-    const snap = rosterStore.snapshot();
-    const rows = lastSeenRows(snap.fleet, snap.bases, recorder.lastPoints(), loadRecorderSettings(), nowMs());
-    json(res, 200, { ok: true, rows });
+    json(res, 200, { ok: true, rows: lastSeenNow() });
     return true;
   }
   if (path === "/api/legs") {
@@ -1575,6 +1603,7 @@ async function start() {
   prepareTerrain(dataDir());
   applyRosterRuntime(false);
   recorder.openStorage();
+  warmLastSeen();
   const host = listenHost(PROD);
   server.listen(PORT, host, () => {
     console.log(`ATV listening on ${host}:${PORT} (${PROD ? "prod" : "dev"})`);

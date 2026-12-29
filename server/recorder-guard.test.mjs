@@ -1,5 +1,6 @@
 import "./test-fetch.mjs";
 import { spawn } from "node:child_process";
+import { startTestServer } from "./test-server.mjs";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -22,14 +23,6 @@ function closeServer(server) {
   return new Promise((resolve) => {
     server.close(() => resolve());
     server.closeAllConnections?.();
-  });
-}
-
-function freePort() {
-  const server = createServer();
-  return listen(server).then(async (port) => {
-    await closeServer(server);
-    return port;
   });
 }
 
@@ -67,15 +60,13 @@ describe("recorder stays up", () => {
     const feedPort = await listen(feed);
     const settings = join(mkdtempSync(join(tmpdir(), "atv-guard-set-")), "local-settings.json");
     writeFileSync(settings, JSON.stringify({ airplanesLiveKey: FAKE_KEY, aircraftPollSeconds: 1 }));
-    const port = await freePort();
-    const child = spawn(process.execPath, ["server/index.mjs"], {
+    const { child, port } = await startTestServer({
       cwd: ROOT,
       env: {
         ...process.env,
         ATV_PROD: "1",
       ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
         ATV_RECORDER: "1",
-        PORT: String(port),
         ATV_SETTINGS_FILE: settings,
         ATV_DATA_DIR: dataDir,
         ATV_AIRPLANES_LIVE_HEX: `http://127.0.0.1:${feedPort}/v2/hex/`,
@@ -87,7 +78,6 @@ describe("recorder stays up", () => {
         ATV_TFR_LIST: `http://127.0.0.1:${feedPort}/tfr-list`,
         ATV_RECORDER_SETTINGS: join(ROOT, "server", "recorder-settings.test.json"),
       },
-      stdio: "ignore",
     });
     children.push(child);
     await waitFor(async () => {
@@ -199,15 +189,13 @@ describe("full disk", () => {
     const feedPort = await listen(feed);
     const settings = join(mkdtempSync(join(tmpdir(), "atv-full-set-")), "local-settings.json");
     writeFileSync(settings, JSON.stringify({ airplanesLiveKey: FAKE_KEY, aircraftPollSeconds: 1 }));
-    const port = await freePort();
-    const child = spawn(process.execPath, ["server/index.mjs"], {
+    const { child, port } = await startTestServer({
       cwd: ROOT,
       env: {
         ...process.env,
         ATV_PROD: "1",
       ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
         ATV_RECORDER: "1",
-        PORT: String(port),
         ATV_SETTINGS_FILE: settings,
         ATV_DATA_DIR: mount,
         ATV_AIRPLANES_LIVE_HEX: `http://127.0.0.1:${feedPort}/v2/hex/`,
@@ -219,7 +207,6 @@ describe("full disk", () => {
         ATV_TFR_LIST: `http://127.0.0.1:${feedPort}/tfr-list`,
         ATV_RECORDER_SETTINGS: join(ROOT, "server", "recorder-settings.test.json"),
       },
-      stdio: "ignore",
     });
     try {
       await waitFor(async () => {

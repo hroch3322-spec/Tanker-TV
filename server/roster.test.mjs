@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { startTestServer } from "./test-server.mjs";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,8 +21,8 @@ describe("shared roster", () => {
   });
 
   async function boot(dataDir) {
-    const port = 48000 + Math.floor(Math.random() * 1000);
-    child = spawn(process.execPath, ["server/index.mjs"], {
+    let port;
+    ({ child, port } = await startTestServer({
       cwd: ROOT,
       env: {
         ...process.env,
@@ -31,11 +31,9 @@ describe("shared roster", () => {
         ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
         EDITOR_PASS: "fake-editor-pass-do-not-use",
         ATV_TERRAIN_URL: "http://127.0.0.1:9/terrarium/12",
-        PORT: String(port),
         ATV_DATA_DIR: dataDir,
       },
-      stdio: "ignore",
-    });
+    }));
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline) {
       try {

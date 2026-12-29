@@ -6,8 +6,8 @@ import type { Base, FleetFilter, RankedBase, Tail } from "./types";
 import { rankingBriefing, parseShareQuery, shareQuery } from "./lib/briefing";
 import { isAppSignInRequired } from "./lib/appSession";
 import { doiPayCodes, fsAssistLabel } from "./lib/paycodes";
-import { buildTacReport, formatTacReport, GACCS, typeCountText, type TacBaseRow, type TacShip } from "./lib/tac";
-import { indexLastSeen, lastSeenLabel, lastSeenStamp, type LastSeenRow } from "./lib/lastSeen";
+import { buildTacReport, formatTacReport, GACCS, tacLastSeenPlace, tacShipHTML, typeCountText, type TacBaseRow, type TacPlace, type TacShip } from "./lib/tac";
+import { baseCardSeen, createLastSeenLoader, holdRedraw, indexLastSeen, lastSeenCard, lastSeenLabel, rowStamp, usableForMatching, type LastSeenRow } from "./lib/lastSeen";
 import { terminatorCollection } from "./lib/terminator";
 import {
   baseError,
@@ -135,6 +135,7 @@ type Classif = {
   persisted?: boolean;
   lastSeen?: boolean;
   seenAt?: number;
+  seen?: LastSeenRow;
   base?: Base;
   fire?: Fire;
   d?: number;
@@ -508,7 +509,7 @@ function fleetTick() {
     return;
   }
   if (mode === "tac") return;
-  refresh();
+  refresh(false);
 }
 
 function setFleetPollMs(ms: number) {
@@ -828,13 +829,14 @@ async function pollFires() {
   }
 }
 
-async function refresh() {
+async function refresh(withLastSeen = true) {
   const errEl = $("fleetErr");
+  // Not awaited: live positions never wait for the last seen list.
+  if (withLastSeen) void lastSeenLoader.load(true);
   const needFires = Date.now() - lastFireUpdate > 5 * 60 * 1000;
   const [a, f] = await Promise.all([
     pollAircraft(),
     needFires ? pollFires() : Promise.resolve({ ok: true, stale: false, count: fires.length }),
-    loadLastSeen(),
   ]);
   updateFireDwell();
   let msg = "";
@@ -1614,34 +1616,32 @@ function drawMap(_finderResults: RankedBase[] | null) {
 }
 
 let lastSeenByKey = new Map<string, LastSeenRow>();
-let lastSeenTimer: ReturnType<typeof setInterval> | null = null;
 
 function lastSeenFor(fl: Tail): LastSeenRow | null {
   return (fl.h && lastSeenByKey.get(fl.h)) || lastSeenByKey.get(fl.id) || null;
 }
 
-async function loadLastSeen() {
-  const ctrl = new AbortController();
-  const timer = window.setTimeout(() => ctrl.abort(), 4000);
-  try {
-    const r = await apiFetch("/api/last-seen", { cache: "no-store", signal: ctrl.signal });
-    if (!r.ok) return;
+const lastSeenLoader = createLastSeenLoader({
+  fetchRows: async (signal) => {
+    const r = await apiFetch("/api/last-seen", { cache: "no-store", signal });
+    if (!r.ok) throw new Error("HTTP " + r.status);
     const body = await r.json();
-    if (!body || !Array.isArray(body.rows)) return;
-    lastSeenByKey = indexLastSeen(body.rows);
+    if (!body || !Array.isArray(body.rows)) throw new Error("bad payload");
+    return body.rows;
+  },
+  apply: (rows) => {
+    lastSeenByKey = indexLastSeen(rows);
     fleetStateCache = null;
-  } catch {
-    /* Live positions still draw if this list is late or missing. */
-  } finally {
-    window.clearTimeout(timer);
-  }
-}
+  },
+  redraw: () => render(),
+  busy: () => holdRedraw(mode, document.activeElement as HTMLInputElement | null),
+  // Tac Report stays frozen until Refresh positions.
+  mayRedraw: () => mode !== "tac",
+});
 
 function startLastSeenPoll() {
-  if (lastSeenTimer) return;
-  lastSeenTimer = setInterval(() => {
-    void loadLastSeen().then(() => render());
-  }, 60000);
+  setInterval(() => void lastSeenLoader.load(), 60000);
+  document.addEventListener("focusout", () => window.setTimeout(() => lastSeenLoader.flush(), 400));
 }
 
 function applyLastSeen(fl: Tail, row: LastSeenRow): { rec: AcRec; c: Classif } | null {
@@ -1663,7 +1663,7 @@ function applyLastSeen(fl: Tail, row: LastSeenRow): { rec: AcRec; c: Classif } |
   const label = lastSeenLabel(row, base?.n);
   const place = row.place || row.status;
   if ((place === "parked" || place === "likely landed") && base && row.status !== "not seen in 30 days") {
-    return { rec, c: { code: "base", label, base, persisted: true, lastSeen: true, seenAt: row.t } };
+    return { rec, c: { code: "base", label, base, persisted: true, lastSeen: true, seenAt: row.t, seen: row } };
   }
   return {
     rec,
@@ -1673,6 +1673,7 @@ function applyLastSeen(fl: Tail, row: LastSeenRow): { rec: AcRec; c: Classif } |
       persisted: true,
       lastSeen: true,
       seenAt: row.t,
+      seen: row,
       nb: nearest(row.lat, row.lon, B, (b) => b.la, (b) => b.lo),
     },
   };
@@ -1695,6 +1696,24 @@ function fleetStates(): FleetState[] {
     return { fl, a: rec, c: classify(rec, fl.h) };
   });
   return fleetStateCache;
+}
+
+let matchStateCache: { from: FleetState[]; states: FleetState[] } | null = null;
+
+/** Fleet states for matching, supervision, and ETE. Old held positions count as no position. */
+function matchStates(): FleetState[] {
+  const all = fleetStates();
+  if (matchStateCache && matchStateCache.from === all) return matchStateCache.states;
+  const now = Date.now();
+  const states = all.map((st): FleetState => {
+    const row = st.c.seen;
+    if (!row || !st.a) return st;
+    if (!usableForMatching(row, now)) return { fl: st.fl, a: null, c: classify(null, st.fl.h) };
+    const a: AcRec = { ...st.a, alt: "ground", gs: 0 };
+    return { fl: st.fl, a, c: st.c.code === "base" ? st.c : { ...st.c, code: "gndoff" } };
+  });
+  matchStateCache = { from: all, states };
+  return states;
 }
 
 function roster(): Tail[] {
@@ -1752,7 +1771,7 @@ function deckHTML() {
     ${b.rt ? `<div class="rt">Retardant: <b>${esc(b.rt)}</b></div>` : ""}
     <div class="meta">${b.rf ? "Ramp " + esc(b.rf) + " · " : ""}Dispatch: ${esc(b.d || "—")}</div>
     <div class="deck"><h4>${lastUpdate ? onDeck.length + " ON RAMP · " : ""}ADS-B ${lastUpdate ? "as of " + new Date(lastUpdate).toLocaleTimeString() : "(no data yet — open Fleet Board or press Refresh)"}</h4>
-    <div class="dl">${onDeck.length ? onDeck.map((s) => `<div>${esc(s.fl.id)} · ${esc(s.fl.r)} · ${esc(s.fl.t)} · ${s.fl.g.toLocaleString()} gal ${s.c.lastSeen && s.c.seenAt && s.a && s.a.lat != null ? "· " + esc(lastSeenStamp(s.c.seenAt, zone(s.a.lat, s.a.lon as number))) : s.c.stale ? "(stale " + fmtAge(s.a!.age) + ")" : ""}${leadFlagHTML(s.fl)}</div>`).join("") : "<div>None seen on this ramp.</div>"}
+    <div class="dl">${onDeck.length ? onDeck.map((s) => `<div>${esc(s.fl.id)} · ${esc(s.fl.r)} · ${esc(s.fl.t)} · ${s.fl.g.toLocaleString()} gal ${s.c.seen ? "· " + esc(baseCardSeen(s.c.seen)) : s.c.stale ? "(stale " + fmtAge(s.a!.age) + ")" : ""}${leadFlagHTML(s.fl)}</div>`).join("") : "<div>None seen on this ramp.</div>"}
     ${inbound.length ? '<div style="margin-top:6px">Possibly inbound: ' + inbound.sort((a, b) => a.d - b.d).map((i) => `${esc(i.st.fl.id)} (${Math.round(i.d)} NM${i.eta != null ? ", ETA " + i.eta + " min" : ""})`).join(", ") + "</div>" : ""}</div></div>`;
 }
 
@@ -1771,7 +1790,7 @@ function inAlaska(la: number, lo: number) {
 function rampHereLabel(id: string): string {
   const tail = F.find((item) => item.id === id);
   if (!tail) return id + " here";
-  const st = fleetStates().find((row) => row.fl.id === id);
+  const st = matchStates().find((row) => row.fl.id === id);
   const tz = st ? leadTimeZone(st) : null;
   const duty = leadDuty(tail, new Date(), tz);
   if (duty === "off") {
@@ -1808,7 +1827,7 @@ function eteHTML(b: Base, d: number) {
   const dayEnd = ak ? sun.civilEnd : off(sun.sunset, 30);
   const lowAmEnd = off(sun.sunrise, 30);
   const repo = eteProfile === "repo";
-  const ramp = lastUpdate ? fleetStates().filter((s) => s.c.code === "base" && s.c.base && s.c.base.c === b.c) : [];
+  const ramp = lastUpdate ? matchStates().filter((s) => s.c.code === "base" && s.c.base && s.c.base.c === b.c) : [];
   const rows = ETE_MODELS.map((m) => {
     const spd = repo ? (m.repo ?? m.fire) : m.fire;
     const min = (d / spd) * 60 + ETE_ALLOW_MIN;
@@ -1952,11 +1971,12 @@ function leadFlagHTML(fl: Tail): string {
   return `<div class="leadflag" title="${esc(LEAD_TIP[need])}">${esc(LEAD_LABEL[need])}</div>`;
 }
 
-function supervisionWhere(st: FleetState): { lat: number; lon: number; where: string; airborne: boolean } | null {
+function supervisionWhere(held: FleetState): { lat: number; lon: number; where: string; airborne: boolean } | null {
+  const st = held.c.seen ? matchStates().find((row) => row.fl.id === held.fl.id) ?? held : held;
   const atBase = st.c.code === "base" && st.c.base ? st.c.base : null;
   const live = st.a && st.a.lat != null && st.a.lon != null;
   if (atBase) return { lat: atBase.la, lon: atBase.lo, where: `At ${atBase.n} (${atBase.c})`, airborne: false };
-  if (!live || st.c.lastSeen) return null;
+  if (!live) return null;
   const lat = st.a!.lat as number;
   const lon = st.a!.lon as number;
   if (st.a!.alt === "ground" || st.c.code === "gndoff") {
@@ -1967,7 +1987,7 @@ function supervisionWhere(st: FleetState): { lat: number; lon: number; where: st
 }
 
 function tankerListedAsAvailable(fl: Tail): boolean {
-  const st = fleetStates().find((row) => row.fl.id === fl.id);
+  const st = matchStates().find((row) => row.fl.id === fl.id);
   const tz = st ? leadTimeZone(st) : null;
   return tankerAvailableForEte(fl, new Date(), tz);
 }
@@ -1975,7 +1995,7 @@ function tankerListedAsAvailable(fl: Tail): boolean {
 function supervisionFixes(): SupFix[] {
   const out: SupFix[] = [];
   const when = new Date();
-  for (const st of fleetStates()) {
+  for (const st of matchStates()) {
     const kind = supervisionKind(st.fl);
     if (!kind) continue;
     if (st.fl.leadMatch === false) continue;
@@ -1995,7 +2015,7 @@ function supervisionFixes(): SupFix[] {
       where:
         place.where +
         (duty === "unknown" ? " · duty status unknown" : "") +
-        (place.airborne || age == null ? "" : " · last seen " + fmtAge(age) + " ago") +
+        (place.airborne || age == null ? "" : st.c.seen ? " · last seen " + rowStamp(st.c.seen) : " · last seen " + fmtAge(age) + " ago") +
         (conflict === "different" ? " · working a different fire" : conflict === "unknown" ? " · fire assignment unknown" : "") +
         (speed?.typical ? " · typical speed" : ""),
       lat: place.lat,
@@ -2015,7 +2035,7 @@ function supervisionKindLabel(kind: string): string {
 
 function supervisionUnused(): string[] {
   const lines: string[] = [];
-  for (const st of fleetStates()) {
+  for (const st of matchStates()) {
     const kind = supervisionKind(st.fl);
     if (!kind || kind === "HLCO") continue;
     if (st.fl.leadMatch === false) {
@@ -2090,10 +2110,10 @@ function leadTimeZone(st: FleetState): string | null {
 function leadFixes(): LeadFix[] {
   const out: LeadFix[] = [];
   const selected = selectedPoint();
-  for (const st of fleetStates()) {
+  for (const st of matchStates()) {
     if (kindOf(st.fl) !== "lead") continue;
     const atBase = st.c.code === "base" && st.c.base ? st.c.base : null;
-    const live = st.a && st.a.lat != null && st.a.lon != null && !st.c.lastSeen;
+    const live = st.a && st.a.lat != null && st.a.lon != null;
     const onRamp = !!(atBase || st.c.code === "gndoff" || st.a?.alt === "ground");
     const airborne = !!(live && st.a!.alt !== "ground" && !atBase && st.c.code !== "gndoff");
     let lat: number | null = null;
@@ -2157,10 +2177,10 @@ function leadFixes(): LeadFix[] {
 function leadMatchNotes(): string[] {
   const lines: string[] = [];
   const selected = selectedPoint();
-  for (const st of fleetStates()) {
+  for (const st of matchStates()) {
     if (kindOf(st.fl) !== "lead") continue;
     const atBase = st.c.code === "base" && st.c.base ? st.c.base : null;
-    const live = st.a && st.a.lat != null && st.a.lon != null && !st.c.lastSeen;
+    const live = st.a && st.a.lat != null && st.a.lon != null;
     const onRamp = !!(atBase || st.c.code === "gndoff" || st.a?.alt === "ground");
     const airborne = !!(live && st.a!.alt !== "ground" && !atBase && st.c.code !== "gndoff");
     const lat = atBase ? atBase.la : live ? st.a!.lat : null;
@@ -2237,10 +2257,10 @@ function leadTimingResult(need: LeadNeed, tankerMin: number, ranked: { fix: Lead
 
 function vlatOnSceneLine(): string {
   if (!fire) return "No lead seen on scene";
-  for (const st of fleetStates()) {
+  for (const st of matchStates()) {
     if (kindOf(st.fl) !== "lead" || st.fl.leadMatch === false) continue;
     if (!st.a || st.a.lat == null || st.a.lon == null) continue;
-    const airborne = st.a.alt !== "ground" && st.c.code !== "base" && st.c.code !== "gndoff";
+    const airborne = !st.c.lastSeen && st.a.alt !== "ground" && st.c.code !== "base" && st.c.code !== "gndoff";
     if (leadOnSceneNow({ lat: st.a.lat, lon: st.a.lon, airborne, ageSec: st.a.age }, fire[0], fire[1], acStale)) {
       return "A lead appears to be on scene now";
     }
@@ -2450,12 +2470,12 @@ function renderFleet() {
     }
     const a = s.a;
     let det = "";
-    if (a && a.lat != null && a.lon != null) {
+    const seenCard = s.c.lastSeen && a && a.lat != null && a.lon != null ? lastSeenCard(s.c.code === "base", a.lat, a.lon) : null;
+    if (seenCard) det = seenCard.detail;
+    else if (a && a.lat != null && a.lon != null) {
       const alt = a.alt === "ground" ? "GND" : a.alt != null ? Math.round(a.alt).toLocaleString() + " ft" : "—";
       const gs = typeof a.gs === "number" ? Math.round(a.gs) + " kt" : "—";
-      det = s.c.lastSeen
-        ? `${a.lat.toFixed(3)}, ${a.lon.toFixed(3)} · ${esc(s.c.label)}`
-        : `${a.lat.toFixed(3)}, ${a.lon.toFixed(3)} · ${alt} · ${gs} · pos ${fmtAge(a.age)} ago`;
+      det = `${a.lat.toFixed(3)}, ${a.lon.toFixed(3)} · ${alt} · ${gs} · pos ${fmtAge(a.age)} ago`;
       if (s.c.code === "fire") {
         det += ` · ${s.c.d!.toFixed(1)} NM from incident`;
         if (s.c.fire && s.c.fire.irwin) det += ` · IRWIN ${esc(shortIrwin(s.c.fire.irwin))}`;
@@ -2481,7 +2501,7 @@ function renderFleet() {
         <button class="histbtn" data-hh="${s.fl.h || ""}" data-id="${esc(s.fl.id)}">HIST</button>
         <button class="watchbtn${watching ? " on" : ""}" data-watchrow="${esc(s.fl.id)}" title="Add to custom watchlist">${watching ? "WATCHING" : "WATCH"}</button></div>
       <div class="amain">
-        <div class="aline1"><span class="st ${s.c.code}">${s.c.code === "fire" ? "ON FIRE TRAFFIC" : s.c.code === "base" ? "AT BASE" : s.c.code === "air" ? "AIRBORNE" : s.c.code === "gndoff" ? "GND OFF-BASE" : s.c.code === "lastseen" ? "LAST SEEN" : "NO SIGNAL"}</span>${s.c.lastSeen ? '<span class="st nosig">LAST SEEN</span>' : ""}
+        <div class="aline1">${seenCard ? seenCard.chips : `<span class="st ${s.c.code}">${s.c.code === "fire" ? "ON FIRE TRAFFIC" : s.c.code === "base" ? "AT BASE" : s.c.code === "air" ? "AIRBORNE" : s.c.code === "gndoff" ? "GND OFF-BASE" : "NO SIGNAL"}</span>`}
         ${kindChip(s.fl)}${tankerMapTag(s.fl, s.a)}<span class="where">${esc(s.c.label)}</span></div>
         <div class="adet">${det}</div>
         <div class="aop">${s.fl.r ? esc(s.fl.r) + " · " : ""}${esc(s.fl.t)} · ${esc(s.fl.o)}</div>
@@ -2521,31 +2541,20 @@ function renderFleet() {
   drawMap(null);
 }
 
-function tacWhere(st: FleetState): { where: string; atBase: string | null; area: string | null; near: string | null; quiet: boolean; seen: string | null } {
+function tacWhere(st: FleetState): TacPlace {
   const c = st.c;
-  const held = c.lastSeen ? lastSeenFor(st.fl) : null;
-  if (held && held.status === "not seen in 30 days") {
-    const stamp = held.t && held.zone ? lastSeenStamp(held.t, held.zone) : "";
-    return { where: stamp ? `Not seen in 30 days · last seen ${stamp}` : "Not seen in 30 days", atBase: null, area: null, near: held.code, quiet: true, seen: stamp || null };
-  }
-  if (c.code === "base" && c.base) {
-    const stamp = c.lastSeen && c.seenAt && st.a && st.a.lat != null ? lastSeenStamp(c.seenAt, zone(st.a.lat, st.a.lon as number)) : null;
-    const where = stamp ? `${c.label}` : c.label;
-    return { where, atBase: c.base.c, area: c.base.g, near: c.base.c, quiet: false, seen: stamp };
-  }
+  if (c.seen) return tacLastSeenPlace(c.seen, c.code === "base" && c.base ? c.base : null, c.nb?.item ?? null);
+  if (c.code === "base" && c.base) return { where: c.label, atBase: c.base.c, area: c.base.g, near: c.base.c };
   if (st.a && st.a.lat != null && st.a.lon != null) {
     const nb = c.nb ?? nearest(st.a.lat, st.a.lon, B, (b) => b.la, (b) => b.lo);
     let where = c.label;
-    if (!c.lastSeen && (c.code === "air" || c.code === "gndoff") && nb) where = `${c.label} · nearest ${nb.item.c} ${Math.round(nb.d)} NM`;
-    if (c.lastSeen && held?.place === "parked" && held.code && !held.base) where = `${st.fl.id} · ${held.code}`;
-    if (c.lastSeen && held?.place === "parked off airport") where = `on the ground near ${held.code || nb?.item.c || "the last point"}`;
-    if (c.lastSeen && held?.place === "lost in the air") where = `last seen in the air near ${held.code || nb?.item.c || "the last point"}`;
-    const stamp = c.lastSeen && c.seenAt ? lastSeenStamp(c.seenAt, zone(st.a.lat, st.a.lon as number)) : null;
+    if ((c.code === "air" || c.code === "gndoff") && nb) where = `${c.label} · nearest ${nb.item.c} ${Math.round(nb.d)} NM`;
     const field = c.code === "gndoff" ? airportAt(st.a.lat, st.a.lon, AT_BASE_NM) : null;
-    return { where: stamp ? `${where} · last seen ${stamp}` : where, atBase: null, area: nb?.item.g ?? null, near: held?.code ?? field ?? nb?.item.c ?? null, quiet: false, seen: stamp };
+    return { where, atBase: null, area: nb?.item.g ?? null, near: field ?? nb?.item.c ?? null };
   }
   const recorded = lastSeenFor(st.fl);
-  return { where: recorded?.status === "never recorded" ? "Never recorded" : c.label, atBase: null, area: null, near: null, quiet: recorded?.status === "never recorded", seen: null };
+  if (recorded?.status === "never recorded") return tacLastSeenPlace(recorded, null, null);
+  return { where: c.label, atBase: null, area: null, near: null };
 }
 
 function shipDuty(fl: Tail, a: AcRec | null): { daysOff: boolean; duty: string } {
@@ -2581,14 +2590,9 @@ function tacRows(): { bases: TacBaseRow[]; ships: TacShip[] } {
       type: st.fl.t,
       daysOff: duty.daysOff,
       duty: duty.duty,
-      where: place.where,
-      atBase: place.atBase,
-      near: place.near,
-      area: place.area,
+      ...place,
       kind: st.c.code === "lastseen" ? "nosig" : st.c.code,
       fleet: kindOf(st.fl),
-      quiet: place.quiet,
-      seen: place.seen,
       live: !st.c.lastSeen && !!st.a && st.a.lat != null && st.c.code !== "nosig",
     };
   });
@@ -2603,12 +2607,8 @@ function statusBits(status: TacBaseRow["status"]): { text: string; cls: string }
 }
 
 function tacShipLine(s: TacShip, airport: boolean): string {
-  const dutyCls = s.daysOff ? "off" : s.duty === "Off MAP" ? "shut" : "";
-  const extra = airport ? `<span class="mono">${s.near ? esc(s.near) : "—"}</span>` : `<span class="${dutyCls}">${esc(s.duty)}</span>`;
-  const seen = s.seen && !s.where.includes("last seen") ? `<span class="muted">last seen ${esc(s.seen)}${s.where.includes("landing not seen") ? " · landing not seen" : ""}</span>` : "";
-  const place = airport && s.where ? `<span>${esc(s.where)}</span>` : "";
   const fl = F.find((f) => f.id === s.id);
-  return `<li><span class="mono">${esc(s.id)}</span>${extra}${place}${seen}${fl ? leadFlagHTML(fl) : ""}</li>`;
+  return tacShipHTML(s, airport, fl ? leadFlagHTML(fl) : "");
 }
 
 function renderTac() {
@@ -2617,9 +2617,7 @@ function renderTac() {
   const asOf = lastUpdate ? new Date(lastUpdate).toLocaleTimeString() : null;
   $("stat").innerHTML = "";
   $("list").innerHTML = "";
-  const liveNow = rows.ships.filter((s) => s.live).length;
-  const lastSeenNow = rows.ships.filter((s) => s.seen && !s.quiet).length;
-  $("tacStat").innerHTML = `<b>${built.openCount}</b> open · <b>${built.closedCount}</b> closed · <b>${built.notLoadedCount}</b> not loaded · <b>${built.unmarkedCount}</b> no MAP · <b>${built.daysOffCount}</b> day off · <b>${built.shipCount}</b> aircraft · <b>${liveNow}</b> live now · <b>${lastSeenNow}</b> last seen${asOf ? " · positions " + esc(asOf) : " · no ADS-B snapshot yet"}`;
+  $("tacStat").innerHTML = `<b>${built.openCount}</b> open · <b>${built.closedCount}</b> closed · <b>${built.notLoadedCount}</b> not loaded · <b>${built.unmarkedCount}</b> no MAP · <b>${built.daysOffCount}</b> day off · <b>${built.shipCount}</b> aircraft · <b>${built.liveCount}</b> live now · <b>${built.lastSeenCount}</b> last seen${asOf ? " · positions " + esc(asOf) : " · no ADS-B snapshot yet"}`;
   const regions: string[] = [];
   for (const g of built.groups) {
     const bases = g.bases.map((row) => {
@@ -2639,10 +2637,14 @@ function renderTac() {
   const unassigned = built.unassigned.length
     ? `<section class="tacreg"><h3 class="tacreghd">Not in a region<span class="cnt">${built.unassigned.length} aircraft</span></h3><div class="tacloose"><ul>${built.unassigned.map((s) => tacShipLine(s, true)).join("")}</ul></div></section>`
     : "";
+  const quietOpen = !!(document.querySelector(".tacquiet") as HTMLDetailsElement | null)?.open;
   const quiet = built.quiet.length
-    ? `<details class="tacquiet"><summary>Not seen in 30 days or never recorded (${built.quiet.length})</summary><ul>${built.quiet.map((s) => `<li><span class="mono">${esc(s.id)}</span><span>${esc(s.where)}</span></li>`).join("")}</ul></details>`
+    ? `<details class="tacquiet"${quietOpen ? " open" : ""}><summary>Not seen in 30 days or never recorded (${built.quiet.length})</summary><ul>${built.quiet.map((s) => `<li><span class="mono tacid">${esc(s.id)}</span><span>${esc(s.where)}</span></li>`).join("")}</ul></details>`
     : "";
+  const scrolled = document.querySelector(".tacrep")?.scrollTop || 0;
   $("tacList").innerHTML = `<div class="tacrep">${regions.join("")}${unassigned}${quiet}</div>`;
+  const rep = document.querySelector(".tacrep");
+  if (rep && scrolled) rep.scrollTop = scrolled;
   const errEl = $("tacErr");
   errEl.innerHTML = lastFeedMsg;
   drawMap(null);
@@ -4720,7 +4722,7 @@ function applyShare(search: string) {
 function startFleetPoll() {
   if (!timer) {
     // Opening Tac still takes one snapshot; later ticks stay frozen in fleetTick.
-    refresh();
+    refresh(false);
     timer = setInterval(fleetTick, fleetPollMs);
   } else if (mode !== "editor" && mode !== "tac") {
     refresh();
@@ -5672,14 +5674,16 @@ function bind() {
 
 export async function boot() {
   runSelfTest();
+  const seenReady = lastSeenLoader.firstLoad();
   await loadSharedRoster();
   applyShare(location.search);
   bind();
   setModeUI();
   if (askEditor) showEditorGate();
   initMap();
-  await loadLastSeen();
+  await seenReady;
   render();
+  lastSeenLoader.start();
   startLastSeenPoll();
   window.setInterval(() => void loadSharedRoster(true), 30000);
   document.addEventListener("visibilitychange", () => {

@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { startTestServer } from "./test-server.mjs";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -54,8 +54,8 @@ describe("leg track api", () => {
   }
 
   async function boot(dataDir, terrainUrl) {
-    const port = 47000 + Math.floor(Math.random() * 1000);
-    child = spawn(process.execPath, ["server/index.mjs"], {
+    let port;
+    ({ child, port } = await startTestServer({
       cwd: ROOT,
       env: {
         ...process.env,
@@ -63,11 +63,9 @@ describe("leg track api", () => {
         ATV_RECORDER: "0",
         ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
         ATV_TERRAIN_URL: terrainUrl,
-        PORT: String(port),
         ATV_DATA_DIR: dataDir,
       },
-      stdio: "ignore",
-    });
+    }));
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline) {
       try {

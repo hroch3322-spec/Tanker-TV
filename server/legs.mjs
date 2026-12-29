@@ -20,7 +20,7 @@ const NIC_M = [37040, 37040, 14816, 7408, 3704, 1852, 1111.2, 370.4, 185.2, 75, 
 function rad(d) {
   return (d * Math.PI) / 180;
 }
-function distNM(a1, o1, a2, o2) {
+export function distNM(a1, o1, a2, o2) {
   const p1 = rad(a1);
   const p2 = rad(a2);
   const h = Math.sin(rad(a2 - a1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(rad(o2 - o1) / 2) ** 2;
@@ -29,9 +29,11 @@ function distNM(a1, o1, a2, o2) {
 function distFt(a, b, feetPerNm) {
   return distNM(a.lat, a.lon, b.lat, b.lon) * feetPerNm;
 }
-function nearest(lat, lon, rows) {
+export function nearest(lat, lon, rows) {
   let best = null;
   for (const row of rows) {
+    // One degree of latitude is about 60 NM, so far rows cannot win.
+    if (best && Math.abs(row.la - lat) * 59 > best.d) continue;
     const d = distNM(lat, lon, row.la, row.lo);
     if (!best || d < best.d) best = { item: row, d };
   }
@@ -76,8 +78,11 @@ function placeName(point, settings) {
   if (airport) return "near " + airport.item.c;
   return "near " + point.lat.toFixed(2) + ", " + point.lon.toFixed(2);
 }
-function fieldOf(point, settings) {
-  const base = nearest(point.lat, point.lon, BASES);
+export function nearestAirport(lat, lon) {
+  return nearest(lat, lon, AIRPORTS);
+}
+export function fieldOf(point, settings, bases = BASES) {
+  const base = nearest(point.lat, point.lon, bases);
   if (base && base.d <= settings.parkNearNm) return { kind: "base", code: base.item.c, base: base.item, d: base.d };
   const airport = nearest(point.lat, point.lon, AIRPORTS);
   if (airport && airport.d <= settings.parkNearNm) return { kind: "airport", code: airport.item.c, d: airport.d };
@@ -107,11 +112,15 @@ function whenClock(ms, zone, dated) {
   return date + " " + clock;
 }
 
-export function groundFlags(points, settings) {
+export function slowSpeed(point, settings) {
+  return typeof point.gs === "number" && point.gs < settings.parkMaxKt;
+}
+
+export function groundFlags(points, settings, bases = BASES) {
   const ground = points.map((p) => p.alt_baro === "ground");
   let i = 0;
   while (i < points.length) {
-    const slow = (p) => typeof p.gs === "number" && p.gs < settings.parkMaxKt && fieldOf(p, settings);
+    const slow = (p) => slowSpeed(p, settings) && fieldOf(p, settings, bases);
     if (!slow(points[i])) {
       i += 1;
       continue;

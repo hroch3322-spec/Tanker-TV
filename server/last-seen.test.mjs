@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { PNG } from "pngjs";
+import { savedElevations, worldPixel } from "./terrain.mjs";
+import { groundFlags } from "./legs.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyLastPoint, lastSeenRows, newerPoint } from "./last-seen.mjs";
-import { createRecorder } from "./recorder.mjs";
+import { createRecorder, encodePoint, loadRecorderSettings, pacificDay } from "./recorder.mjs";
 import bases from "../src/data/bases.json" with { type: "json" };
 
 const settings = { parkNearNm: 1.6, unseenLandNearNm: 5, unseenLandAboveFt: 2500 };
@@ -110,5 +113,90 @@ describe("last seen classification", () => {
     expect(row.status).toBe("parked");
     expect(row.code).toBe("COS");
     expect(row.base).toBe(true);
+  });
+});
+
+const rules = loadRecorderSettings();
+const rdm = bases.find((base) => base.c === "RDM");
+const HMT = { la: 33.734, lo: -117.023 };
+
+function sit(recorder, clock, field, alt, minutes) {
+  for (let m = 0; m <= minutes; m++) {
+    clock.t = now + m * 60000;
+    recorder.recordAircraft({ ok: true, stale: false, now: clock.t, ac: [{ hex: "a54127", lat: field.la, lon: field.lo, alt_baro: alt, gs: 0, seen_pos: 0 }] });
+  }
+}
+
+function seenBy(recorder, at) {
+  return classifyLastPoint(recorder.lastPoints().get("a54127"), bases, rules, at, { run: recorder.slowRuns().get("a54127") });
+}
+
+describe("slow aircraft that never report ground", () => {
+  for (const [code, field, alt, isBase] of [["HMT", HMT, 1510, false], ["RDM", rdm, 3078, true]]) {
+    it(`is parked at ${code} after sitting 10 minutes at gs 0 and ${alt} ft, also after a restart`, () => {
+      const dataDir = mkdtempSync(join(tmpdir(), "atv-seen-slow-"));
+      const clock = { t: now };
+      const make = () => {
+        const recorder = createRecorder({ dataDir, settings: rules, nowMs: () => clock.t, rosterHexes: ["a54127"] });
+        recorder.openStorage();
+        return recorder;
+      };
+      const recorder = make();
+      sit(recorder, clock, field, alt, 1);
+      expect(seenBy(recorder, clock.t).status).not.toBe("parked");
+      sit(recorder, clock, field, alt, 10);
+      const history = recorder.readHistory("a54127");
+      expect(groundFlags(history, rules).at(-1)).toBe(true);
+      expect(seenBy(recorder, clock.t)).toMatchObject({ status: "parked", code, base: isBase });
+      expect(seenBy(make(), clock.t)).toMatchObject({ status: "parked", code, base: isBase });
+      recorder.stop();
+      expect(seenBy(make(), clock.t)).toMatchObject({ status: "parked", code, base: isBase });
+    });
+  }
+
+  it("reads the stretch from point files written before this rule", () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-seen-files-"));
+    mkdirSync(join(dataDir, "points", "a54127"), { recursive: true });
+    const lines = [0, 5, 10].map((m) => encodePoint({ hex: "a54127", t: now + m * 60000, lat: HMT.la, lon: HMT.lo, alt_baro: 1510, gs: 0 }));
+    writeFileSync(join(dataDir, "points", "a54127", pacificDay(now) + ".pts"), lines.join("\n") + "\n");
+    const recorder = createRecorder({ dataDir, settings: rules, nowMs: () => now + 3600000, rosterHexes: ["a54127"] });
+    recorder.openStorage();
+    expect(seenBy(recorder, now + 3600000)).toMatchObject({ status: "parked", code: "HMT" });
+  });
+});
+
+function saveTile(dataDir, lat, lon, feet) {
+  const png = new PNG({ width: 256, height: 256 });
+  const encoded = Math.round(feet / 3.280839895) + 32768;
+  for (let i = 0; i < png.data.length; i += 4) {
+    png.data[i] = Math.floor(encoded / 256);
+    png.data[i + 1] = encoded % 256;
+    png.data[i + 3] = 255;
+  }
+  const pixel = worldPixel(lat, lon);
+  const dir = join(dataDir, "terrain", "12", String(Math.floor(pixel.x / 256)));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, Math.floor(pixel.y / 256) + ".png"), PNG.sync.write(png));
+}
+
+describe("likely landed at an airport", () => {
+  // 0.01 degrees of latitude is 0.6 NM.
+  const approach = point({ lat: HMT.la + 0.01, lon: HMT.lo, alt_baro: 2300, gs: 110 });
+
+  it("uses the saved terrain height for HMT", () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-seen-tile-"));
+    saveTile(dataDir, HMT.la, HMT.lo, 1512);
+    const row = classifyLastPoint(approach, bases, rules, now, { elevationAt: savedElevations(dataDir) });
+    expect(row).toMatchObject({ status: "likely landed", code: "HMT", base: false });
+  });
+
+  it("stays lost in the air near HMT with no tile or a broken one", () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-seen-notile-"));
+    expect(classifyLastPoint(approach, bases, rules, now, { elevationAt: savedElevations(dataDir) })).toMatchObject({ status: "lost in the air", code: "HMT" });
+    const pixel = worldPixel(HMT.la, HMT.lo);
+    const dir = join(dataDir, "terrain", "12", String(Math.floor(pixel.x / 256)));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, Math.floor(pixel.y / 256) + ".png"), "broken");
+    expect(classifyLastPoint(approach, bases, rules, now, { elevationAt: savedElevations(dataDir) })).toMatchObject({ status: "lost in the air", code: "HMT" });
   });
 });

@@ -305,3 +305,37 @@ export async function groundElevations(dataDir, points) {
   });
   return { failed: feet.some((value) => value == null), feet };
 }
+
+/**
+ * Heights from tiles already saved on disk. Never downloads. Each answer is
+ * remembered, so a tile is decoded once per place.
+ */
+export function savedElevations(dataDir) {
+  const known = new Map();
+  return function elevationAt(lat, lon) {
+    const key = lat + "," + lon;
+    if (known.has(key)) return known.get(key);
+    try {
+      const pixel = worldPixel(lat, lon);
+      const x = Math.floor(pixel.x / TILE);
+      const y = Math.floor(pixel.y / TILE);
+      const cacheKey = dataDir + ":" + tileKey(x, y);
+      let png = recall(cacheKey);
+      if (!png) {
+        const file = tileFile(dataDir, x, y);
+        if (!existsSync(file)) return null;
+        png = decodeTile(readFileSync(file));
+        remember(cacheKey, png);
+      }
+      const px = Math.min(TILE - 1, Math.floor(pixel.x - x * TILE));
+      const py = Math.min(TILE - 1, Math.floor(pixel.y - y * TILE));
+      const i = (py * TILE + px) * 4;
+      const feet = terrariumMeters(png.data[i], png.data[i + 1], png.data[i + 2]) * M_TO_FT;
+      if (!Number.isFinite(feet)) return null;
+      known.set(key, feet);
+      return feet;
+    } catch {
+      return null;
+    }
+  };
+}
