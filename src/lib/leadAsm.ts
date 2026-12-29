@@ -2,7 +2,7 @@ import type { Tail } from "../types";
 import { kindOf } from "./fleetFilter";
 import { distNM } from "./geo";
 import { cruiseTas, typicalCruiseKt } from "./cruise";
-import { isDayOff, onMap } from "./mapdates";
+import { isDayOff, mapStatus, onMap } from "./mapdates";
 import { fmtAge } from "./parse";
 import { keyFor } from "./silhouettes";
 
@@ -107,6 +107,7 @@ export function leadDuty(
 ): LeadDuty {
   if (!tz) return "unknown";
   if (fl.mp == null) return "unknown";
+  if (mapStatus(fl, when, tz) === "missing") return "unknown";
   if (!fl.staff7 && fl.do == null) return "unknown";
   if (isDayOff(fl, when, tz)) return "off";
   if (onMap(fl, when, tz) === false) return "off";

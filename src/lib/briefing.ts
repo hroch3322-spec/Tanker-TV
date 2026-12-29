@@ -1,6 +1,7 @@
 import type { FleetFilter, RankedBase } from "../types";
 import { parseFilter, parseIds } from "./fleetFilter";
-import { mapClosedNote, mapDatesLabel } from "./mapdates";
+import { mapClosedNote, mapDatesLabel, mapStatus } from "./mapdates";
+import { tzFor } from "./tz";
 import { isGacc } from "./tac";
 
 export type ShareMode = "finder" | "fleet" | "tac" | "editor";
@@ -36,17 +37,20 @@ export function rankingBriefing(opts: {
   const n = Math.min(10, opts.results.length);
   for (let i = 0; i < n; i++) {
     const r = opts.results[i];
+    const when = opts.generatedAt || new Date();
+    const tz = tzFor(r.b.la, r.b.lo, r.b.c);
+    const status = mapStatus(r.b, when, tz);
     const tags = [
       r.b.v ? "VLAT" : "LAT",
       r.b.hl ? "hot-load" : "",
       r.b.fl ? "fuel+load" : "",
       r.b.m ? "MAFFS" : "",
-      mapClosedNote(r.b, opts.generatedAt) ? "CLOSED" : "",
+      status === "missing" ? mapClosedNote(r.b, when, tz) || "" : mapClosedNote(r.b, when, tz) ? "CLOSED" : "",
       r.b.g,
     ]
       .filter(Boolean)
       .join(" ");
-    const map = mapDatesLabel(r.b);
+    const map = mapDatesLabel(r.b, when, tz);
     lines.push(
       `${String(i + 1).padStart(2, " ")}. ${r.b.c.padEnd(4, " ")} ${r.b.n}  ${String(Math.round(r.d)).padStart(4, " ")} NM  ${String(Math.round(r.br)).padStart(3, "0")}°T  ${tags}${map ? `  MAP ${map}` : ""}`,
     );

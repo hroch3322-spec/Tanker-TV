@@ -61,13 +61,13 @@ describe("data integrity", () => {
     const fhu = B.find((b) => b.c === "FHU")!;
     const ptv = B.find((b) => b.c === "PTV")!;
     const sep20 = new Date("2026-09-20T18:00:00Z");
-    expect(mapDatesLabel(cos)).toBe("Jan 12 – Oct 15, 2026");
+    expect(mapDatesLabel(cos, sep20, "America/Denver")).toBe("Jan 12 – Oct 15, 2026");
     expect(onMap(cos, sep20, "America/Denver")).toBe(true);
     expect(mapClosedNote(cos, sep20, "America/Denver")).toBeNull();
     expect(onMap(fhu, sep20, "America/Phoenix")).toBe(false);
     expect(mapClosedNote(fhu, sep20, "America/Phoenix")).toMatch(/MAP ended Jul 21, 2026/);
     expect(onMap(ptv, sep20, "America/Los_Angeles")).toBe(true);
-    expect(mapDatesLabel(ptv)).toBe("Jan 1 – Dec 31, 2026");
+    expect(mapDatesLabel(ptv, sep20, "America/Los_Angeles")).toBe("Jan 1 – Dec 31, 2026");
     const mcc = B.find((b) => b.c === "MCC")!;
     expect(mcc.n).toBe("McClellan");
     expect(mcc.mp).toBeUndefined();
@@ -87,8 +87,8 @@ describe("data integrity", () => {
     const s261 = F.find((f) => f.id === "S-261")!;
     const sep20 = new Date("2026-09-20T18:00:00Z");
     const jan10 = new Date("2026-01-10T18:00:00Z");
-    expect(mapDatesLabel(t102)).toBe("Jan 19 – Oct 18, 2026");
-    expect(daysOffLabel(t102)).toBe("Wednesday");
+    expect(mapDatesLabel(t102, sep20, "America/Chicago")).toBe("Jan 19 – Oct 18, 2026");
+    expect(daysOffLabel(t102, sep20, "America/Chicago")).toBe("Wednesday");
     expect(weekdaysIn(t102.do ?? [])).toEqual([3]);
     expect(daysOffFromWeekdays([3], [["2026-01-07", "2026-01-20"]])).toEqual(["2026-01-07", "2026-01-14"]);
     expect(daysOffFromWeekdays([], [["2026-01-07", "2026-01-20"]])).toEqual([]);
@@ -98,15 +98,15 @@ describe("data integrity", () => {
     expect(tankerMapNote(t102, jan10, "America/Chicago")).toMatch(/MAP starts Jan 19, 2026/);
     expect(isDayOff(t103, sep20, "America/Denver")).toBe(true);
     expect(tankerMapNote(t103, sep20, "America/Denver")).toBe("Day off today.");
-    expect(mapDatesLabel(t133)).toBe("Apr 24 – Oct 12, 2026");
-    expect(daysOffLabel(t133)).toBe("Friday");
-    expect(daysOffLabel(t138)).toBe("no days off listed");
-    expect(daysOffLabel(t01)).toBe("Tuesday, Monday");
+    expect(mapDatesLabel(t133, sep20, "America/Denver")).toBe("Apr 24 – Oct 12, 2026");
+    expect(daysOffLabel(t133, sep20, "America/Denver")).toBe("Friday");
+    expect(daysOffLabel(t138, sep20, "America/Denver")).toBe("no days off listed");
+    expect(daysOffLabel(t01, sep20, "America/Denver")).toBe("Tuesday, Monday");
     expect(t03.mp).toBeUndefined();
-    expect(mapDatesLabel(t03)).toBeNull();
-    expect(mapDatesLabel(s261)).toBe("Feb 20 – Dec 13, 2026");
-    expect(daysOffLabel(s261)).toBe("no days off listed");
-    expect(daysOffLabel({ do: ["2026-04-28", "2026-05-11", "2026-05-18", "2026-05-25", "2026-06-01"] })).toBe(
+    expect(mapDatesLabel(t03, sep20, "America/Denver")).toBeNull();
+    expect(mapDatesLabel(s261, sep20, "America/Los_Angeles")).toBe("Feb 20 – Dec 13, 2026");
+    expect(daysOffLabel(s261, sep20, "America/Los_Angeles")).toBe("no days off listed");
+    expect(daysOffLabel({ do: ["2026-04-28", "2026-05-11", "2026-05-18", "2026-05-25", "2026-06-01"] }, sep20, "America/Denver")).toBe(
       "Tuesday, Monday",
     );
     const withMap = F.filter((f) => f.mp);

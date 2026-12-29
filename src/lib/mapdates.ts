@@ -1,11 +1,13 @@
 export type MapRange = [string, string];
 
-/** Base or tail calendar from the 2026 Fixed Wing Daily Report. */
+/** Base or tail calendar from the Fixed Wing Daily Report. */
 export type MapCal = {
   mp?: MapRange[];
   do?: string[];
   staff7?: boolean;
 };
+
+export type MapStatus = "open" | "closed" | "missing" | "none";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -23,9 +25,9 @@ export function weekdaysIn(dates: string[]): number[] {
   return [...set].sort((a, b) => a - b);
 }
 
-/** Every selected weekday inside the MAP windows. No windows means the 2026 calendar year. */
-export function daysOffFromWeekdays(weekdays: number[], ranges: MapRange[]): string[] {
-  const windows = ranges.length ? ranges : [["2026-01-01", "2026-12-31"] as MapRange];
+/** Every selected weekday inside the MAP windows. No windows means this calendar year. */
+export function daysOffFromWeekdays(weekdays: number[], ranges: MapRange[], year = new Date().getFullYear()): string[] {
+  const windows = ranges.length ? ranges : [[`${year}-01-01`, `${year}-12-31`] as MapRange];
   const want = new Set(weekdays);
   const out: string[] = [];
   for (const [a, b] of windows) {
@@ -51,6 +53,10 @@ export function ymdInZone(when: Date, tz?: string): string {
   return when.toLocaleDateString("en-CA", tz ? { timeZone: tz } : undefined);
 }
 
+export function yearInZone(when: Date = new Date(), tz?: string): string {
+  return ymdInZone(when, tz).slice(0, 4);
+}
+
 export function fmtMapDay(iso: string, withYear = false): string {
   const p = ymdParts(iso);
   if (!p) return iso;
@@ -64,23 +70,47 @@ function weekdayName(iso: string): string {
   return WEEKDAYS[new Date(Date.UTC(p.y, p.m - 1, p.d, 12)).getUTCDay()];
 }
 
+function overlapsYear(range: MapRange, year: string): boolean {
+  return range[0].slice(0, 4) <= year && range[1].slice(0, 4) >= year;
+}
+
+export function datesNotLoaded(when: Date = new Date(), tz?: string): string {
+  return `${yearInZone(when, tz)} dates not loaded`;
+}
+
+export function daysOffNotLoaded(when: Date = new Date(), tz?: string): string {
+  return `${yearInZone(when, tz)} days off not loaded`;
+}
+
+/** Open, closed, missing this year's dates, or no dates were ever entered. */
+export function mapStatus(h: MapCal, when: Date = new Date(), tz?: string): MapStatus {
+  if (h.mp == null) return "none";
+  const day = ymdInZone(when, tz);
+  const year = day.slice(0, 4);
+  if (h.mp.some(([a, c]) => day >= a && day <= c)) return "open";
+  if (h.mp.some(([a]) => a.slice(0, 4) === year)) return "closed";
+  return "missing";
+}
+
 export function mapWindow(h: MapCal): { open: string; close: string } | null {
   if (!h.mp || !h.mp.length) return null;
   return { open: h.mp[0][0], close: h.mp[h.mp.length - 1][1] };
 }
 
 export function onMap(h: MapCal, when: Date = new Date(), tz?: string): boolean | null {
-  if (h.mp == null) return null;
-  if (!h.mp.length) return false;
-  const day = ymdInZone(when, tz);
-  return h.mp.some(([a, c]) => day >= a && day <= c);
+  const status = mapStatus(h, when, tz);
+  if (status === "open") return true;
+  if (status === "closed") return false;
+  return null;
 }
 
 export const HOUSE_OPEN = "#2E7D4F";
 export const HOUSE_CLOSED = "#C4281C";
+export const HOUSE_MISSING = "#8A8478";
 
-/** Green when today is inside the MAP window. Red when it is closed or has no MAP. */
-export function baseHouseColor(open: boolean | null): string {
+/** Green when open, red when closed, gray when this year's dates are not loaded. */
+export function baseHouseColor(open: boolean | null, missing = false): string {
+  if (missing) return HOUSE_MISSING;
   return open === true ? HOUSE_OPEN : HOUSE_CLOSED;
 }
 
@@ -89,51 +119,91 @@ export function isDayOff(h: MapCal, when: Date = new Date(), tz?: string): boole
   return h.do.includes(ymdInZone(when, tz));
 }
 
-export function mapDatesLabel(h: MapCal): string | null {
-  if (h.mp && !h.mp.length) return "no MAP days listed";
-  const w = mapWindow(h);
-  if (!w) return null;
-  const sameYear = w.open.slice(0, 4) === w.close.slice(0, 4);
-  const open = fmtMapDay(w.open, !sameYear);
-  const close = fmtMapDay(w.close, true);
-  if (w.open === w.close) return open;
-  return `${open} – ${close}`;
+function rangeLabel(ranges: MapRange[]): string {
+  const open = ranges[0][0];
+  const close = ranges[ranges.length - 1][1];
+  const sameYear = open.slice(0, 4) === close.slice(0, 4);
+  const start = fmtMapDay(open, !sameYear);
+  const end = fmtMapDay(close, true);
+  if (open === close && ranges.length === 1) return start;
+  return `${start} – ${end}`;
+}
+
+function windowsToShow(h: MapCal, when: Date, tz?: string): MapRange[] {
+  const mp = h.mp || [];
+  const day = ymdInZone(when, tz);
+  const year = day.slice(0, 4);
+  const next = String(Number(year) + 1);
+  const thisYear = mp.filter((range) => overlapsYear(range, year));
+  const nextYear = mp.filter((range) => overlapsYear(range, next));
+  const yearOver = thisYear.length > 0 && thisYear.every((range) => day > range[1]);
+  if (thisYear.length && !yearOver && mapStatus(h, when, tz) !== "missing") return thisYear;
+  if (nextYear.length) return nextYear;
+  return thisYear;
+}
+
+export function mapDatesLabel(h: MapCal, when: Date = new Date(), tz?: string): string | null {
+  if (h.mp == null) return null;
+  if (mapStatus(h, when, tz) === "missing") return datesNotLoaded(when, tz);
+  const shown = windowsToShow(h, when, tz);
+  if (!shown.length) return datesNotLoaded(when, tz);
+  const years = new Set(shown.flatMap((range) => [range[0].slice(0, 4), range[1].slice(0, 4)]));
+  if (years.size === 1) return rangeLabel(shown);
+  return shown.map((range) => rangeLabel([range])).join("; ");
 }
 
 /** Board label. Empty dates are not 7 day staffing unless that choice was saved. */
-export function daysOffLabel(h: MapCal): string | null {
+export function daysOffLabel(h: MapCal, when: Date = new Date(), tz?: string): string | null {
   if (h.staff7) return "7 day staffing";
   if (h.do == null) return "Days off not entered";
   if (!h.do.length) return "no days off listed";
+  const year = yearInZone(when, tz);
+  const days = h.do.filter((day) => day.slice(0, 4) === year);
+  if (!days.length) return daysOffNotLoaded(when, tz);
   const seen: string[] = [];
-  for (const d of [...h.do].sort()) {
+  for (const d of [...days].sort()) {
     const wd = weekdayName(d);
     if (wd && !seen.includes(wd)) seen.push(wd);
   }
   return seen.length ? seen.join(", ") : "Days off not entered";
 }
 
+function nextWindow(h: MapCal, day: string): MapRange | null {
+  const upcoming = (h.mp || []).filter((range) => range[0] > day).sort((a, b) => a[0].localeCompare(b[0]));
+  return upcoming[0] || null;
+}
+
 export function mapClosedNote(h: MapCal, when: Date = new Date(), tz?: string): string | null {
-  const open = onMap(h, when, tz);
-  if (open !== false) return null;
-  if (h.mp && !h.mp.length) return "Closed — no MAP days on the 2026 daily report.";
-  const w = mapWindow(h);
-  if (!w) return null;
+  const status = mapStatus(h, when, tz);
+  if (status === "missing") return datesNotLoaded(when, tz);
+  if (status !== "closed") return null;
   const day = ymdInZone(when, tz);
-  if (day < w.open) return `Closed — MAP starts ${fmtMapDay(w.open, true)}.`;
+  const next = nextWindow(h, day);
+  if (next) return `Closed. MAP starts ${fmtMapDay(next[0], true)}.`;
+  const shown = windowsToShow(h, when, tz);
+  if (!shown.length) return "Closed.";
+  const w = { open: shown[0][0], close: shown[shown.length - 1][1] };
+  if (day < w.open) return `Closed. MAP starts ${fmtMapDay(w.open, true)}.`;
   if (day > w.close) return `Closed — MAP ended ${fmtMapDay(w.close, true)}.`;
-  return `Closed — off MAP today. 2026 MAP ${fmtMapDay(w.open)} – ${fmtMapDay(w.close, true)} (gaps in the daily report).`;
+  return `Closed — off MAP today. MAP ${fmtMapDay(w.open)} – ${fmtMapDay(w.close, true)} (gaps in the daily report).`;
 }
 
 export function tankerMapNote(h: MapCal, when: Date = new Date(), tz?: string): string | null {
   if (isDayOff(h, when, tz)) return "Day off today.";
-  const open = onMap(h, when, tz);
-  if (open !== false) return null;
-  if (h.mp && !h.mp.length) return "Off MAP — no MAP days on the 2026 daily report.";
-  const w = mapWindow(h);
-  if (!w) return null;
+  const status = mapStatus(h, when, tz);
+  if (status === "missing") return datesNotLoaded(when, tz);
+  if (status !== "closed") return null;
   const day = ymdInZone(when, tz);
+  const next = nextWindow(h, day);
+  if (next) return `Off MAP. MAP starts ${fmtMapDay(next[0], true)}.`;
+  const shown = windowsToShow(h, when, tz);
+  if (!shown.length) return "Off MAP.";
+  const w = { open: shown[0][0], close: shown[shown.length - 1][1] };
   if (day < w.open) return `Off MAP — MAP starts ${fmtMapDay(w.open, true)}.`;
   if (day > w.close) return `Off MAP — MAP ended ${fmtMapDay(w.close, true)}.`;
-  return `Off MAP today. 2026 MAP ${fmtMapDay(w.open)} – ${fmtMapDay(w.close, true)}.`;
+  return `Off MAP today. MAP ${fmtMapDay(w.open)} – ${fmtMapDay(w.close, true)}.`;
+}
+
+export function missingThisYear(h: MapCal, when: Date = new Date(), tz?: string): boolean {
+  return mapStatus(h, when, tz) === "missing";
 }
