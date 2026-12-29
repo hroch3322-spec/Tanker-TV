@@ -1,3 +1,5 @@
+import { contractSpan, STATES, type StateContract } from "./roster-rules.mjs";
+
 export type MapRange = [string, string];
 
 /** Base or tail calendar from the Fixed Wing Daily Report. */
@@ -10,6 +12,8 @@ export type MapCal = {
   wkAdd?: string[];
   wkSkip?: string[];
   staff7?: boolean;
+  /** State contracts. Aircraft only. */
+  sc?: StateContract[];
 };
 
 export type MapStatus = "open" | "closed" | "missing" | "none";
@@ -165,6 +169,7 @@ export function isDayOff(h: MapCal, when: Date = new Date(), tz?: string): boole
     const row = weekRowOn(h.wk, day);
     const weekdayHit = !!row?.days.includes(weekdayOf(day));
     if (!added && !weekdayHit) return false;
+    if (h.sc?.length) return insideMap(h, day) || h.sc.some((c) => day >= c.from && day <= c.to);
     if (h.mp == null) return true;
     if (mapStatus(h, when, tz) === "missing") return false;
     if (!h.mp.length) return false;
@@ -181,15 +186,16 @@ export function weekdayWords(days: number[]): string {
 
 /** First days of MAP windows that are also weekday days off. */
 export function mapFirstDayNotes(h: MapCal): { day: string; text: string }[] {
-  if (h.staff7 || !h.wk || !h.mp?.length) return [];
+  if (h.staff7 || !h.wk || (!h.mp?.length && !h.sc?.length)) return [];
   const notes: { day: string; text: string }[] = [];
-  for (const [start] of h.mp) {
+  const starts: [string, string][] = [...(h.mp || []).map(([s]): [string, string] => [s, "MAP"]), ...(h.sc || []).map((c): [string, string] => [c.from, `${c.st} contract`])];
+  for (const [start, what] of starts) {
     if (!ymdParts(start) || h.wkSkip?.includes(start)) continue;
     const row = weekRowOn(h.wk, start);
     const weekdayHit = !!row?.days.includes(weekdayOf(start));
     const added = !!h.wkAdd?.includes(start);
     if (!weekdayHit && !added) continue;
-    notes.push({ day: start, text: `${DOW_SHORT[weekdayOf(start)]}, ${fmtMapDay(start)} is the first day of the MAP and a day off.` });
+    notes.push({ day: start, text: `${DOW_SHORT[weekdayOf(start)]}, ${fmtMapDay(start)} is the first day of the ${what} and a day off.` });
   }
   return notes;
 }
@@ -205,6 +211,12 @@ function everyWeekdayWords(days: number[]): string {
   return words ? words.split(", ").join(" and ") : "";
 }
 
+/** Federal windows plus state contracts, for days-off labels. */
+function withContracts(h: MapCal): MapCal {
+  return h.sc?.length ? { ...h, mp: [...(h.mp || []), ...h.sc.map((c): MapRange => [c.from, c.to])] } : h;
+}
+const whileOn = (h: MapCal) => (h.sc?.length ? "while on MAP or contract" : "while on MAP");
+
 function labelDay(h: MapCal, when: Date, tz?: string): string {
   const today = ymdInZone(when, tz);
   if (!h.mp?.length) return today;
@@ -219,13 +231,14 @@ function changeInsideMap(h: MapCal, day: string): boolean {
 }
 
 /** Row in effect on the label day, plus the next change that falls inside the MAP. */
-export function weekdayOffLabel(h: MapCal, when: Date = new Date(), tz?: string): string | null {
+export function weekdayOffLabel(cal: MapCal, when: Date = new Date(), tz?: string): string | null {
+  const h = withContracts(cal);
   if (h.staff7) return "7 day staffing";
   if (!h.wk?.length) return null;
   const day = labelDay(h, when, tz);
   const row = weekRowOn(h.wk, day) || h.wk[0];
   const every = everyWeekdayWords(row?.days || []);
-  let text = !every ? "no days off listed" : h.mp == null ? `Off every ${every}` : `Off every ${every} while on MAP`;
+  let text = !every ? "no days off listed" : h.mp == null ? `Off every ${every}` : `Off every ${every} ${whileOn(h)}`;
   const coming = h.wk.find((item) => item.from && item.from > day && changeInsideMap(h, item.from));
   if (coming?.from) {
     const name = everyWeekdayWords(coming.days) || "no days off";
@@ -235,12 +248,13 @@ export function weekdayOffLabel(h: MapCal, when: Date = new Date(), tz?: string)
 }
 
 /** Every weekday row, for the editor. */
-export function weekdayRowsWords(h: MapCal): string {
+export function weekdayRowsWords(cal: MapCal): string {
+  const h = withContracts(cal);
   if (h.staff7) return "7 day staffing";
   if (!h.wk?.length) return "Days off not entered";
   return h.wk.map((row, index) => {
     const every = everyWeekdayWords(row.days) || "no days off";
-    if (index === 0 || !row.from) return h.mp == null ? `Off every ${every}` : `Off every ${every} while on MAP`;
+    if (index === 0 || !row.from) return h.mp == null ? `Off every ${every}` : `Off every ${every} ${whileOn(h)}`;
     return `${every} starting ${fmtMapDay(row.from, true)}`;
   }).join(". ");
 }
@@ -333,4 +347,48 @@ export function tankerMapNote(h: MapCal, when: Date = new Date(), tz?: string): 
 
 export function missingThisYear(h: MapCal, when: Date = new Date(), tz?: string): boolean {
   return mapStatus(h, when, tz) === "missing";
+}
+
+export type DutyStatus = {
+  federal: MapStatus;
+  dayOff: boolean;
+  /** State contracts running today. */
+  contracts: StateContract[];
+  /** On a state contract and not on federal MAP. */
+  contractOnly: boolean;
+  /** One per running contract, such as "TX". */
+  states: string[];
+  /** "Texas contract Jan 5 - Mar 31, 2027" */
+  lines: string[];
+  /** "Texas contract starts Jan 5, 2027." when nothing is running. */
+  upcoming: string;
+  /** "TX contract, check availability" when only on a state contract. */
+  check: string;
+  /** Duty words for the Tac Report. */
+  duty: string;
+};
+
+/** The one answer every screen uses for an aircraft's federal MAP and state contracts. */
+export function dutyStatus(h: MapCal, when: Date = new Date(), tz?: string): DutyStatus {
+  const federal = mapStatus(h, when, tz);
+  const dayOff = isDayOff(h, when, tz);
+  const day = h.sc?.length ? ymdInZone(when, tz) : "";
+  const contracts = (h.sc || []).filter((c) => day >= c.from && day <= c.to);
+  const states = [...new Set(contracts.map((c) => c.st))];
+  const contractOnly = states.length > 0 && federal !== "open";
+  const name = (c: StateContract) => STATES[c.st] || c.st;
+  const words = states.join("/") + " contract";
+  const next = !states.length && federal !== "open" ? (h.sc || []).filter((c) => c.from > day).sort((a, b) => a.from.localeCompare(b.from))[0] : undefined;
+  const plain = federal === "missing" ? datesNotLoaded(when, tz) : federal === "closed" ? "Off MAP" : federal === "open" ? "On MAP" : "—";
+  return {
+    federal,
+    dayOff,
+    contracts,
+    contractOnly,
+    states,
+    lines: contracts.map((c) => `${name(c)} contract ${contractSpan(c)}`),
+    upcoming: next ? `${name(next)} contract starts ${fmtMapDay(next.from, true)}.` : "",
+    check: contractOnly ? `${words}, check availability` : "",
+    duty: dayOff ? "Day off" : contractOnly ? words : states.length ? `On MAP · ${words}` : plain,
+  };
 }

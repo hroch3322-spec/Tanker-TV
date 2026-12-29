@@ -65,6 +65,8 @@ export type Tail = {
   delay?: number;
   /** 2026 MAP window from the Fixed Wing Daily Report Airtanker/Scooper Status (YYYY-MM-DD). */
   mp?: [string, string][];
+  /** State contracts. `mp` stays the federal MAP. */
+  sc?: { st: string; from: string; to: string }[];
   /** Scheduled days off (DO), YYYY-MM-DD. A date may fall outside the MAP. */
   do?: string[];
   /** Weekday days off. 0 is Sunday. A later row starts on its from date. */

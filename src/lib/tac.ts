@@ -54,6 +54,8 @@ export type TacShip = {
   outside?: boolean;
   /** Show `where` in full even when live. */
   worded?: boolean;
+  onMap?: boolean;
+  onContract?: boolean;
 };
 
 export type TacBaseRow = {
@@ -88,6 +90,8 @@ export type TacBuilt = {
   unmarkedCount: number;
   notLoadedCount: number;
   daysOffCount: number;
+  onMapCount: number;
+  contractCount: number;
   shipCount: number;
   liveCount: number;
   lastSeenCount: number;
@@ -180,6 +184,8 @@ export function buildTacReport(scope: string, bases: TacBaseRow[], ships: TacShi
     unmarkedCount: inBases.filter((b) => b.status == null).length,
     notLoadedCount: inBases.filter((b) => b.status === "missing").length,
     daysOffCount: inShips.filter((s) => s.daysOff).length,
+    onMapCount: inShips.filter((s) => s.onMap).length,
+    contractCount: inShips.filter((s) => s.onContract).length,
     shipCount: inShips.length,
     liveCount: inShips.filter((s) => s.live).length,
     lastSeenCount: inShips.filter((s) => !s.live && s.seen).length,
@@ -209,7 +215,7 @@ export function formatTacReport(report: TacBuilt, generatedAt = new Date(), adsb
     `Generated ${generatedAt.toLocaleString("en-US")}`,
     adsbAsOf ? `Aircraft positions as of ${adsbAsOf}` : "Aircraft positions: no ADS-B snapshot yet",
     `Bases open ${report.openCount} · closed ${report.closedCount} · not loaded ${report.notLoadedCount} · no MAP ${report.unmarkedCount}`,
-    `Aircraft in report ${report.shipCount} · days off ${report.daysOffCount}`,
+    `Aircraft in report ${report.shipCount} · days off ${report.daysOffCount} · ${report.onMapCount} on MAP · ${report.contractCount} state contract`,
     "",
   ];
   for (const g of report.groups) {
@@ -281,7 +287,7 @@ export function tacShipHTML(s: TacShip, loose: boolean, extraHTML = ""): string 
   const id = `<span class="mono tacid">${esc(s.id)}</span>`;
   if (loose && s.outside) return `<li><button type="button" class="mono tacid tacfind" data-tacfind="${esc(s.id)}" title="Show on the map">${esc(s.id)}</button><span class="tacwhere">${esc(s.where)}</span>${extraHTML}</li>`;
   if (loose && (s.seen || s.worded)) return `<li>${id}<span class="tacwhere">${esc(s.where)}</span>${extraHTML}</li>`;
-  const dutyCls = s.daysOff ? "off" : s.duty === "Off MAP" ? "shut" : "";
+  const dutyCls = s.daysOff ? "off" : s.duty === "Off MAP" ? "shut" : s.onContract ? "contract" : "";
   const extra = loose ? `<span class="mono">${s.near ? esc(s.near) : "—"}</span>` : `<span class="${dutyCls}">${esc(s.duty)}</span>`;
   const seen = s.seen ? `<span class="muted tacseen">last seen ${esc(s.seen)}${s.landingNotSeen ? " · landing not seen" : ""}</span>` : "";
   return `<li>${id}${extra}${seen}${extraHTML}</li>`;

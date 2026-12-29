@@ -470,3 +470,10 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
 .filehead{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .filepicks{max-height:150px;overflow:auto;margin-top:6px}
 .filehead button{flex:0 0 auto;white-space:nowrap}
+.t.contract{background:#0B5F6B;color:#fff}
+.t.onmap{background:#2E7D4F;color:#fff}
+.tacrep .contract{color:#0B5F6B;font-weight:800}
+.scline{color:#0B5F6B;font-weight:700}
+.edsub{font-weight:800;font-size:13px;margin-bottom:4px}
+.scrow select{flex:1 1 100%;min-width:0;max-width:100%;font-size:14px;padding:7px 8px;border:1.5px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink)}
+.scrow input{flex:1 1 110px;width:110px}
