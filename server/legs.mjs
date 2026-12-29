@@ -103,7 +103,7 @@ function whenClock(ms, zone, dated) {
   return date + " " + clock;
 }
 
-function groundFlags(points, settings) {
+export function groundFlags(points, settings) {
   const ground = points.map((p) => p.alt_baro === "ground");
   let i = 0;
   while (i < points.length) {

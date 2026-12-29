@@ -1,0 +1,102 @@
+export type TrackPoint = {
+  t: number;
+  lat: number;
+  lon: number;
+  ground: boolean;
+  gs: number | null;
+  altFt: number | null;
+  heightFt: number | null;
+  groundFt: number | null;
+};
+
+export function trackColor(point: TrackPoint) {
+  if (point.ground) return "#000000";
+  if (point.heightFt == null) return "#888888";
+  if (point.heightFt < 500) return "#E6007A";
+  if (point.heightFt <= 1500) return "#E69F00";
+  return "#0072B2";
+}
+
+export function segmentStyle(a: TrackPoint, b: TrackPoint) {
+  if (b.t - a.t > 30000) return { color: "#888888", dashed: true, weight: 2 };
+  if (a.ground || b.ground) return { color: "#000000", dashed: false, weight: 4 };
+  return { color: trackColor(a), dashed: false, weight: 4 };
+}
+
+export function joinTrackLines(points: TrackPoint[]) {
+  const lines: { style: ReturnType<typeof segmentStyle>; points: TrackPoint[] }[] = [];
+  for (let i = 1; i < points.length; i++) {
+    const style = segmentStyle(points[i - 1], points[i]);
+    const last = lines[lines.length - 1];
+    const same = last && last.style.color === style.color && last.style.dashed === style.dashed && last.style.weight === style.weight;
+    if (same) last.points.push(points[i]);
+    else lines.push({ style, points: [points[i - 1], points[i]] });
+  }
+  return lines;
+}
+
+export function chartHeightLabels(marks: number[], yOf: (mark: number) => number, minGap = 14) {
+  const unique = [...new Set(marks)].sort((a, b) => a - b);
+  const kept: number[] = [];
+  for (const mark of unique) {
+    const required = mark === unique[0] || mark === unique[unique.length - 1];
+    const y = yOf(mark);
+    const overlaps = kept.some((other) => Math.abs(yOf(other) - y) < minGap);
+    if (required || !overlaps) kept.push(mark);
+  }
+  return kept;
+}
+
+export function feetLabel(value: number) {
+  return Math.round(value).toLocaleString("en-US");
+}
+
+export function chartViewBox(width: number, height: number) {
+  return `0 0 ${Math.round(width)} ${Math.round(height)}`;
+}
+
+export function shouldRefreshLeg(open: boolean, lastT: number | null, now: number) {
+  return !!open && lastT != null && now - lastT < 10 * 60000;
+}
+
+export function createTrackSession() {
+  let seq = 0;
+  let picked: string | null = null;
+  let zoomed = false;
+  let marker = 0;
+  return {
+    begin(key: string) {
+      seq += 1;
+      picked = key;
+      zoomed = false;
+      return seq;
+    },
+    accept(id: number) {
+      return id === seq;
+    },
+    markZoomed() {
+      zoomed = true;
+    },
+    shouldZoom() {
+      return !zoomed;
+    },
+    refreshKeeps() {
+      return { picked, marker, zoomed };
+    },
+    refresh() {
+      return seq;
+    },
+    setMarker(index: number) {
+      marker = index;
+    },
+    clear() {
+      seq += 1;
+      picked = null;
+      zoomed = false;
+      marker = 0;
+    },
+    picked() {
+      return picked;
+    },
+  };
+}

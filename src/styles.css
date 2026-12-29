@@ -58,6 +58,19 @@ button{font:inherit;cursor:pointer}
 .firehit small{display:block;color:var(--muted);font-size:12px;font-weight:600}
 .firemiss{padding:10px 12px;color:var(--muted);font-size:13px;font-weight:700}
 #mapEl{position:relative;z-index:1;height:430px;border-radius:8px;background:var(--panel)}
+.trackkey{display:flex;flex-wrap:wrap;gap:8px 12px;margin-top:8px;font-size:12px}
+.trackkey span::before{content:"";display:inline-block;width:18px;height:4px;margin-right:4px;vertical-align:middle;background:var(--c)}
+.trackkey span.dash::before{background:repeating-linear-gradient(90deg,#888 0 4px,transparent 4px 7px);height:3px}
+#heightChart{margin-top:8px}
+#heightChart svg{width:100%;height:132px;touch-action:pan-y;display:block}
+.charthead{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.charthead .bname{flex:1;min-width:0}
+.charthead #trackClose{flex:0 0 auto}
+#heightChart .hint{margin-top:2px}
+.histpick,#trackClose,#trackRetry{border:1.5px solid var(--ink);background:#fff;border-radius:8px;padding:8px 12px;font-weight:700;color:var(--ink)}
+.histpick{display:block;width:100%;min-height:44px;text-align:left;margin:4px 0}
+.histpick.on{background:var(--ink);color:#fff}
+.tracklab{background:#fff;border:1px solid #c5cdd2;border-radius:4px;padding:1px 4px;font-size:11px;font-weight:700;white-space:nowrap}
 @media(max-width:520px){#mapEl{height:360px}}
 .mapnote{font-size:11.5px;color:var(--muted);margin-top:6px}
 .boundswarn{color:#8A6D00;font-weight:700}
@@ -342,8 +355,10 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
   .work{display:grid;grid-template-columns:minmax(520px,760px) minmax(420px,1fr);grid-template-areas:"top map" "bottom map";gap:12px 18px;align-items:start}
   .worktop{grid-area:top;min-width:0}
   .workbottom{grid-area:bottom;min-width:0}
-  #mapCard{grid-area:map;position:sticky;top:12px;margin-bottom:0;max-height:calc(100vh - 24px);display:flex;flex-direction:column}
-  #mapEl{flex:1 1 auto;height:calc(100vh - 420px);min-height:280px}
+  #mapCard{grid-area:map;position:sticky;top:12px;margin-bottom:0;max-height:calc(100vh - 24px);display:flex;flex-direction:column;overflow:auto}
+  #mapEl{flex:1 1 auto;height:calc(100vh - 420px);min-height:220px}
+  #mapCard:has(#heightChart:not([hidden])) #mapEl{height:calc(100vh - 684px);min-height:180px}
+  #mapCard:has(#heightChart:not([hidden])) #heightChart svg{height:132px}
   body[data-mode="editor"] .work{display:block}
   body[data-mode="editor"] .edgrid{grid-template-columns:1fr 1fr 1fr}
 }
