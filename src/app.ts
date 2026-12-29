@@ -2692,10 +2692,12 @@ async function loadSharedRoster(quiet = false) {
           if (found) {
             edDraft = structuredClone(found);
             openVersion = liveVersion;
+            if (edKind === "fleet") loadDaysOffEditor(found as Tail);
           }
         }
       }
       render();
+      if (mode === "editor") void paintRosterLog(true);
       window.scrollTo(0, scroll);
       if (focusId) document.getElementById(focusId)?.focus();
     }
@@ -2715,6 +2717,36 @@ function editorName() {
   const input = document.getElementById("edName") as HTMLInputElement | null;
   const typed = (input?.value || localStorage.getItem(EDITOR_NAME_KEY) || "").trim();
   return typed.slice(0, 40);
+}
+
+function withoutOffFlags(record: Record<string, unknown>) {
+  const next = { ...record };
+  for (const key of ["nia", "aktp", "mf", "staff7"]) {
+    if (next[key] == null || next[key] === "" || next[key] === false) delete next[key];
+  }
+  return next;
+}
+
+function reallyEdited(kind: "fleet" | "base", key: string | null) {
+  if (!key) return false;
+  if (kind === "fleet") {
+    const live = F.find((row) => row.id === key);
+    const bundled = BUNDLED_F.find((row) => row.id === key);
+    return !!live && (!bundled || stableValue(withoutOffFlags(live as unknown as Record<string, unknown>)) !== stableValue(withoutOffFlags(bundled as unknown as Record<string, unknown>)));
+  }
+  const live = B.find((row) => row.c === key);
+  const bundled = BUNDLED_B.find((row) => row.c === key);
+  return !!live && (!bundled || stableValue(live) !== stableValue(bundled));
+}
+
+function reloadOpenEditor() {
+  if (!edKey || edNew) return;
+  const found = edKind === "fleet" ? F.find((row) => row.id === edKey) : B.find((row) => row.c === edKey);
+  edDraft = found ? structuredClone(found) : null;
+  openVersion = recordVersion(edKind === "fleet" ? "fleet" : "base", edKey);
+  editorDirty = false;
+  rosterConflict = "";
+  if (edKind === "fleet" && found) loadDaysOffEditor(found as Tail);
 }
 
 function recordVersion(kind: "fleet" | "base", key: string | null) {
@@ -2780,10 +2812,10 @@ function readTail(keepEmpty = false): { tail: Tail } | { error: string } {
   const sil = fieldVal("sil");
   if (sil) tail.sil = sil;
   if (k === "lat" || k === "vlat") {
-    tail.mf = k === "lat" && fieldOn("mf");
+    if (k === "lat" && fieldOn("mf")) tail.mf = true;
     const locked = k === "vlat" || !!tail.mf;
-    tail.nia = !locked && fieldOn("nia");
-    tail.aktp = !locked && tail.nia && fieldOn("aktp");
+    if (!locked && fieldOn("nia")) tail.nia = true;
+    if (tail.nia && fieldOn("aktp")) tail.aktp = true;
   }
   const spdRaw = fieldVal("spd").trim();
   if (spdRaw) tail.spd = Number(spdRaw);
@@ -2942,6 +2974,7 @@ async function saveTailRecord(tail: Tail) {
   }
   applyRoster(result.body.bases as Base[], result.body.fleet as Tail[], result.body.versions as { fleet: Record<string, number>; bases: Record<string, number> }, Number(result.body.rev));
   edToast("Saved for everyone.");
+  void paintRosterLog(true);
 }
 
 function undoDaysOffChoice() {
@@ -3114,7 +3147,7 @@ function edFormHTML(): string {
         <div class="ednote" style="margin-top:8px">Days off</div>
         ${daysOffEditorHTML(t)}
       </div>
-      <div class="sharebar"><button type="button" id="edSave">Save</button>${edNew ? "" : `<button type="button" id="edRemove">Remove</button>`}${!edNew && recordVersion("fleet", edKey) ? `<button type="button" id="edOriginal">Use original</button>` : ""}</div>
+      <div class="sharebar"><button type="button" id="edSave">Save</button>${edNew ? "" : `<button type="button" id="edRemove">Remove</button>`}${!edNew && reallyEdited("fleet", edKey) ? `<button type="button" id="edOriginal">Use original</button>` : ""}</div>
     </form>`;
   }
   const b = edDraft as Base;
@@ -3153,7 +3186,7 @@ function edFormHTML(): string {
       <div id="edMaps">${mapRows(b.mp)}</div>
       <button type="button" data-mpadd>Add MAP window</button>
     </div>
-    <div class="sharebar"><button type="button" id="edSave">Save</button>${edNew ? "" : `<button type="button" id="edRemove">Remove</button>`}${!edNew && recordVersion("base", edKey) ? `<button type="button" id="edOriginal">Use original</button>` : ""}</div>
+    <div class="sharebar"><button type="button" id="edSave">Save</button>${edNew ? "" : `<button type="button" id="edRemove">Remove</button>`}${!edNew && reallyEdited("base", edKey) ? `<button type="button" id="edOriginal">Use original</button>` : ""}</div>
   </form>`;
 }
 
@@ -3402,6 +3435,7 @@ async function saveEditor(forcedVersion?: number) {
   edNew = false;
   edQuery = "";
   edToast("Saved for everyone.");
+  void paintRosterLog(true);
   render();
 }
 
@@ -3435,19 +3469,76 @@ function stableValue(value: unknown): string {
   return JSON.stringify(value ?? null);
 }
 
+const FIELD_WORDS: Record<string, string> = {
+  id: "tanker number",
+  r: "N-number",
+  h: "hex",
+  t: "type",
+  o: "owner",
+  g: "gallons",
+  v: "VLAT",
+  k: "kind",
+  nia: "Non-IA",
+  aktp: "AKTP",
+  mf: "MAFFS",
+  role: "role",
+  spd: "cruise speed",
+  delay: "delay",
+  mp: "MAP dates",
+  do: "days off",
+  staff7: "7 day staffing",
+  leadMatch: "Lead/ASM matching",
+  sil: "silhouette",
+  n: "name",
+  c: "code",
+  la: "latitude",
+  lo: "longitude",
+  el: "elevation",
+  p: "pits",
+  pk: "park",
+  ls: "simul",
+  oc: "offload",
+  rt: "retardant",
+  rf: "ramp",
+  d: "dispatch",
+  hz: "hazards",
+};
+
 function plainField(value: unknown): string {
-  if (value == null || value === "") return "blank";
+  if (value === true) return "Yes";
+  if (value == null || value === "" || value === false) return value === false ? "No" : "blank";
   if (Array.isArray(value) && value.length && Array.isArray(value[0])) return (value as string[][]).map((range) => range.join(" - ")).join(", ");
   if (Array.isArray(value)) return value.join(", ") || "blank";
   return String(value);
+}
+
+function sameFlag(key: string, left: unknown, right: unknown) {
+  if (key !== "nia" && key !== "aktp" && key !== "mf" && key !== "staff7" && key !== "v") return false;
+  const off = (value: unknown) => value == null || value === "" || value === false;
+  return off(left) && off(right);
+}
+
+function daysOffChange(before: unknown, after: unknown) {
+  const oldDays = Array.isArray(before) ? before.map(String) : [];
+  const newDays = Array.isArray(after) ? after.map(String) : [];
+  const added = newDays.filter((day) => !oldDays.includes(day));
+  const removed = oldDays.filter((day) => !newDays.includes(day));
+  if (!added.length && !removed.length) return "";
+  return `days off · added ${added.join(", ") || "none"} · removed ${removed.join(", ") || "none"}`;
 }
 
 function fieldDiffs(live: Record<string, unknown> | undefined, mine: Record<string, unknown>, label: string) {
   const keys = new Set([...Object.keys(live || {}), ...Object.keys(mine)]);
   const bits: string[] = [];
   for (const key of keys) {
+    if (sameFlag(key, live?.[key], mine[key])) continue;
+    if (key === "do") {
+      const change = daysOffChange(live?.do, mine.do);
+      if (change) bits.push(`${label} · ${change}`);
+      continue;
+    }
     if (stableValue(live?.[key]) === stableValue(mine[key])) continue;
-    bits.push(`${label} · ${key} · ${plainField(live?.[key])} to ${plainField(mine[key])}`);
+    bits.push(`${label} · ${FIELD_WORDS[key] || key} · ${plainField(live?.[key])} to ${plainField(mine[key])}`);
   }
   return bits;
 }
@@ -3522,12 +3613,16 @@ function conflictHTML() {
   const current = pendingConflict.current || {};
   const mine = pendingConflict.record as unknown as Record<string, unknown>;
   const theirs = current as unknown as Record<string, unknown>;
-  const keys = [...new Set([...Object.keys(mine), ...Object.keys(theirs)])].filter((key) => JSON.stringify(mine[key]) !== JSON.stringify(theirs[key]));
-  const rows = keys.map((key) => `<div>${esc(key)}: theirs ${esc(JSON.stringify(theirs[key] ?? ""))}, yours ${esc(JSON.stringify(mine[key] ?? ""))}</div>`).join("");
+  const keys = [...new Set([...Object.keys(mine), ...Object.keys(theirs)])].filter((key) => !sameFlag(key, mine[key], theirs[key]) && (key === "do" ? !!daysOffChange(theirs[key], mine[key]) : stableValue(mine[key]) !== stableValue(theirs[key])));
+  const conflictLine = (key: string, left: unknown, right: unknown, leftLabel: string, rightLabel: string) => {
+    if (key === "do") return `<div>${esc(daysOffChange(left, right))}</div>`;
+    return `<div>${esc(FIELD_WORDS[key] || key)}: ${leftLabel} ${esc(plainField(left))}, ${rightLabel} ${esc(plainField(right))}</div>`;
+  };
+  const rows = keys.map((key) => conflictLine(key, theirs[key], mine[key], "theirs", "yours")).join("");
   const mineLabel = pendingConflict.undoId ? "Undo anyway" : "Save mine anyway";
   const mineHead = pendingConflict.undoId ? "undo would put back" : "yours";
   const undoRows = pendingConflict.undoId
-    ? keys.map((key) => `<div>${esc(key)}: now ${esc(JSON.stringify(theirs[key] ?? ""))}, ${mineHead} ${esc(JSON.stringify(mine[key] ?? ""))}</div>`).join("")
+    ? keys.map((key) => conflictLine(key, theirs[key], mine[key], "now", mineHead)).join("")
     : rows;
   return `<div class="stalewarn">${undoRows}<button type="button" id="keepTheirs">Keep theirs</button> <button type="button" id="saveMine">${mineLabel}</button></div>`;
 }
@@ -3541,7 +3636,6 @@ function render() {
     const nameBox = document.getElementById("edName") as HTMLInputElement | null;
     if (nameBox && !nameBox.value) nameBox.value = localStorage.getItem(EDITOR_NAME_KEY) || "";
     notes.innerHTML = `${rosterBanner ? `<div class="stalewarn">${esc(rosterBanner)}</div>` : ""}${rosterConflict ? `<div class="stalewarn">${esc(rosterConflict)}</div>` : ""}${pendingConflict ? conflictHTML() : ""}`;
-    if (!document.getElementById("rosterLog")?.childElementCount) void paintRosterLog(true);
     if (!browserSendHidden) paintBrowserSend();
   }
   $("deckPanel").innerHTML = deckHTML();
@@ -4441,6 +4535,7 @@ function enterEditor() {
   browserSendHidden = false;
   rosterLogRows = [];
   mode = "editor";
+  void paintRosterLog(true);
   $("editorGate").hidden = true;
   $("mEdit").setAttribute("aria-expanded", "false");
   setModeUI();
@@ -4975,6 +5070,10 @@ function bind() {
   $("edForm").addEventListener("input", () => {
     editorDirty = true;
   });
+  $("editorUI").addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("#edForm") && !target.closest("#edSave") && !target.closest("#edRemove") && !target.closest("#edOriginal")) editorDirty = true;
+  });
   $("edName").addEventListener("change", () => {
     localStorage.setItem(EDITOR_NAME_KEY, (($("edName") as HTMLInputElement).value || "").trim().slice(0, 40));
   });
@@ -5188,6 +5287,9 @@ function bind() {
         }
         localStorage.setItem(ROSTER_SENT_KEY, JSON.stringify([...sent]));
         edToast(failed.length ? "Some were not sent. " + failed.join(" ") : "Saved for everyone.");
+        const box = document.getElementById("rosterSend");
+        if (box) box.innerHTML = "";
+        void paintRosterLog(true);
         render();
       })();
     }
@@ -5220,6 +5322,7 @@ function bind() {
             return;
           }
           applyRoster(result.body.bases as Base[], result.body.fleet as Tail[], result.body.versions as { fleet: Record<string, number>; bases: Record<string, number> }, Number(result.body.rev));
+          reloadOpenEditor();
           edToast("Saved for everyone.");
           void paintRosterLog(true);
           render();
@@ -5314,7 +5417,9 @@ function bind() {
           return;
         }
         applyRoster(result.body.bases as Base[], result.body.fleet as Tail[], result.body.versions as { fleet: Record<string, number>; bases: Record<string, number> }, Number(result.body.rev));
+        reloadOpenEditor();
         edToast("Saved for everyone.");
+        void paintRosterLog(true);
         render();
       });
     }
@@ -5342,6 +5447,7 @@ function bind() {
         edNew = false;
         edDraft = null;
         edToast("Saved for everyone.");
+        void paintRosterLog(true);
         render();
       });
     }

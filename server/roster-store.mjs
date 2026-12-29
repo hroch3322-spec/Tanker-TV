@@ -55,12 +55,12 @@ export function createRosterStore(opts) {
     const fleet = new Map(bundledFleet.map((row) => [row.id, clone(row)]));
     const bases = new Map(bundledBases.map((row) => [row.c, clone(row)]));
     for (const [id, row] of Object.entries(overlay.fleet)) {
-      if (!row || row.record == null) fleet.delete(id);
-      else fleet.set(row.record.id || id, clone(row.record));
+      if (!row || (row.record == null && !row.follow)) fleet.delete(id);
+      else if (!row.follow) fleet.set(row.record.id || id, clone(row.record));
     }
     for (const [code, row] of Object.entries(overlay.bases)) {
-      if (!row || row.record == null) bases.delete(code);
-      else bases.set(row.record.c || code, clone(row.record));
+      if (!row || (row.record == null && !row.follow)) bases.delete(code);
+      else if (!row.follow) bases.set(row.record.c || code, clone(row.record));
     }
     const versions = { fleet: {}, bases: {} };
     for (const [id, row] of Object.entries(overlay.fleet)) versions.fleet[id] = row.v || 0;
@@ -225,21 +225,40 @@ export function createRosterStore(opts) {
   };
 
   function plainValue(value) {
-    if (value == null || value === "") return "blank";
+    if (value == null || value === "" || value === false) return value === false ? "No" : "blank";
     if (Array.isArray(value) && value.length && Array.isArray(value[0])) {
       return value.map((range) => range.join(" - ")).join(", ");
     }
     if (Array.isArray(value)) return value.join(", ") || "blank";
-    if (typeof value === "boolean") return value ? "yes" : "no";
+    if (typeof value === "boolean") return value ? "Yes" : "No";
     return String(value);
+  }
+
+  const SAME_WHEN_OFF = new Set(["nia", "aktp", "mf", "staff7", "v"]);
+
+  function sameWhenOff(key, left, right) {
+    if (!SAME_WHEN_OFF.has(key)) return false;
+    const off = (value) => value == null || value === "" || value === false;
+    return off(left) && off(right);
   }
 
   function changedFields(before, after) {
     const keys = new Set([...Object.keys(before || {}), ...Object.keys(after || {})]);
     const fields = [];
     for (const key of keys) {
-      if (plainValue(before?.[key]) !== plainValue(after?.[key]) && JSON.stringify(before?.[key] ?? null) !== JSON.stringify(after?.[key] ?? null)) {
-        fields.push(`${FIELD_NAMES[key] || key} · ${plainValue(before?.[key])} to ${plainValue(after?.[key])}`);
+      const left = before?.[key];
+      const right = after?.[key];
+      if (sameWhenOff(key, left, right)) continue;
+      if (key === "do") {
+        const oldDays = Array.isArray(left) ? left : [];
+        const newDays = Array.isArray(right) ? right : [];
+        const added = newDays.filter((day) => !oldDays.includes(day));
+        const removed = oldDays.filter((day) => !newDays.includes(day));
+        if (added.length || removed.length) fields.push(`days off · added ${added.join(", ") || "none"} · removed ${removed.join(", ") || "none"}`);
+        continue;
+      }
+      if (plainValue(left) !== plainValue(right) && JSON.stringify(left ?? null) !== JSON.stringify(right ?? null)) {
+        fields.push(`${FIELD_NAMES[key] || key} · ${plainValue(left)} to ${plainValue(right)}`);
       }
     }
     return fields;
@@ -335,13 +354,9 @@ export function createRosterStore(opts) {
           return { error: { status: 200, body: { ok: true, rev: overlay.rev, fleet: before.fleet, bases: before.bases, versions: before.versions }, history: false } };
         }
         const newKey = kind === "base" ? record.c : record.id;
-        if (newKey !== key && bag[key]) {
-          bag[key] = { v: (bag[key].v || 0) + 1, record: null };
-        } else if (newKey !== key && beforeRecord) {
-          bag[key] = { v: liveVersion + 1, record: null };
-        }
-        bag[newKey] = { v: (bag[newKey]?.v || 0) + 1, record };
         nextOverlay.rev += 1;
+        if (newKey !== key) bag[key] = { v: nextOverlay.rev, record: null };
+        bag[newKey] = { v: nextOverlay.rev, record };
         nextLog.push({
           id: String(nextOverlay.rev),
           at: nowMs(),
@@ -371,8 +386,8 @@ export function createRosterStore(opts) {
         const beforeRecord = recordOf(kind, key);
         if (!beforeRecord) return { error: { status: 404, body: { ok: false, error: "That record is not on the roster." } } };
         const bag = kind === "base" ? nextOverlay.bases : nextOverlay.fleet;
-        bag[key] = { v: liveVersion + 1, record: null };
         nextOverlay.rev += 1;
+        bag[key] = { v: nextOverlay.rev, record: null };
         nextLog.push({
           id: String(nextOverlay.rev),
           at: nowMs(),
@@ -405,15 +420,23 @@ export function createRosterStore(opts) {
         if (entry.before && entry.after && ((kind === "base" && entry.before.c !== entry.after.c) || (kind === "fleet" && entry.before.id !== entry.after.id))) {
           const oldKey = kind === "base" ? entry.before.c : entry.before.id;
           const newKey = kind === "base" ? entry.after.c : entry.after.id;
-          bag[newKey] = { v: (bag[newKey]?.v || 0) + 1, record: null };
-          bag[oldKey] = { v: (bag[oldKey]?.v || 0) + 1, record: entry.before };
-        } else if (!entry.before && entry.after) {
-          bag[key] = { v: liveVersion + 1, record: null };
-        } else if (entry.before) {
+          nextOverlay.rev += 1;
+          bag[newKey] = { v: nextOverlay.rev, record: null };
+          bag[oldKey] = { v: nextOverlay.rev, record: entry.before };
+        } else if (entry.action === "restore") {
+          nextOverlay.rev += 1;
           const backKey = kind === "base" ? entry.before.c : entry.before.id;
-          bag[backKey] = { v: (bag[backKey]?.v || 0) + 1, record: entry.before };
+          bag[backKey] = { v: nextOverlay.rev, record: entry.before };
+        } else if (!entry.before && entry.after) {
+          nextOverlay.rev += 1;
+          bag[key] = { v: nextOverlay.rev, record: null };
+        } else if (entry.before) {
+          nextOverlay.rev += 1;
+          const backKey = kind === "base" ? entry.before.c : entry.before.id;
+          bag[backKey] = { v: nextOverlay.rev, record: entry.before };
+        } else {
+          nextOverlay.rev += 1;
         }
-        nextOverlay.rev += 1;
         nextLog.push({
           id: String(nextOverlay.rev),
           at: nowMs(),
@@ -448,8 +471,8 @@ export function createRosterStore(opts) {
         const bag = kind === "base" ? nextOverlay.bases : nextOverlay.fleet;
         if (!bag[key]) return { error: { status: 400, body: { ok: false, error: "This record already matches the original roster." } } };
         const beforeRecord = recordOf(kind, key);
-        delete bag[key];
         nextOverlay.rev += 1;
+        bag[key] = { v: nextOverlay.rev, follow: true };
         nextLog.push({
           id: String(nextOverlay.rev),
           at: nowMs(),
@@ -460,7 +483,7 @@ export function createRosterStore(opts) {
           before: beforeRecord,
           after: bundled,
           summary: `${key} · used the original record`,
-          version: 0,
+          version: nextOverlay.rev,
         });
         return {};
       }));

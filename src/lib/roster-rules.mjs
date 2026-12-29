@@ -107,6 +107,10 @@ export function cleanTail(raw) {
       continue;
     }
     if (typeof raw[key] !== "boolean") return { error: key + " must be true or false." };
+    if (raw[key] === false && key !== "leadMatch") {
+      delete tail[key];
+      continue;
+    }
     tail[key] = raw[key];
   }
   if (tail.role != null && tail.role !== "") {

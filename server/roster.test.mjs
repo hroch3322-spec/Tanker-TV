@@ -265,4 +265,92 @@ describe("shared roster", () => {
     const badFlag = await store.save({ kind: "fleet", key: "T-900", version: 0, record: { ...sampleTail(), nia: "yes" }, name: "Pat" });
     expect(badFlag.status).toBe(400);
   });
+
+  it("does not reuse a version after use original, and undo of that restore works", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-roster-"));
+    const store = createRosterStore({ dataDir, fleet, bases });
+    const ship = fleet.find((row) => row.id === "T-101") || fleet.find((row) => row.id === "T-02");
+    const key = ship.id;
+    await store.save({ kind: "fleet", key, version: 0, record: { ...ship, o: "First" }, name: "Pat" });
+    const opened = store.snapshot().versions.fleet[key];
+    const restored = await store.restore({ kind: "fleet", key, version: opened, name: "Pat" });
+    expect(restored.status).toBe(200);
+    expect(store.snapshot().versions.fleet[key]).toBeGreaterThan(opened);
+    const next = await store.save({ kind: "fleet", key, version: store.snapshot().versions.fleet[key], record: { ...ship, o: "Second" }, name: "Bob" });
+    expect(next.status).toBe(200);
+    const stale = await store.save({ kind: "fleet", key, version: opened, record: { ...ship, o: "Old form" }, name: "Ann" });
+    expect(stale.status).toBe(409);
+    expect(store.snapshot().fleet.find((row) => row.id === key).o).toBe("Second");
+    const log = store.logPage(0, 50);
+    const restoreRow = log.rows.find((row) => row.action === "restore");
+    const undone = await store.undo({ id: restoreRow.id, name: "Pat" });
+    expect(undone.status).toBe(409);
+    const undoRestore = await store.undo({ id: restoreRow.id, name: "Pat", version: store.snapshot().versions.fleet[key] });
+    expect(undoRestore.status).toBe(200);
+    expect(store.snapshot().fleet.find((row) => row.id === key).o).toBe("First");
+
+    const againDir = mkdtempSync(join(tmpdir(), "atv-roster-"));
+    const again = createRosterStore({ dataDir: againDir, fleet, bases });
+    await again.save({ kind: "fleet", key, version: 0, record: { ...ship, o: "First" }, name: "Pat" });
+    const restoredAgain = await again.restore({ kind: "fleet", key, version: again.snapshot().versions.fleet[key], name: "Pat" });
+    expect(restoredAgain.status).toBe(200);
+    const restoreAgain = again.logPage(0, 50).rows.find((row) => row.action === "restore");
+    const undoNow = await again.undo({ id: restoreAgain.id, name: "Pat" });
+    expect(undoNow.status).toBe(200);
+    expect(again.snapshot().fleet.find((row) => row.id === key).o).toBe("First");
+    expect(again.snapshot().versions.fleet[key]).toBeGreaterThan(restoreAgain.version);
+  });
+
+  it("does not store false yes-no flags and logs only added or removed days off", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-roster-"));
+    const store = createRosterStore({ dataDir, fleet, bases });
+    const ship = fleet.find((row) => row.id === "T-10") || fleet.find((row) => row.id === "T-03");
+    const saved = await store.save({
+      kind: "fleet",
+      key: ship.id,
+      version: 0,
+      record: { ...ship, nia: false, aktp: false, mf: false, staff7: false, do: ["2026-06-01", "2026-06-02", "2026-06-03"] },
+      name: "Pat",
+    });
+    expect(saved.status).toBe(200);
+    const live = store.snapshot().fleet.find((row) => row.id === ship.id);
+    expect(live.nia).toBeUndefined();
+    expect(live.aktp).toBeUndefined();
+    expect(live.mf).toBeUndefined();
+    expect(live.staff7).toBeUndefined();
+    const log = store.logPage(0, 50).rows[0];
+    expect(log.summary).toMatch(/days off · added 2026-06-01/);
+    expect(log.summary).toMatch(/removed /);
+    expect(log.summary).not.toMatch(/days off · .* to /);
+    expect(log.summary).not.toMatch(/Non-IA/);
+    expect(log.summary).not.toMatch(/7 day staffing/);
+  });
+
+  it("treats a calendar click as an edit and reloads days off on an unchanged form", () => {
+    const app = readFileSync(new URL("../src/app.ts", import.meta.url), "utf8");
+    expect(app).toContain("if (edKind === \"fleet\") loadDaysOffEditor(found as Tail);");
+    expect(app).toContain("target.closest(\"#edForm\") && !target.closest(\"#edSave\") && !target.closest(\"#edRemove\") && !target.closest(\"#edOriginal\")) editorDirty = true");
+  });
+
+  it("reloads the change log when the editor opens and after a save", () => {
+    const app = readFileSync(new URL("../src/app.ts", import.meta.url), "utf8");
+    const enter = app.slice(app.indexOf("function enterEditor()"), app.indexOf("function setSuggestKind"));
+    const save = app.slice(app.indexOf("async function saveEditor"), app.indexOf("let rosterLogOffset"));
+    expect(enter).toContain("paintRosterLog(true)");
+    expect(save).toContain("paintRosterLog(true)");
+    expect(app).toContain("if (mode === \"editor\") void paintRosterLog(true);");
+    expect(app).toContain("reloadOpenEditor()");
+    expect(app).not.toContain("rosterLog\")?.childElementCount");
+    expect(app).toContain("reallyEdited(\"fleet\", edKey)");
+  });
+
+  it("shows plain field names in the browser list and drops sent rows", () => {
+    const app = readFileSync(new URL("../src/app.ts", import.meta.url), "utf8");
+    expect(app).toContain("o: \"owner\"");
+    expect(app).toContain("mp: \"MAP dates\"");
+    expect(app).toContain("days off · added");
+    expect(app).toContain("conflictLine(key, theirs[key], mine[key], \"theirs\", \"yours\")");
+    const send = app.slice(app.indexOf("t.closest(\"#sendRoster\")"), app.indexOf("t.closest(\"#rosterMore\")"));
+    expect(send).toContain("box.innerHTML = \"\"");
+  });
 });
