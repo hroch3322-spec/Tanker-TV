@@ -5,12 +5,17 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tzFor as sharedTz } from "../src/lib/tz-shared.mjs";
+import { baseTakes, farPlace, inHawaii, isFar, NEAR_NM } from "../src/lib/place-rules.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let BASES = JSON.parse(readFileSync(join(ROOT, "src/data/bases.json"), "utf8"));
 
+let FLEET = new Map();
 export function setLegBases(bases) {
   if (Array.isArray(bases)) BASES = bases;
+}
+export function setLegFleet(fleet) {
+  if (Array.isArray(fleet)) FLEET = new Map(fleet.filter((f) => f.h).map((f) => [String(f.h).toLowerCase(), f]));
 }
 const AIRPORTS = JSON.parse(readFileSync(join(ROOT, "src/data/airports.json"), "utf8"));
 
@@ -39,9 +44,22 @@ export function nearest(lat, lon, rows) {
   }
   return best;
 }
+/** Zone for an aircraft position. Far from any U.S. field it is UTC. */
+export function aircraftZone(lat, lon, base, airport) {
+  if (isFar(base ? base.d : null, airport ? airport.d : null)) return "UTC";
+  if (inHawaii(lat, lon) && !(base && base.d <= NEAR_NM)) return "Pacific/Honolulu";
+  return sharedTz(lat, lon, base ? base.item.c : null);
+}
+export function farFromFields(point) {
+  const base = nearest(point.lat, point.lon, BASES);
+  if (base && base.d <= NEAR_NM) return false;
+  const airport = nearest(point.lat, point.lon, AIRPORTS);
+  return isFar(base ? base.d : null, airport ? airport.d : null);
+}
 function tzFor(lat, lon) {
   const base = nearest(lat, lon, BASES);
-  return sharedTz(lat, lon, base ? base.item.c : null);
+  const airport = base && base.d <= NEAR_NM ? null : nearest(lat, lon, AIRPORTS);
+  return aircraftZone(lat, lon, base, airport);
 }
 
 export function zoneForPoint(lat, lon) {
@@ -57,6 +75,7 @@ function clockParts(ms, zone) {
   return { hour, minute, text: new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(new Date(ms)) };
 }
 function zoneShort(ms, zone) {
+  if (zone === "UTC") return "UTC";
   return new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "short", hour: "numeric" })
     .formatToParts(new Date(ms))
     .find((p) => p.type === "timeZoneName")?.value || zone;
@@ -75,8 +94,9 @@ function placeName(point, settings) {
   if (base && base.d <= settings.baseNearNm) return base.item.c;
   const airport = nearest(point.lat, point.lon, AIRPORTS);
   if (airport && airport.d <= settings.airportNearNm) return airport.item.c;
-  if (airport) return "near " + airport.item.c;
-  return "near " + point.lat.toFixed(2) + ", " + point.lon.toFixed(2);
+  if (airport && airport.d <= NEAR_NM) return "near " + airport.item.c;
+  if (base && base.d <= NEAR_NM) return "near " + base.item.c;
+  return farPlace(point.lat, point.lon);
 }
 export function nearestAirport(lat, lon) {
   return nearest(lat, lon, AIRPORTS);
@@ -152,8 +172,10 @@ function stillFor(points, i, ms, settings) {
   return points[j].t - start.t >= ms;
 }
 
-export function buildDayItems(points, settings) {
+export function buildDayItems(points, settings, hex) {
   const pts = points.filter((p) => p && Number.isFinite(p.t) && p.lat != null && p.lon != null).slice().sort((a, b) => a.t - b.t || a.lat - b.lat);
+  const ship = FLEET.get(String(hex || pts[0]?.hex || "").toLowerCase()) || null;
+  const reloadBases = BASES.filter((b) => baseTakes(b, ship));
   const ground = groundFlags(pts, settings);
   const legs = [];
   let cur = null;
@@ -161,7 +183,7 @@ export function buildDayItems(points, settings) {
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i];
     if (cur && p.t - cur.last.t >= settings.unseenLandGapMs) {
-      const base = nearest(cur.last.lat, cur.last.lon, BASES);
+      const base = nearest(cur.last.lat, cur.last.lon, reloadBases);
       const next = pts[i];
       const low = base && base.item.el != null && typeof cur.last.alt_baro === "number" && cur.last.alt_baro - base.item.el < settings.unseenLandAboveFt;
       const near = base && base.d <= settings.unseenLandNearNm;
@@ -206,9 +228,11 @@ export function buildDayItems(points, settings) {
   const items = [];
   for (const leg of legs) {
     const zonePoint = leg.origin || leg.start;
-    const zone = tzFor(zonePoint.lat, zonePoint.lon);
-    const from = !leg.origin ? "already airborne" : leg.reloadBase && leg.takeoffNotSeen ? leg.reloadBase : placeName(leg.origin, settings);
-    let to = "signal lost";
+    const farStart = farFromFields(zonePoint);
+    const farEnd = farFromFields(leg.end);
+    const zone = farStart || farEnd ? "UTC" : tzFor(zonePoint.lat, zonePoint.lon);
+    const from = !leg.origin ? (farStart ? "already airborne at " + farPlace(leg.start.lat, leg.start.lon) : "already airborne") : leg.reloadBase && leg.takeoffNotSeen ? leg.reloadBase : placeName(leg.origin, settings);
+    let to = farEnd ? "signal lost at " + farPlace(leg.end.lat, leg.end.lon) : "signal lost";
     if (leg.landed) to = placeName(leg.end, settings);
     else if (leg.landingNotSeen && leg.reloadBase) to = leg.reloadBase;
     items.push({
@@ -254,6 +278,7 @@ export function buildDayItems(points, settings) {
         kind: "unseen",
         t: pts[j].t,
         day: dayKey(pts[j].t, zone),
+        zone,
         from: a.code,
         to: b.code,
         zoneShort: zoneShort(pts[j].t, zone),
@@ -408,6 +433,7 @@ function emitSpeedMove(items, speedPts, endPoint, settings) {
     kind: "ground",
     t: speedPts[0].t,
     day: dayKey(speedPts[0].t, zone),
+    zone,
     place: field ? field.code : placeName(speedPts[0], settings),
     feet: Math.round(reach),
     zoneShort: zoneShort(speedPts[0].t, zone),
@@ -428,6 +454,7 @@ function emitPossible(items, before, after, moved, settings) {
     kind: "possible",
     t: after.t,
     day: dayKey(after.t, zone),
+    zone,
     place: a ? a.code : placeName(after, settings),
     feet: Math.round(moved),
     zoneShort: zoneShort(after.t, zone),

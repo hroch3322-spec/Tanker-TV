@@ -82,13 +82,15 @@ export function solarTimes(lat: number, lon: number, when?: Date, tz = "UTC"): S
 
 export function fmtClock(d: Date | null | undefined, tz?: string, withZone = false): string {
   if (!d) return "—";
-  return d.toLocaleTimeString("en-US", {
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone: tz,
-    timeZoneName: withZone ? "short" : undefined,
-  });
+  const key = (tz || "") + (withZone ? "|z" : "");
+  let fmt = clockFormats.get(key);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: tz, timeZoneName: withZone ? "short" : undefined });
+    clockFormats.set(key, fmt);
+  }
+  return fmt.format(d);
 }
+const clockFormats = new Map<string, Intl.DateTimeFormat>();
 
 export function untilStr(d: Date | null | undefined): string {
   if (!d) return "";

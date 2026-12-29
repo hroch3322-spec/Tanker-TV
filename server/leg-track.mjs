@@ -1,4 +1,5 @@
-import { buildDayItems, groundFlags } from "./legs.mjs";
+import { buildDayItems, farFromFields, groundFlags, zoneForPoint } from "./legs.mjs";
+import { farPlace, isFarPlace } from "../src/lib/place-rules.mjs";
 import { fillAltitudes, heightAboveGround, round50 } from "./heights.mjs";
 import { groundElevations } from "./terrain.mjs";
 
@@ -72,6 +73,13 @@ async function decorate(dataDir, hex, key, sliced, windowPoints, settings) {
   const points = sliced.points;
   const alts = fillAltitudes(points);
   const elev = await groundElevations(dataDir, points);
+  // One answer per tenth of a degree keeps long tracks quick.
+  const memo = new Map();
+  const far = (point) => {
+    const cell = point.lat.toFixed(1) + "," + point.lon.toFixed(1);
+    if (!memo.has(cell)) memo.set(cell, farFromFields(point));
+    return memo.get(cell);
+  };
   const out = points.map((point, index) => {
     const ground = sliced.groundByPoint ? sliced.groundByPoint[index] : pointIsGround(windowPoints, sliced.flags, point, sliced.allGround);
     const alt = ground ? null : alts[index];
@@ -86,12 +94,15 @@ async function decorate(dataDir, hex, key, sliced, windowPoints, settings) {
       altFt: alt == null ? null : round50(alt),
       heightFt: height == null ? null : round50(height),
       groundFt: groundFt == null ? null : Math.round(groundFt),
+      ...(far(point) ? { far: farPlace(point.lat, point.lon) } : {}),
     };
   });
   return { points: out, heightsUnavailable: elev.failed || out.some((point) => !point.ground && point.groundFt == null) };
 }
 
 function labelFor(item, end) {
+  const spot = end ? item.to || item.place : item.from || item.place;
+  if (isFarPlace(spot)) return spot;
   if (item.kind !== "leg") return end ? "End" : "Start";
   if (!end && (item.takeoffNotSeen || item.aboutStart || item.from === "already airborne")) return "Signal lost";
   if (end && (item.landingNotSeen || item.to === "signal lost" || item.gap)) return "Signal lost";
@@ -103,9 +114,12 @@ export async function legTrack(opts) {
   const { recorder, dataDir, hex, start, today, settings } = opts;
   const day = today ? denverDay(opts.now) : denverDay(start);
   const points = windowPoints(recorder, hex, day);
-  const items = buildDayItems(points, settings);
+  const items = buildDayItems(points, settings, hex);
   if (today) {
-    const todays = items.filter((item) => item.day === day && (item.kind === "leg" || item.kind === "ground"));
+    const lastPoint = points[points.length - 1];
+    const here = lastPoint ? zoneForPoint(lastPoint.lat, lastPoint.lon) : "America/Denver";
+    const localDay = new Intl.DateTimeFormat("en-CA", { timeZone: here, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(opts.now));
+    const todays = items.filter((item) => item.day === (here === "UTC" || here === "Pacific/Honolulu" ? localDay : day) && (item.kind === "leg" || item.kind === "ground"));
     if (!todays.length) return { status: 404, body: { ok: false, error: "Nothing recorded today." } };
     const chunks = { points: [], flags: groundMask(points, settings), allGround: false, groundByPoint: [] };
     for (const item of todays) {
@@ -116,6 +130,11 @@ export async function legTrack(opts) {
       }
     }
     const decorated = await decorate(dataDir, hex, "today-" + day, chunks, points, settings);
+    const first = todays[0];
+    const last = todays[todays.length - 1];
+    const firstSpot = first.from || first.place;
+    const lastSpot = last.to || last.place;
+    const far = first.zone === "UTC" || isFarPlace(firstSpot) || isFarPlace(lastSpot);
     return {
       status: 200,
       body: {
@@ -123,6 +142,7 @@ export async function legTrack(opts) {
         hex,
         kind: "today",
         day,
+        ...(far ? { zone: first.zone, zoneShort: first.zoneShort, from: firstSpot, to: lastSpot, startLabel: firstSpot, endLabel: lastSpot } : {}),
         points: decorated.points,
         heightsUnavailable: decorated.heightsUnavailable,
         items: todays.map((item) => ({ kind: item.kind, start: item.start || item.t, end: item.end || item.t })),

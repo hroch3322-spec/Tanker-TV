@@ -533,7 +533,10 @@ describe("recorder server", () => {
         },
       ],
     };
-    const ctx = await boot({ perimeters: holey });
+    // A long retry wait, so several aircraft polls fit inside it on a slow machine.
+    const recorderSettings = join(mkdtempSync(join(tmpdir(), "atv-rec-perim-")), "settings.json");
+    writeFileSync(recorderSettings, JSON.stringify({ ...JSON.parse(readFileSync(join(ROOT, "server", "recorder-settings.test.json"), "utf8")), perimeterRetryMs: 600000 }));
+    const ctx = await boot({ perimeters: holey, recorderSettings });
     await waitFor(() => readEvents(ctx.dataDir, "perimeters.jsonl").length >= 2);
     const peri = readEvents(ctx.dataDir, "perimeters.jsonl");
     expect(peri.every((row) => row.op === "upsert" && row.data)).toBe(true);
@@ -552,10 +555,17 @@ describe("recorder server", () => {
 
     const hitsBefore = ctx.state.perimeterHits.length;
     ctx.state.perimeterDown = true;
-    await new Promise((r) => setTimeout(r, 1200));
+    await waitFor(async () => {
+      if (ctx.state.perimeterHits.length <= hitsBefore) return false;
+      const body = await fetch(`http://127.0.0.1:${ctx.port}/api/health`).then((r) => r.json());
+      return !!body.recorder.perimeters.lastError;
+    }, 25000);
     const hitsAfterFail = ctx.state.perimeterHits.length;
     expect(hitsAfterFail).toBeGreaterThan(hitsBefore);
-    await new Promise((r) => setTimeout(r, 1200));
+    const pollsAtFail = ctx.state.liveHits.length;
+    const failedAt = Date.now();
+    // Three polls span well over the normal 1 second perimeter interval.
+    await waitFor(() => ctx.state.liveHits.length >= pollsAtFail + 3 && Date.now() - failedAt >= 2500, 25000);
     expect(ctx.state.perimeterHits.length).toBe(hitsAfterFail);
     const health = await fetch(`http://127.0.0.1:${ctx.port}/api/health`).then((r) => r.json());
     expect(health.recorder.perimeters.count).toBeGreaterThan(0);
