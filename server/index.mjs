@@ -6,7 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { buildDayItems, rulesVersion } from "./legs.mjs";
 import { legTrack } from "./leg-track.mjs";
-import { dropOldElevations } from "./elevation.mjs";
+import { prepareTerrain, trimTerrain } from "./terrain.mjs";
 import { loadRecorderSettings } from "./recorder.mjs";
 import {
   appCookie,
@@ -1375,8 +1375,7 @@ async function handleApi(req, res) {
     }
     const settings = loadRecorderSettings();
     const result = await legTrack({ recorder, dataDir: dataDir(), hex, start, today, settings, now: nowMs() });
-    const cutoff = shiftDay(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Denver", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(nowMs())), -settings.retainDays);
-    dropOldElevations(dataDir(), cutoff);
+    trimTerrain(dataDir());
     json(res, result.status, result.body);
     return true;
   }
@@ -1475,6 +1474,7 @@ async function start() {
     }
   });
 
+  prepareTerrain(dataDir());
   const host = listenHost(PROD);
   server.listen(PORT, host, () => {
     console.log(`ATV listening on ${host}:${PORT} (${PROD ? "prod" : "dev"})`);

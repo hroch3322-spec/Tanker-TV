@@ -37,14 +37,32 @@ export function joinTrackLines(points: TrackPoint[]) {
 
 export function chartHeightLabels(marks: number[], yOf: (mark: number) => number, minGap = 14) {
   const unique = [...new Set(marks)].sort((a, b) => a - b);
+  if (!unique.length) return [];
+  const top = unique[unique.length - 1];
   const kept: number[] = [];
   for (const mark of unique) {
-    const required = mark === unique[0] || mark === unique[unique.length - 1];
+    if (mark === top) continue;
     const y = yOf(mark);
     const overlaps = kept.some((other) => Math.abs(yOf(other) - y) < minGap);
-    if (required || !overlaps) kept.push(mark);
+    if (mark === unique[0] || !overlaps) kept.push(mark);
   }
-  return kept;
+  const topY = yOf(top);
+  const visible = kept.filter((mark) => Math.abs(yOf(mark) - topY) >= minGap);
+  visible.push(top);
+  return visible;
+}
+
+export function takeoffIndex(points: TrackPoint[]) {
+  const index = points.findIndex((point) => !point.ground);
+  return index < 0 ? 0 : index;
+}
+
+export function markerFacts(point: TrackPoint, clock: string, zoneShort: string) {
+  const time = `${clock} ${zoneShort}`.trim() || "unknown";
+  const above = point.ground ? "On the ground" : point.heightFt == null ? "unknown" : `about ${point.heightFt.toLocaleString("en-US")} ft`;
+  const altitude = point.altFt == null ? "unknown" : `${point.altFt.toLocaleString("en-US")} ft`;
+  const speed = point.gs == null ? "unknown" : `${Math.round(point.gs)} kt`;
+  return { time, above, altitude, speed };
 }
 
 export function feetLabel(value: number) {

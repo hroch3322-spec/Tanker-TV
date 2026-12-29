@@ -11,4 +11,15 @@ describe("chart place", () => {
     expect(card).toContain('id="heightChart"');
     expect(card.indexOf('id="mapEl"')).toBeLessThan(card.indexOf('id="heightChart"'));
   });
+
+  it("names the terrain tiles in the chart credit and draws a slider", () => {
+    const app = readFileSync(new URL("../src/app.ts", import.meta.url), "utf8");
+    const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+    expect(app).toContain("Approximate. From ADS-B and terrain tiles (Mapzen, USGS 3DEP, SRTM and GMTED2010, NOAA ETOPO1). Trees, towers and buildings aren't included. Not for navigation.");
+    expect(app).toContain('id="trackSlider"');
+    expect(app).toContain("Above ground");
+    expect(app).toContain('trackMeta.kind !== "ground"');
+    expect(css).toContain("#trackSlider::-webkit-slider-thumb{width:28px;height:28px}");
+    expect(css).toContain("font-size:18px");
+  });
 });

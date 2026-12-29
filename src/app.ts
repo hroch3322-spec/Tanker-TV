@@ -88,7 +88,7 @@ import { selfTest } from "./lib/selftest";
 import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
 import { daySummary as historyDaySummary, histItemLine } from "./lib/historyView";
-import { chartHeightLabels, chartViewBox, createTrackSession, feetLabel, joinTrackLines, segmentStyle, shouldRefreshLeg, type TrackPoint } from "./lib/trackView";
+import { chartHeightLabels, chartViewBox, createTrackSession, feetLabel, joinTrackLines, markerFacts, segmentStyle, shouldRefreshLeg, takeoffIndex, type TrackPoint } from "./lib/trackView";
 import { HOUSE_CLOSED, HOUSE_OPEN, baseHouseColor, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "./lib/mapdates";
 import { cleanDaysOff, daysOffOutsideMap, daysOffToSave, likelyOldDaysOffDamage, patternDaysOff, sameDaysOff } from "./lib/daysOff";
 import { cruiseTas, typicalCruiseKt } from "./lib/cruise";
@@ -3634,6 +3634,7 @@ function drawTrack(points: TrackPoint[], fit: boolean) {
     const markerIndex = Math.max(0, Math.min(points.length - 1, trackSession.refreshKeeps().marker));
     const markerPoint = points[markerIndex] || start;
     trackMarker = L.circleMarker([markerPoint.lat, markerPoint.lon], { radius: 5, color: "#111", fillColor: "#fff", fillOpacity: 1 }).addTo(gHist);
+    showMarker(markerIndex);
   }
   const key = document.getElementById("trackKey");
   if (key) {
@@ -3650,18 +3651,52 @@ function drawTrack(points: TrackPoint[], fit: boolean) {
 
 function showMarker(index: number) {
   const point = trackPoints[index];
-  if (!point || !trackMarker) return;
+  if (!point) return;
   trackSession.setMarker(index);
-  trackMarker.setLatLng([point.lat, point.lon]);
+  if (trackMarker) trackMarker.setLatLng([point.lat, point.lon]);
   const zone = String(trackMeta?.zone || "America/Denver");
   const clock = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit", second: "2-digit" }).format(new Date(point.t));
-  const zoneShort = String(trackMeta?.zoneShort || "");
-  let text = `${clock} ${zoneShort}`;
-  if (point.ground) text += ` · On the ground · ${point.gs == null ? "speed unknown" : Math.round(point.gs) + " kt"}`;
-  else if (point.heightFt == null) text += " · height unknown";
-  else text += ` · about ${point.heightFt.toLocaleString()} ft above ground · altitude ${point.altFt == null ? "unknown" : point.altFt.toLocaleString() + " ft"} · ${point.gs == null ? "speed unknown" : Math.round(point.gs) + " kt"}`;
-  const readout = document.getElementById("trackReadout");
-  if (readout) readout.textContent = text;
+  const facts = markerFacts(point, clock, String(trackMeta?.zoneShort || ""));
+  const setFact = (id: string, value: string) => {
+    const node = document.getElementById(id);
+    if (node) node.textContent = value;
+  };
+  setFact("factTime", facts.time);
+  setFact("factAbove", facts.above);
+  setFact("factAlt", facts.altitude);
+  setFact("factSpeed", facts.speed);
+  const slider = document.getElementById("trackSlider") as HTMLInputElement | null;
+  if (slider && slider.value !== String(index)) slider.value = String(index);
+  const svg = document.querySelector("#heightChart svg");
+  const cursor = svg?.querySelector("#chartCursor");
+  const dot = svg?.querySelector("#chartDot");
+  if (svg && cursor && dot && point.heightFt != null && !point.ground) {
+    const x = Number(svg.getAttribute("data-x-" + index));
+    const y = Number(svg.getAttribute("data-y-" + index));
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      cursor.setAttribute("x1", String(x));
+      cursor.setAttribute("x2", String(x));
+      cursor.setAttribute("visibility", "visible");
+      dot.setAttribute("cx", String(x));
+      dot.setAttribute("cy", String(y));
+      dot.setAttribute("visibility", "visible");
+    }
+  } else if (svg && cursor && dot) {
+    const x = Number(svg.getAttribute("data-x-" + index));
+    const box = (svg.getAttribute("viewBox") || "").split(" ").map(Number);
+    const base = Number.isFinite(box[3]) ? box[3] - 22 : NaN;
+    if (Number.isFinite(x) && Number.isFinite(base)) {
+      cursor.setAttribute("x1", String(x));
+      cursor.setAttribute("x2", String(x));
+      cursor.setAttribute("visibility", "visible");
+      dot.setAttribute("cx", String(x));
+      dot.setAttribute("cy", String(base));
+      dot.setAttribute("visibility", "visible");
+    } else {
+      cursor.setAttribute("visibility", "hidden");
+      dot.setAttribute("visibility", "hidden");
+    }
+  }
 }
 
 function drawChart(points: TrackPoint[]) {
@@ -3674,22 +3709,51 @@ function drawChart(points: TrackPoint[]) {
   }
 }
 
+const TRACK_CREDIT = "Approximate. From ADS-B and terrain tiles (Mapzen, USGS 3DEP, SRTM and GMTED2010, NOAA ETOPO1). Trees, towers and buildings aren't included. Not for navigation.";
+
+function factsHtml() {
+  return `<div id="trackFacts" class="trackfacts"><div><span>Time</span><b id="factTime"></b></div><div><span>Above ground</span><b id="factAbove"></b></div><div><span>Altitude</span><b id="factAlt"></b></div><div><span>Speed</span><b id="factSpeed"></b></div></div>`;
+}
+
+function sliderHtml(points: TrackPoint[], alignChart: boolean) {
+  const max = Math.max(0, points.length - 1);
+  const value = Math.max(0, Math.min(max, trackSession.refreshKeeps().marker));
+  return `<div class="trackslide${alignChart ? " onchart" : ""}"><input id="trackSlider" type="range" min="0" max="${max}" step="1" value="${value}" aria-label="Track time"></div>`;
+}
+
+function bindSlider(points: TrackPoint[]) {
+  const slider = document.getElementById("trackSlider") as HTMLInputElement | null;
+  if (!slider) return;
+  const move = () => showMarker(Number(slider.value));
+  slider.addEventListener("input", move);
+  slider.addEventListener("change", move);
+}
+
 function drawChartNow(points: TrackPoint[]) {
   const chart = document.getElementById("heightChart");
-  if (!chart || !trackMeta || trackMeta.kind !== "leg" && trackMeta.kind !== "today") {
+  if (!chart || !trackMeta || (trackMeta.kind !== "leg" && trackMeta.kind !== "today" && trackMeta.kind !== "ground")) {
     if (chart) chart.hidden = true;
     return;
   }
   chart.hidden = false;
   const title = trackOwner?.title || trackMeta.title || "";
-  const unavailable = trackMeta.heightsUnavailable ? `<div class="hint">Ground height unavailable right now <button type="button" id="trackRetry">Try again</button></div>` : "";
+  const unavailable = trackMeta.heightsUnavailable && trackMeta.kind !== "ground" ? `<div class="hint">Ground height unavailable right now <button type="button" id="trackRetry">Try again</button></div>` : "";
   const keepMarker = trackSession.refreshKeeps().marker;
-  const focusChart = document.activeElement instanceof SVGElement && chart.contains(document.activeElement);
-  chart.innerHTML = `<div class="charthead"><div class="bname">${esc(String(title))}</div><button type="button" id="trackClose">Close</button></div>${unavailable}<div id="trackReadout" class="hint"></div><svg role="img" aria-label="Height above ground"></svg><div class="hint">Height above ground, approx.</div><div class="hint">Approximate. From ADS-B and USGS ground elevation. Trees, towers and buildings aren't included. Not for navigation.</div>`;
+  const focusId = document.activeElement instanceof HTMLElement && chart.contains(document.activeElement) ? document.activeElement.id : "";
+  const groundOnly = trackMeta.kind === "ground";
+  chart.innerHTML = `<div class="charthead"><div class="bname">${esc(String(title))}</div><button type="button" id="trackClose">Close</button></div>${unavailable}${factsHtml()}${groundOnly ? "" : `<svg role="img" aria-label="Height above ground"></svg><div class="hint">Height above ground, approx.</div>`}${sliderHtml(points, !groundOnly)}<div class="hint">${TRACK_CREDIT}</div>`;
   chart.querySelector("#trackClose")?.addEventListener("click", () => clearTrack());
   chart.querySelector("#trackRetry")?.addEventListener("click", () => retryTrack());
+  bindSlider(points);
   const svg = chart.querySelector("svg");
-  if (!svg || points.length < 2) return;
+  const markerTime = points[keepMarker]?.t;
+  const nextIndex = markerTime == null ? takeoffIndex(points) : Math.max(0, points.findIndex((point) => point.t === markerTime));
+  const startIndex = nextIndex < 0 ? takeoffIndex(points) : nextIndex;
+  if (!svg || points.length < 2) {
+    showMarker(startIndex);
+    if (focusId) document.getElementById(focusId)?.focus();
+    return;
+  }
   const box = svg.getBoundingClientRect();
   const width = Math.round(box.width);
   const height = Math.round(box.height);
@@ -3739,6 +3803,24 @@ function drawChartNow(points: TrackPoint[]) {
     seg.setAttribute("stroke-width", "2");
     svg.appendChild(seg);
   }
+  points.forEach((point, index) => {
+    svg.setAttribute("data-x-" + index, String(x(point.t)));
+    if (point.heightFt != null && !point.ground) svg.setAttribute("data-y-" + index, String(y(point.heightFt)));
+  });
+  const cursor = document.createElementNS("http://www.w3.org/2000/svg", "line");
+  cursor.setAttribute("id", "chartCursor");
+  cursor.setAttribute("y1", "8");
+  cursor.setAttribute("y2", String(height - 22));
+  cursor.setAttribute("stroke", "#111");
+  cursor.setAttribute("stroke-width", "1.5");
+  cursor.setAttribute("visibility", "hidden");
+  svg.appendChild(cursor);
+  const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+  dot.setAttribute("id", "chartDot");
+  dot.setAttribute("r", "4");
+  dot.setAttribute("fill", "#111");
+  dot.setAttribute("visibility", "hidden");
+  svg.appendChild(dot);
   const pickAt = (clientX: number) => {
     const rect = svg.getBoundingClientRect();
     const px = ((clientX - rect.left) / rect.width) * width;
@@ -3754,9 +3836,12 @@ function drawChartNow(points: TrackPoint[]) {
     showMarker(best);
   };
   svg.addEventListener("pointermove", (event) => {
-    if (event.pointerType === "mouse" || event.buttons) pickAt(event.clientX);
+    if (event.pointerType === "mouse" || event.pointerType === "touch" || event.buttons) pickAt(event.clientX);
   });
-  svg.addEventListener("pointerdown", (event) => pickAt(event.clientX));
+  svg.addEventListener("pointerdown", (event) => {
+    svg.setPointerCapture(event.pointerId);
+    pickAt(event.clientX);
+  });
   svg.tabIndex = 0;
   svg.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -3764,10 +3849,9 @@ function drawChartNow(points: TrackPoint[]) {
     const next = Math.max(0, Math.min(points.length - 1, trackSession.refreshKeeps().marker + (event.key === "ArrowRight" ? 1 : -1)));
     showMarker(next);
   });
-  const markerTime = points[keepMarker]?.t;
-  const nextIndex = markerTime == null ? 0 : Math.max(0, points.findIndex((point) => point.t === markerTime));
-  showMarker(nextIndex < 0 ? 0 : nextIndex);
-  if (focusChart) svg.focus();
+  showMarker(startIndex);
+  if (focusId) document.getElementById(focusId)?.focus();
+  else if (document.activeElement === svg) svg.focus();
   fitMapToTrack();
   if (!chart.dataset.watch) {
     chart.dataset.watch = "1";
@@ -3843,6 +3927,8 @@ async function pickHistItem(kind: string, start: number, again = false) {
   if (markerTime != null) {
     const index = trackPoints.findIndex((point) => point.t === markerTime);
     if (index >= 0) trackSession.setMarker(index);
+  } else if (!again) {
+    trackSession.setMarker(takeoffIndex(trackPoints));
   }
   drawChart(trackPoints);
   drawTrack(trackPoints, trackSession.shouldZoom());
@@ -3857,6 +3943,7 @@ async function pickHistItem(kind: string, start: number, again = false) {
 }
 
 async function showTodayTrack(hex: string, idLabel: string, again = false) {
+  const markerTime = again ? trackPoints[trackSession.refreshKeeps().marker]?.t : null;
   if (!again) {
     clearTrack();
     trackSession.begin("today:" + hex);
@@ -3878,6 +3965,10 @@ async function showTodayTrack(hex: string, idLabel: string, again = false) {
     setTrackStatus("");
     trackMeta = { ...result.body, kind: "today", startLabel: "Start", endLabel: "End" };
     trackPoints = result.body.points as TrackPoint[];
+    if (markerTime != null) {
+      const index = trackPoints.findIndex((point) => point.t === markerTime);
+      if (index >= 0) trackSession.setMarker(index);
+    } else if (!again) trackSession.setMarker(takeoffIndex(trackPoints));
     drawChart(trackPoints);
     drawTrack(trackPoints, false);
     if (trackTimer) clearInterval(trackTimer);

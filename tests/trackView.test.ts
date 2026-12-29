@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chartHeightLabels, chartViewBox, createTrackSession, feetLabel, joinTrackLines, segmentStyle, shouldRefreshLeg } from "../src/lib/trackView";
+import { chartHeightLabels, chartViewBox, createTrackSession, feetLabel, joinTrackLines, markerFacts, segmentStyle, shouldRefreshLeg, takeoffIndex } from "../src/lib/trackView";
 
 const air = { t: 0, lat: 1, lon: 1, ground: false, gs: 120, altFt: 2000, heightFt: 800, groundFt: 1200 };
 
@@ -48,6 +48,33 @@ describe("track view", () => {
     expect(labels).toContain(0);
     expect(labels).toContain(1600);
     expect(feetLabel(6750)).toBe("6,750");
+  });
+
+  it("drops the other number when it sits on the top chart number", () => {
+    const y = (mark: number) => 110 - (mark / 1600) * 96;
+    const labels = chartHeightLabels([0, 500, 1500, 1600], y);
+    expect(labels).toContain(1600);
+    expect(labels).not.toContain(1500);
+    expect(labels).toContain(0);
+  });
+
+  it("starts a leg at takeoff and keeps all four marker facts", () => {
+    const taxi = { ...air, t: 1, ground: true, heightFt: null, altFt: null, gs: 12 };
+    expect(takeoffIndex([taxi, { ...air, t: 2 }])).toBe(1);
+    expect(takeoffIndex([taxi])).toBe(0);
+    expect(markerFacts(taxi, "1:28:00 PM", "MST")).toEqual({
+      time: "1:28:00 PM MST",
+      above: "On the ground",
+      altitude: "unknown",
+      speed: "12 kt",
+    });
+    expect(markerFacts({ ...air, heightFt: null, altFt: null, gs: null }, "1:30:00 PM", "MST")).toEqual({
+      time: "1:30:00 PM MST",
+      above: "unknown",
+      altitude: "unknown",
+      speed: "unknown",
+    });
+    expect(markerFacts(air, "1:31:00 PM", "MST").above).toBe("about 800 ft");
   });
 
   it("refreshes only an open leg seen in the last 10 minutes", () => {
