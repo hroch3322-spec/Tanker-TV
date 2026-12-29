@@ -2635,7 +2635,7 @@ function renderFleet() {
       }
       if (s.c.code === "gndoff" && s.c.nb) det += ` · nearest base ${s.c.nb.item.c} ${Math.round(s.c.nb.d)} NM`;
     } else if (!hasHex(s.fl)) {
-      det = "No tracking code on the roster.";
+      det = "";
     } else det = "Never seen this session — LADD-blocked, transponder off, or out of coverage.";
     const watching = customIds.has(s.fl.id);
     h += `<div class="arow ${selHex === s.fl.h ? "sel" : ""}" data-h="${s.fl.h}" data-id="${esc(s.fl.id)}">
