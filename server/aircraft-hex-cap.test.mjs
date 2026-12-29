@@ -1,5 +1,5 @@
 import "./test-fetch.mjs";
-import { spawn } from "node:child_process";
+import { startTestServer } from "./test-server.mjs";
 import { mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -22,14 +22,6 @@ function listen(server) {
 
 function closeServer(server) {
   return new Promise((resolve) => server.close(() => resolve()));
-}
-
-function freePort() {
-  const server = createServer();
-  return listen(server).then(async (port) => {
-    await closeServer(server);
-    return port;
-  });
 }
 
 function junkHexes(count) {
@@ -93,9 +85,7 @@ describe("extra hex cap", () => {
       ATV_RECORDER: "0",
     };
     if (clock) env.ATV_CLOCK_FILE = clock;
-    const port = await freePort();
-    env.PORT = String(port);
-    const child = spawn(process.execPath, ["server/index.mjs"], { cwd: ROOT, env, stdio: "ignore" });
+    const { child, port } = await startTestServer({ cwd: ROOT, env });
     children.push(child);
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline) {

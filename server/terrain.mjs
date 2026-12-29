@@ -305,3 +305,71 @@ export async function groundElevations(dataDir, points) {
   });
   return { failed: feet.some((value) => value == null), feet };
 }
+
+/**
+ * Heights from tiles already saved on disk. Never downloads. Each answer is
+ * remembered. `budgetMs` caps decoding in one burst; places past the cap are
+ * read in the background and answer null until then.
+ */
+export function savedElevations(dataDir, budgetMs = Infinity) {
+  const known = new Map();
+  const later = new Map();
+  let spent = 0;
+  let windowOpen = false;
+
+  function read(key, lat, lon) {
+    try {
+      const pixel = worldPixel(lat, lon);
+      const x = Math.floor(pixel.x / TILE);
+      const y = Math.floor(pixel.y / TILE);
+      const cacheKey = dataDir + ":" + tileKey(x, y);
+      let png = recall(cacheKey);
+      if (!png) {
+        const file = tileFile(dataDir, x, y);
+        if (!existsSync(file)) return null;
+        png = decodeTile(readFileSync(file));
+        remember(cacheKey, png);
+      }
+      const px = Math.min(TILE - 1, Math.floor(pixel.x - x * TILE));
+      const py = Math.min(TILE - 1, Math.floor(pixel.y - y * TILE));
+      const i = (py * TILE + px) * 4;
+      const feet = terrariumMeters(png.data[i], png.data[i + 1], png.data[i + 2]) * M_TO_FT;
+      if (!Number.isFinite(feet)) return null;
+      known.set(key, feet);
+      return feet;
+    } catch {
+      return null;
+    }
+  }
+
+  function drain() {
+    const next = later.entries().next().value;
+    if (!next) return;
+    const [key, [lat, lon]] = next;
+    later.delete(key);
+    if (!known.has(key)) read(key, lat, lon);
+    if (later.size) setImmediate(drain);
+  }
+
+  return function elevationAt(lat, lon) {
+    const key = lat + "," + lon;
+    if (known.has(key)) return known.get(key);
+    if (later.has(key)) return null;
+    if (spent >= budgetMs) {
+      if (!later.size) setImmediate(drain);
+      later.set(key, [lat, lon]);
+      return null;
+    }
+    const t0 = performance.now();
+    const feet = read(key, lat, lon);
+    spent += performance.now() - t0;
+    if (!windowOpen) {
+      windowOpen = true;
+      setImmediate(() => {
+        spent = 0;
+        windowOpen = false;
+      });
+    }
+    return feet;
+  };
+}

@@ -1,5 +1,5 @@
 import "./test-fetch.mjs";
-import { spawn } from "node:child_process";
+import { startTestServer } from "./test-server.mjs";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -20,14 +20,6 @@ function closeServer(server) {
   return new Promise((resolve) => server.close(() => resolve()));
 }
 
-function freePort() {
-  const server = createServer();
-  return listen(server).then(async (port) => {
-    await closeServer(server);
-    return port;
-  });
-}
-
 describe("fleet feed status", () => {
   let child = null;
   const servers = [];
@@ -44,13 +36,12 @@ describe("fleet feed status", () => {
   });
 
   async function boot(env) {
-    const port = await freePort();
-    child = spawn(process.execPath, ["server/index.mjs"], {
+    let port;
+    ({ child, port } = await startTestServer({
       cwd: ROOT,
       env: { ...process.env, ATV_PROD: "1",
-      ATV_APP_PASSWORD: "fake-app-pass-do-not-use", ATV_RECORDER: "0", PORT: String(port), ...env },
-      stdio: "ignore",
-    });
+      ATV_APP_PASSWORD: "fake-app-pass-do-not-use", ATV_RECORDER: "0", ...env },
+    }));
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline) {
       try {

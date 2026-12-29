@@ -1,5 +1,5 @@
 import "./test-fetch.mjs";
-import { spawn } from "node:child_process";
+import { startTestServer } from "./test-server.mjs";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -18,14 +18,6 @@ function listen(server) {
 
 function closeServer(server) {
   return new Promise((resolve) => server.close(() => resolve()));
-}
-
-function freePort() {
-  const server = createServer();
-  return listen(server).then(async (port) => {
-    await closeServer(server);
-    return port;
-  });
 }
 
 async function waitForHealth(port) {
@@ -74,20 +66,19 @@ describe("editor password limit", () => {
       res.end(body);
     });
     const feedPort = await listen(feed);
-    const port = await freePort();
     const env = {
       ...process.env,
       EDITOR_PASS: "",
       ATV_PROD: "1",
       ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
-      PORT: String(port),
       ATV_SETTINGS_FILE: settingsPath,
       ATV_ADSB_FI: `http://127.0.0.1:${feedPort}/fi/`,
       ATV_ADSB_LOL: `http://127.0.0.1:${feedPort}/lol/`,
       ATV_RECORDER: "0",
     };
     if (clockPath) env.ATV_CLOCK_FILE = clockPath;
-    child = spawn(process.execPath, ["server/index.mjs"], { cwd: ROOT, env, stdio: "ignore" });
+    let port;
+    ({ child, port } = await startTestServer({ cwd: ROOT, env }));
     await waitForHealth(port);
     return port;
   }

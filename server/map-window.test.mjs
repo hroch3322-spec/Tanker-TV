@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync } from "node:fs";
+import { startTestServer } from "./test-server.mjs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -26,9 +27,9 @@ describe("MAP window buttons", () => {
   });
 
   async function boot() {
-    const port = 49000 + Math.floor(Math.random() * 800);
     const dataDir = mkdtempSync(join(tmpdir(), "atv-map-"));
-    child = spawn(process.execPath, ["server/index.mjs"], {
+    let port;
+    ({ child, port } = await startTestServer({
       cwd: ROOT,
       env: {
         ...process.env,
@@ -41,11 +42,9 @@ describe("MAP window buttons", () => {
         ATV_AIRPLANES_LIVE_HEX: "http://127.0.0.1:9/v2/hex/",
         ATV_ADSB_FI: "http://127.0.0.1:9/fi/",
         ATV_ADSB_LOL: "http://127.0.0.1:9/lol/",
-        PORT: String(port),
         ATV_DATA_DIR: dataDir,
       },
-      stdio: "ignore",
-    });
+    }));
     const deadline = Date.now() + 20000;
     while (Date.now() < deadline) {
       try {
@@ -57,14 +56,17 @@ describe("MAP window buttons", () => {
   }
 
   async function openEditor(port) {
-    const debugPort = 9400 + Math.floor(Math.random() * 400);
+    let debugPort = 0;
     const profile = mkdtempSync(join(tmpdir(), "atv-map-chrome-"));
-    chrome = spawn(CHROME, ["--headless=new", "--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage", `--user-data-dir=${profile}`, `--remote-debugging-port=${debugPort}`, "--no-first-run", "about:blank"], { stdio: "ignore" });
+    chrome = spawn(CHROME, ["--headless=new", "--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "--no-first-run", "about:blank"], { stdio: "ignore" });
     chrome.on("error", () => {});
     const ready = Date.now() + 15000;
     let version = null;
     while (Date.now() < ready) {
       try {
+        // Chrome picks its own free port and writes it into the profile.
+        debugPort = Number(readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]);
+        if (!debugPort) throw new Error("no port yet");
         version = await fetch(`http://127.0.0.1:${debugPort}/json/version`).then((r) => r.json());
         break;
       } catch {

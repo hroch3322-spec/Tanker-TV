@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { startTestServer } from "./test-server.mjs";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,19 +19,17 @@ describe("legs api", () => {
   });
 
   async function boot(dataDir) {
-    const port = 46000 + Math.floor(Math.random() * 1000);
-    child = spawn(process.execPath, ["server/index.mjs"], {
+    let port;
+    ({ child, port } = await startTestServer({
       cwd: ROOT,
       env: {
         ...process.env,
         ATV_PROD: "1",
         ATV_RECORDER: "0",
         ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
-        PORT: String(port),
         ATV_DATA_DIR: dataDir,
       },
-      stdio: "ignore",
-    });
+    }));
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline) {
       try {

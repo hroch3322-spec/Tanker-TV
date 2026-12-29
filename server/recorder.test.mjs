@@ -1,6 +1,6 @@
 import "./test-fetch.mjs";
-import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { startTestServer } from "./test-server.mjs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -24,14 +24,6 @@ function closeServer(server) {
   return new Promise((resolve) => {
     server.close(() => resolve());
     if (typeof server.closeAllConnections === "function") server.closeAllConnections();
-  });
-}
-
-function freePort() {
-  const server = createServer();
-  return listen(server).then(async (port) => {
-    await closeServer(server);
-    return port;
   });
 }
 
@@ -118,14 +110,12 @@ describe("recorder off by default", () => {
     const feedPort = await listen(feed);
     const settings = join(mkdtempSync(join(tmpdir(), "atv-off-")), "local-settings.json");
     writeFileSync(settings, JSON.stringify({ airplanesLiveKey: FAKE_KEY, aircraftPollSeconds: 1 }));
-    const port = await freePort();
-    const child = spawn(process.execPath, ["server/index.mjs"], {
+    const { child, port } = await startTestServer({
       cwd: ROOT,
       env: {
         ...process.env,
         ATV_PROD: "1",
       ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
-        PORT: String(port),
         ATV_SETTINGS_FILE: settings,
         ATV_AIRPLANES_LIVE_HEX: `http://127.0.0.1:${feedPort}/v2/hex/`,
         ATV_ADSB_FI: "http://127.0.0.1:9/fi/",
@@ -133,7 +123,6 @@ describe("recorder off by default", () => {
         ATV_FIRE_BASE: `http://127.0.0.1:${feedPort}/`,
         ATV_DATA_DIR: mkdtempSync(join(tmpdir(), "atv-off-data-")),
       },
-      stdio: "ignore",
     });
     try {
       await waitFor(async () => {
@@ -288,15 +277,13 @@ describe("recorder server", () => {
     );
     const clockFile = join(mkdtempSync(join(tmpdir(), "atv-rec-clock-")), "clock.txt");
     writeFileSync(clockFile, String(state.now));
-    const port = await freePort();
-    const child = spawn(process.execPath, ["server/index.mjs"], {
+    const { child, port } = await startTestServer({
       cwd: ROOT,
       env: {
         ...process.env,
         ATV_PROD: "1",
       ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
         ATV_RECORDER: "1",
-        PORT: String(port),
         ATV_SETTINGS_FILE: settings,
         ATV_CLOCK_FILE: clockFile,
         ATV_DATA_DIR: dataDir,
@@ -311,7 +298,6 @@ describe("recorder server", () => {
         ATV_TFR_DOWNLOAD: `http://127.0.0.1:${sidePort}/tfr-download/`,
         ATV_RECORDER_SETTINGS: world?.recorderSettings || join(ROOT, "server", "recorder-settings.test.json"),
       },
-      stdio: "ignore",
     });
     children.push(child);
     await waitFor(async () => {
@@ -324,17 +310,46 @@ describe("recorder server", () => {
     const clock = { port, dataDir, state, child, feedPort, clockFile, clockBase: state.now, clockReal: Date.now() };
     clock.timer = setInterval(() => {
       state.now = clock.clockBase + (Date.now() - clock.clockReal);
-      writeFileSync(clockFile, String(state.now));
+      writeClock(clockFile, state.now);
     }, 100);
     clockTimers.push(clock.timer);
     return clock;
   }
 
-  async function setClock(ctx, ms) {
+  // Replace the file in one step so the server never reads it half written.
+  function writeClock(file, ms) {
+    writeFileSync(file + ".tmp", String(ms));
+    renameSync(file + ".tmp", file);
+  }
+
+  async function setClock(ctx, ms, aircraft) {
+    if (aircraft) ctx.state.ac = aircraft;
     ctx.state.now = ms;
     ctx.clockBase = ms;
     ctx.clockReal = Date.now();
-    writeFileSync(ctx.clockFile, String(ms));
+    writeClock(ctx.clockFile, ms);
+  }
+
+  /** Wait at least `ms`, and until the recorder has taken in two good polls of this aircraft. */
+  async function waitForGoodPolls(ctx, since, ms) {
+    const started = Date.now();
+    const observed = async () => {
+      const body = await fetch(`http://127.0.0.1:${ctx.port}/api/last-seen`).then((r) => r.json());
+      return body.rows.find((row) => row.hex === HEX)?.t || 0;
+    };
+    const first = await waitFor(async () => {
+      const t = await observed();
+      return t >= since ? t : 0;
+    });
+    await waitFor(async () => (await observed()) > first);
+    const left = ms - (Date.now() - started);
+    if (left > 0) await new Promise((r) => setTimeout(r, left));
+    const health = await fetch(`http://127.0.0.1:${ctx.port}/api/health`).then((r) => r.json());
+    expect(health.aircraft.lastError).toBeFalsy();
+    expect(health.aircraft.source).toBe("api.airplanes.live");
+    expect(health.aircraft.count).toBe(1);
+    expect(health.recorder.futureSkipped).toBe(0);
+    expect(health.recorder.error).toBeFalsy();
   }
 
   function ac(partial) {
@@ -416,33 +431,26 @@ describe("recorder server", () => {
   it("saves every new airborne point, ground moves, and a parked 5-minute point", async () => {
     const ctx = await boot({});
     const t0 = Date.now();
-    await setClock(ctx, t0);
-    ctx.state.ac = [ac({ lat: 39.5 })];
+    await setClock(ctx, t0, [ac({ lat: 39.5 })]);
     await waitFor(() => readPoints(ctx.dataDir).length >= 1);
-    await setClock(ctx, t0 + 5000);
-    ctx.state.ac = [ac({ lat: 39.51 })];
+    await setClock(ctx, t0 + 5000, [ac({ lat: 39.51 })]);
     await waitFor(() => readPoints(ctx.dataDir).length >= 2);
 
-    await setClock(ctx, t0 + 10000);
-    ctx.state.ac = [ac({ alt_baro: "ground", gs: 0, lat: 38.8, lon: -104.7, alt_geom: 6000 })];
+    await setClock(ctx, t0 + 10000, [ac({ alt_baro: "ground", gs: 0, lat: 38.8, lon: -104.7, alt_geom: 6000 })]);
     await waitFor(() => readPoints(ctx.dataDir).some((p) => p.alt_baro === "ground"));
 
-    await setClock(ctx, t0 + 25000);
-    ctx.state.ac = [ac({ alt_baro: "ground", gs: 0, lat: 38.80004, lon: -104.7, alt_geom: 6000 })];
-    await new Promise((r) => setTimeout(r, 2200));
+    await setClock(ctx, t0 + 25000, [ac({ alt_baro: "ground", gs: 0, lat: 38.80004, lon: -104.7, alt_geom: 6000 })]);
+    await waitForGoodPolls(ctx, t0 + 25000, 2200);
     const parked = readPoints(ctx.dataDir).filter((p) => p.alt_baro === "ground");
     expect(parked).toHaveLength(1);
 
-    await setClock(ctx, t0 + 30000);
-    ctx.state.ac = [ac({ alt_baro: "ground", gs: 4, lat: 38.8002, lon: -104.7, alt_geom: 6000 })];
+    await setClock(ctx, t0 + 30000, [ac({ alt_baro: "ground", gs: 4, lat: 38.8002, lon: -104.7, alt_geom: 6000 })]);
     await waitFor(() => readPoints(ctx.dataDir).some((p) => p.gs === 4));
 
-    await setClock(ctx, t0 + 45000);
-    ctx.state.ac = [ac({ alt_baro: "ground", gs: 0, lat: 38.8002, lon: -104.7, alt_geom: 6000 })];
-    await new Promise((r) => setTimeout(r, 2200));
+    await setClock(ctx, t0 + 45000, [ac({ alt_baro: "ground", gs: 0, lat: 38.8002, lon: -104.7, alt_geom: 6000 })]);
+    await waitForGoodPolls(ctx, t0 + 45000, 2200);
 
-    await setClock(ctx, t0 + 45000 + 300000);
-    ctx.state.ac = [ac({ alt_baro: "ground", gs: 0, lat: 38.8002, lon: -104.7, alt_geom: 6000 })];
+    await setClock(ctx, t0 + 45000 + 300000, [ac({ alt_baro: "ground", gs: 0, lat: 38.8002, lon: -104.7, alt_geom: 6000 })]);
     await waitFor(() => readPoints(ctx.dataDir).some((p) => p.lat === 38.8002 && p.gs === 0 && p.t >= t0 + 45000 + 300000));
   }, 40000);
 

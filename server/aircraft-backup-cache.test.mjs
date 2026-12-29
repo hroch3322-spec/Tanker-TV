@@ -1,5 +1,5 @@
 import "./test-fetch.mjs";
-import { spawn } from "node:child_process";
+import { startTestServer } from "./test-server.mjs";
 import { mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -18,14 +18,6 @@ function listen(server) {
 
 function closeServer(server) {
   return new Promise((resolve) => server.close(() => resolve()));
-}
-
-function freePort() {
-  const server = createServer();
-  return listen(server).then(async (port) => {
-    await closeServer(server);
-    return port;
-  });
 }
 
 async function waitForHealth(port) {
@@ -87,14 +79,12 @@ describe("backup feed cache", () => {
     const start = Date.now();
     writeFileSync(clock, String(start));
     junk.push(clock);
-    const port = await freePort();
-    const child = spawn(process.execPath, ["server/index.mjs"], {
+    const { child, port } = await startTestServer({
       cwd: ROOT,
       env: {
         ...process.env,
         ATV_PROD: "1",
       ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
-        PORT: String(port),
         ATV_SETTINGS_FILE: settings,
         ATV_CLOCK_FILE: clock,
         ATV_AIRPLANES_LIVE_HEX: `http://127.0.0.1:${livePort}/v2/hex/`,
@@ -102,7 +92,6 @@ describe("backup feed cache", () => {
         ATV_ADSB_LOL: `http://127.0.0.1:${publicPort}/lol/`,
         ATV_RECORDER: "0",
       },
-      stdio: "ignore",
     });
     children.push(child);
     await waitForHealth(port);
@@ -132,19 +121,16 @@ describe("backup feed cache", () => {
     });
     servers.push(pub);
     const publicPort = await listen(pub);
-    const port = await freePort();
-    const child = spawn(process.execPath, ["server/index.mjs"], {
+    const { child, port } = await startTestServer({
       cwd: ROOT,
       env: {
         ...process.env,
         ATV_PROD: "1",
       ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
-        PORT: String(port),
         ATV_ADSB_FI: `http://127.0.0.1:${publicPort}/fi/`,
         ATV_ADSB_LOL: `http://127.0.0.1:${publicPort}/lol/`,
         ATV_RECORDER: "0",
       },
-      stdio: "ignore",
     });
     children.push(child);
     await waitForHealth(port);
@@ -170,21 +156,18 @@ describe("backup feed cache", () => {
     const settings = join(mkdtempSync(join(tmpdir(), "atv-backup-")), "local-settings.json");
     writeFileSync(settings, JSON.stringify({ airplanesLiveKey: FAKE_KEY, aircraftPollSeconds: 1 }));
     junk.push(settings);
-    const port = await freePort();
-    const child = spawn(process.execPath, ["server/index.mjs"], {
+    const { child, port } = await startTestServer({
       cwd: ROOT,
       env: {
         ...process.env,
         ATV_PROD: "1",
       ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
-        PORT: String(port),
         ATV_SETTINGS_FILE: settings,
         ATV_AIRPLANES_LIVE_HEX: `http://127.0.0.1:${livePort}/v2/hex/`,
         ATV_ADSB_FI: `http://127.0.0.1:${publicPort}/fi/`,
         ATV_ADSB_LOL: `http://127.0.0.1:${publicPort}/lol/`,
         ATV_RECORDER: "0",
       },
-      stdio: "ignore",
     });
     children.push(child);
     await waitForHealth(port);

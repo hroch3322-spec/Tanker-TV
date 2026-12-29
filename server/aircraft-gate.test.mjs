@@ -1,5 +1,5 @@
 import "./test-fetch.mjs";
-import { spawn } from "node:child_process";
+import { startTestServer } from "./test-server.mjs";
 import { mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createServer } from "node:http";
@@ -24,14 +24,6 @@ function listen(server) {
 
 function closeServer(server) {
   return new Promise((resolve) => server.close(() => resolve()));
-}
-
-function freePort() {
-  const server = createServer();
-  return listen(server).then(async (port) => {
-    await closeServer(server);
-    return port;
-  });
 }
 
 function jsonServer(onHit) {
@@ -59,22 +51,16 @@ async function waitForHealth(port) {
   throw new Error("server did not start");
 }
 
-function startApp(env) {
-  const child = spawn(process.execPath, ["server/index.mjs"], {
+async function startApp(env) {
+  const started = await startTestServer({
     cwd: ROOT,
     env: { ...process.env, ...env, ATV_PROD: "1",
       ATV_APP_PASSWORD: "fake-app-pass-do-not-use", ATV_RECORDER: "0" },
-    stdio: ["ignore", "pipe", "pipe"],
+    keepOutput: true,
   });
-  let output = "";
-  child.stdout.on("data", (chunk) => {
-    output += chunk;
-  });
-  child.stderr.on("data", (chunk) => {
-    output += chunk;
-  });
-  child.output = () => output.replaceAll(FAKE_KEY, "[redacted]");
-  return child;
+  const { child } = started;
+  child.output = () => child.outputText.replaceAll(FAKE_KEY, "[redacted]");
+  return started;
 }
 
 function stopApp(child) {
@@ -161,9 +147,7 @@ describe("aircraft feed gate", () => {
     const settings = tempSettings({ airplanesLiveKey: FAKE_KEY, aircraftPollSeconds: 5 });
     settingsFiles.push(settings);
 
-    const port = await freePort();
-    const child = startApp({
-      PORT: String(port),
+    const { child, port } = await startApp({
       ATV_SETTINGS_FILE: settings,
       EDITOR_PASS: "fake-editor-pass-do-not-use",
       ATV_AIRPLANES_LIVE_HEX: `http://127.0.0.1:${livePort}/v2/hex/`,
@@ -221,9 +205,7 @@ describe("aircraft feed gate", () => {
     const settings = tempSettings({ airplanesLiveKey: FAKE_KEY, aircraftPollSeconds: 1 });
     settingsFiles.push(settings);
 
-    const port = await freePort();
-    const child = startApp({
-      PORT: String(port),
+    const { child, port } = await startApp({
       ATV_SETTINGS_FILE: settings,
       ATV_AIRPLANES_LIVE_HEX: `http://127.0.0.1:${livePort}/v2/hex/`,
       ATV_ADSB_FI: `http://127.0.0.1:${publicPort}/fi/`,
@@ -255,9 +237,7 @@ describe("aircraft feed gate", () => {
     servers.push(pub);
     const publicPort = await listen(pub);
 
-    const port = await freePort();
-    const child = startApp({
-      PORT: String(port),
+    const { child, port } = await startApp({
       ATV_ADSB_FI: `http://127.0.0.1:${publicPort}/fi/`,
       ATV_ADSB_LOL: `http://127.0.0.1:${publicPort}/lol/`,
     });

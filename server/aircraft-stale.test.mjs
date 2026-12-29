@@ -1,5 +1,5 @@
 import "./test-fetch.mjs";
-import { spawn } from "node:child_process";
+import { startTestServer } from "./test-server.mjs";
 import { mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createServer } from "node:http";
@@ -18,14 +18,6 @@ function listen(server) {
 
 function closeServer(server) {
   return new Promise((resolve) => server.close(() => resolve()));
-}
-
-function freePort() {
-  const server = createServer();
-  return listen(server).then(async (port) => {
-    await closeServer(server);
-    return port;
-  });
 }
 
 function feedServer(state) {
@@ -62,12 +54,11 @@ async function waitForHealth(port) {
   throw new Error("server did not start");
 }
 
-function startApp(env) {
-  return spawn(process.execPath, ["server/index.mjs"], {
+async function startApp(env) {
+  return startTestServer({
     cwd: ROOT,
     env: { ...process.env, ...env, ATV_PROD: "1",
       ATV_APP_PASSWORD: "fake-app-pass-do-not-use", ATV_RECORDER: "0" },
-    stdio: "ignore",
   });
 }
 
@@ -124,9 +115,7 @@ describe("aircraft stale answers", () => {
       junk.push(clockFile);
       env.ATV_CLOCK_FILE = clockFile;
     }
-    const port = await freePort();
-    const child = startApp({
-      PORT: String(port),
+    const { child, port } = await startApp({
       ATV_SETTINGS_FILE: settings,
       ...env,
     });

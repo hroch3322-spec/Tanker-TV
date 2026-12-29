@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { startTestServer } from "./test-server.mjs";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { clientKey, createGuessLimit, safeNext } from "./app-lock.mjs";
 import { createServer } from "node:http";
@@ -16,13 +16,6 @@ function listen(server) {
 }
 function closeServer(server) {
   return new Promise((resolve) => server.close(() => resolve()));
-}
-function freePort() {
-  const server = createServer();
-  return listen(server).then(async (port) => {
-    await closeServer(server);
-    return port;
-  });
 }
 async function waitForHealth(port) {
   const deadline = Date.now() + 15000;
@@ -62,8 +55,8 @@ describe("app lock", () => {
     const feedPort = await listen(feed);
     const settings = join(mkdtempSync(join(tmpdir(), "atv-lock-")), "local-settings.json");
     writeFileSync(settings, JSON.stringify({ airplanesLiveKey: "fake-lock-key", aircraftPollSeconds: 5, editorPass: EDITOR_PASS }));
-    const port = await freePort();
-    child = spawn(process.execPath, ["server/index.mjs"], {
+    let port;
+    ({ child, port } = await startTestServer({
       cwd: ROOT,
       env: {
         ...process.env,
@@ -71,7 +64,6 @@ describe("app lock", () => {
         ATV_RECORDER: "0",
         ATV_APP_PASSWORD: APP_PASS,
         EDITOR_PASS: EDITOR_PASS,
-        PORT: String(port),
         ATV_SETTINGS_FILE: settings,
         ATV_DATA_DIR: mkdtempSync(join(tmpdir(), "atv-lock-data-")),
         ATV_AIRPLANES_LIVE_HEX: `http://127.0.0.1:${feedPort}/v2/hex/`,
@@ -80,8 +72,7 @@ describe("app lock", () => {
         ATV_FIRE_BASE: `http://127.0.0.1:${feedPort}/`,
         ...env,
       },
-      stdio: "ignore",
-    });
+    }));
     await waitForHealth(port);
     return port;
   }
