@@ -1493,7 +1493,7 @@ function drawMap(_finderResults: RankedBase[] | null) {
         : "";
     const m = L.marker([b.la, b.lo], { icon: baseHouseIcon(open === true, selBase === b.c, !inScope) })
       .bindTooltip(
-        `${esc(b.n)} (${b.c}) — ${b.v ? "VLAT" : "LAT"}${b.hl ? " · hot load" : ""}${open === true ? " · OPEN" : open === false ? " · CLOSED" : " · no MAP"}${tacNote}${mb.dates ? "<br>MAP " + esc(mb.dates) : ""}<br><span style="font-size:10px;color:#B2360F">🎃 ${clockAt(bst.pumpkin, b.la, b.lo)}${untilStr(bst.pumpkin) ? " (" + untilStr(bst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SR ${clockAt(bst.sunrise, b.la, b.lo)} · SS ${clockAt(bst.sunset, b.la, b.lo)}</span>`,
+        `${esc(b.n)} (${esc(b.c)}) — ${b.v ? "VLAT" : "LAT"}${b.hl ? " · hot load" : ""}${open === true ? " · OPEN" : open === false ? " · CLOSED" : " · no MAP"}${tacNote}${mb.dates ? "<br>MAP " + esc(mb.dates) : ""}<br><span style="font-size:10px;color:#B2360F">🎃 ${clockAt(bst.pumpkin, b.la, b.lo)}${untilStr(bst.pumpkin) ? " (" + untilStr(bst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SR ${clockAt(bst.sunrise, b.la, b.lo)} · SS ${clockAt(bst.sunset, b.la, b.lo)}</span>`,
       )
       .addTo(gBases);
     m.on("click", (e) => {
@@ -1551,7 +1551,7 @@ function drawMap(_finderResults: RankedBase[] | null) {
       }
       const m = L.marker([a.lat, a.lon], { icon })
         .bindTooltip(
-          `${st.fl.id} · ${st.fl.r} · ${esc(st.fl.t)}<br>${esc(st.c.label)}${off ? "<br><b>DAYS OFF</b>" : ""}${leadNeed(st.fl) ? "<br><b>" + esc(LEAD_LABEL[leadNeed(st.fl)!]) + "</b>" : ""}${st.c.persisted ? " · shut down, last seen " + fmtAge(a.age) + " ago" : " · " + alt + (typeof a.gs === "number" ? " · " + Math.round(a.gs) + " kt" : "")}${dstTxt}`,
+          `${esc(st.fl.id)} · ${esc(st.fl.r)} · ${esc(st.fl.t)}<br>${esc(st.c.label)}${off ? "<br><b>DAYS OFF</b>" : ""}${leadNeed(st.fl) ? "<br><b>" + esc(LEAD_LABEL[leadNeed(st.fl)!]) + "</b>" : ""}${st.c.persisted ? " · shut down, last seen " + fmtAge(a.age) + " ago" : " · " + alt + (typeof a.gs === "number" ? " · " + Math.round(a.gs) + " kt" : "")}${dstTxt}`,
         )
         .addTo(gAc);
       m.on("click", (e) => {
@@ -1699,15 +1699,15 @@ function deckHTML() {
       }
     }
   }
-  return `<div class="card"><div class="bhead"><div class="bname">${esc(b.n)}<span class="code">${b.c}</span></div><div class="bhead-r"><span class="nowtz" title="Current local time at the base">${nowClock(b.la, b.lo)}</span><button class="deckclose" type="button" data-deckclose aria-label="Clear selected base">Clear ✕</button></div></div>
+  return `<div class="card"><div class="bhead"><div class="bname">${esc(b.n)}<span class="code">${esc(b.c)}</span></div><div class="bhead-r"><span class="nowtz" title="Current local time at the base">${nowClock(b.la, b.lo)}</span><button class="deckclose" type="button" data-deckclose aria-label="Clear selected base">Clear ✕</button></div></div>
     <div class="tags">${b.v ? '<span class="t vlat">VLAT</span>' : ""}${b.l ? '<span class="t lat">LAT</span>' : ""}${b.m ? '<span class="t maffs">MAFFS</span>' : ""}${b.hl ? '<span class="t hot">Hot load</span>' : ""}${b.fl ? '<span class="t fnl">Fuel &amp; load</span>' : ""}<span class="t gacc">${b.g}</span>${mapTag(b)}</div>
     ${mapInfoHTML(b)}
-    <div class="mstats"><span>PITS <b>${b.p || "—"}</b></span><span>PARK <b>${b.pk || "—"}</b></span><span>SIMUL <b>${b.ls || "—"}</b></span><span>OFFLOAD <b>${b.oc || "—"}</b></span></div>
+    <div class="mstats"><span>PITS <b>${esc(b.p || "—")}</b></span><span>PARK <b>${esc(b.pk || "—")}</b></span><span>SIMUL <b>${esc(b.ls || "—")}</b></span><span>OFFLOAD <b>${esc(b.oc || "—")}</b></span></div>
     ${b.rt ? `<div class="rt">Retardant: <b>${esc(b.rt)}</b></div>` : ""}
-    <div class="meta">${b.rf ? "Ramp " + b.rf + " · " : ""}Dispatch: ${esc(b.d || "—")}</div>
+    <div class="meta">${b.rf ? "Ramp " + esc(b.rf) + " · " : ""}Dispatch: ${esc(b.d || "—")}</div>
     <div class="deck"><h4>${lastUpdate ? onDeck.length + " ON RAMP · " : ""}ADS-B ${lastUpdate ? "as of " + new Date(lastUpdate).toLocaleTimeString() : "(no data yet — open Fleet Board or press Refresh)"}</h4>
-    <div class="dl">${onDeck.length ? onDeck.map((s) => `<div>${s.fl.id} · ${s.fl.r} · ${esc(s.fl.t)} · ${s.fl.g.toLocaleString()} gal ${s.c.persisted ? "· shut down, last seen " + fmtAge(s.a!.age) + " ago" : s.c.stale ? "(stale " + fmtAge(s.a!.age) + ")" : ""}${leadFlagHTML(s.fl)}</div>`).join("") : "<div>None seen on this ramp. Aircraft that shut down while this board was tracking them are held here automatically — but tankers parked before the board ever saw them will not appear.</div>"}
-    ${inbound.length ? '<div style="margin-top:6px">Possibly inbound: ' + inbound.sort((a, b) => a.d - b.d).map((i) => `${i.st.fl.id} (${Math.round(i.d)} NM${i.eta != null ? ", ETA " + i.eta + " min" : ""})`).join(", ") + "</div>" : ""}</div></div>`;
+    <div class="dl">${onDeck.length ? onDeck.map((s) => `<div>${esc(s.fl.id)} · ${esc(s.fl.r)} · ${esc(s.fl.t)} · ${s.fl.g.toLocaleString()} gal ${s.c.persisted ? "· shut down, last seen " + fmtAge(s.a!.age) + " ago" : s.c.stale ? "(stale " + fmtAge(s.a!.age) + ")" : ""}${leadFlagHTML(s.fl)}</div>`).join("") : "<div>None seen on this ramp. Aircraft that shut down while this board was tracking them are held here automatically — but tankers parked before the board ever saw them will not appear.</div>"}
+    ${inbound.length ? '<div style="margin-top:6px">Possibly inbound: ' + inbound.sort((a, b) => a.d - b.d).map((i) => `${esc(i.st.fl.id)} (${Math.round(i.d)} NM${i.eta != null ? ", ETA " + i.eta + " min" : ""})`).join(", ") + "</div>" : ""}</div></div>`;
 }
 
 function filteredBases() {
@@ -1788,16 +1788,16 @@ function eteHTML(b: Base, d: number) {
     const sunset = !repo && !na && !!light && light.includes(SUNSET_SUPERVISION_MSG);
     return { m, spd, min, ships, gal, here, na, arr, light, sunset, estSpd: repo && m.repo == null };
   }).sort((a, c) => +!!a.na - +!!c.na || a.min - c.min);
-  let h = `<div class="ete" id="ete-${b.c}">
+  let h = `<div class="ete" id="ete-${esc(b.c)}">
     <div class="etehead">
-      <div class="ttl">${b.c} → ${fireName ? esc(fireName) : "point"} <span>DTF ${Math.round(d)} NM</span></div>
+      <div class="ttl">${esc(b.c)} → ${fireName ? esc(fireName) : "point"} <span>DTF ${Math.round(d)} NM</span></div>
       <div class="eteseg" role="group" aria-label="Load state">
         <button data-eteprof="fire" class="${repo ? "" : "on"}" aria-pressed="${!repo}">Loaded</button>
         <button data-eteprof="repo" class="${repo ? "on" : ""}" aria-pressed="${repo}">Unloaded</button>
       </div>
     </div>
     ${repo ? "" : `<div class="etesun">At the ${fireName ? "fire" : "point"}: <b>Sunset ${fmtClock(sun.sunset, tz, true)}</b> · <b>Pumpkin ${fmtClock(dayEnd, tz, true)}</b>${untilStr(dayEnd) && untilStr(dayEnd) !== "passed" ? ` <span>(${untilStr(dayEnd)})</span>` : ""}</div>`}
-    ${crossTz ? `<div class="etetz">${b.c} is on a different clock than the ${fireName ? "fire" : "point"} — legs below show <b>departure in ${b.c} time</b> and <b>arrival in ${fireName ? "fire" : "point"} time</b>.</div>` : ""}`;
+    ${crossTz ? `<div class="etetz">${esc(b.c)} is on a different clock than the ${fireName ? "fire" : "point"} — legs below show <b>departure in ${esc(b.c)} time</b> and <b>arrival in ${fireName ? "fire" : "point"} time</b>.</div>` : ""}`;
   const dest = fireName ? esc(fireName) : "point";
   const supHTML = sunsetSupervisionHTML(b.c);
   for (const r of rows) {
@@ -1810,7 +1810,7 @@ function eteHTML(b: Base, d: number) {
     const tmSmall = r.na ? "—" : crossTz ? arrVerb.trim() : arrVerb + fmtClock(r.arr, tz, true);
     const legLine =
       !r.na && crossTz
-        ? `<div class="eteleg">Depart <b>${b.c}</b> ${fmtClock(departNow, baseTz, true)} → ${repo ? "arrive" : "over"} <b>${dest}</b> ${fmtClock(r.arr, tz, true)} <span>· ${fmtETE(r.min)} en route</span></div>`
+        ? `<div class="eteleg">Depart <b>${esc(b.c)}</b> ${fmtClock(departNow, baseTz, true)} → ${repo ? "arrive" : "over"} <b>${esc(dest)}</b> ${fmtClock(r.arr, tz, true)} <span>· ${fmtETE(r.min)} en route</span></div>`
         : "";
     h += `<div class="eterow${r.na ? " na" : ""}">
       <div class="mdl">${r.m.n}${r.here.map((id) => `<span class="ramp">${esc(rampHereLabel(id))}</span>`).join("")}</div>
@@ -1864,19 +1864,19 @@ function renderFinder() {
       const ct = fleetStates().filter((s) => s.c.code === "base" && s.c.base && s.c.base.c === b.c).length;
       if (ct) deckCt = `<span class="t" style="background:#1B2733;color:#fff">${ct} ON RAMP</span>`;
     }
-    h += `<div class="row" data-base="${b.c}">
+    h += `<div class="row" data-base="${esc(b.c)}">
       <div class="dme"><div class="nm">${Math.round(r.d)}</div><div class="u">DTF NM · #${i + 1}</div>
         <div class="brg" title="Heading from base to fire">${String(Math.round(r.br)).padStart(3, "0")}°T</div>
         <div class="rbar"><i style="width:${Math.max(6, (r.d / maxd) * 100).toFixed(0)}%"></i></div></div>
       <div class="bmain">
-        <div class="bname">${esc(b.n)}<span class="code">${b.c}</span></div>
+        <div class="bname">${esc(b.n)}<span class="code">${esc(b.c)}</span></div>
         <div class="tags">${b.v ? '<span class="t vlat">VLAT</span>' : ""}${b.l ? '<span class="t lat">LAT</span>' : ""}${b.m ? '<span class="t maffs">MAFFS</span>' : ""}${b.hl ? '<span class="t hot">Hot load</span>' : ""}${b.fl ? '<span class="t fnl">Fuel &amp; load</span>' : ""}<span class="t gacc">${b.g}</span>${b.bf ? '<span class="t bf">FAA coords</span>' : ""}${mapTag(b)}${deckCt}</div>
-        <div class="mstats"><span>PITS <b>${b.p || "—"}</b></span><span>PARK <b>${b.pk || "—"}</b></span><span>SIMUL <b>${b.ls || "—"}</b></span><span>OFFLOAD <b>${b.oc || "—"}</b></span><span>ELEV <b>${b.el ?? "—"}</b></span></div>
+        <div class="mstats"><span>PITS <b>${esc(b.p || "—")}</b></span><span>PARK <b>${esc(b.pk || "—")}</b></span><span>SIMUL <b>${esc(b.ls || "—")}</b></span><span>OFFLOAD <b>${esc(b.oc || "—")}</b></span><span>ELEV <b>${b.el ?? "—"}</b></span></div>
         ${mapInfoHTML(b)}
         ${b.rt ? `<div class="rt">Retardant: <b>${esc(b.rt)}</b></div>` : '<div class="rt" style="color:var(--muted)">Retardant: not listed in ATBD</div>'}
-        <div class="meta">${b.rf ? "Ramp " + b.rf + " · " : ""}Dispatch: ${esc(b.d || "—")}</div>
+        <div class="meta">${b.rf ? "Ramp " + esc(b.rf) + " · " : ""}Dispatch: ${esc(b.d || "—")}</div>
         ${b.hz ? `<div class="hz">⚠ ${esc(b.hz)}</div>` : ""}
-        <button class="etebtn" data-ete="${b.c}" aria-expanded="${eteOpen.has(b.c)}" aria-controls="ete-${b.c}">${eteOpen.has(b.c) ? "Hide ETE" : "ETE by tanker"}</button>
+        <button class="etebtn" data-ete="${esc(b.c)}" aria-expanded="${eteOpen.has(b.c)}" aria-controls="ete-${esc(b.c)}">${eteOpen.has(b.c) ? "Hide ETE" : "ETE by tanker"}</button>
       </div>${eteOpen.has(b.c) ? eteHTML(b, r.d) : ""}</div>`;
   });
   if (res.length > n) h += `<button class="more" id="moreBtn">Show all ${res.length} bases</button>`;
@@ -2422,14 +2422,14 @@ function renderFleet() {
     } else det = "Never seen this session — LADD-blocked, transponder off, or out of coverage.";
     const watching = customIds.has(s.fl.id);
     h += `<div class="arow ${selHex === s.fl.h ? "sel" : ""}" data-h="${s.fl.h}" data-id="${esc(s.fl.id)}">
-      <div class="tno"><div class="n">${s.fl.id}</div><div class="cls">${esc(classLine(s.fl))}</div>
+        <div class="tno"><div class="n">${esc(s.fl.id)}</div><div class="cls">${esc(classLine(s.fl))}</div>
         <button class="histbtn" data-hh="${s.fl.h || ""}" data-id="${esc(s.fl.id)}">HIST</button>
         <button class="watchbtn${watching ? " on" : ""}" data-watchrow="${esc(s.fl.id)}" title="Add to custom watchlist">${watching ? "WATCHING" : "WATCH"}</button></div>
       <div class="amain">
         <div class="aline1"><span class="st ${s.c.code}">${s.c.code === "fire" ? "ON FIRE TRAFFIC" : s.c.code === "base" ? "AT BASE" : s.c.code === "air" ? "AIRBORNE" : s.c.code === "gndoff" ? "GND OFF-BASE" : "NO SIGNAL"}</span>${s.c.persisted ? '<span class="st nosig">SHUT DOWN</span>' : ""}
         ${kindChip(s.fl)}${tankerMapTag(s.fl, s.a)}<span class="where">${esc(s.c.label)}</span></div>
         <div class="adet">${det}</div>
-        <div class="aop">${s.fl.r ? s.fl.r + " · " : ""}${esc(s.fl.t)} · ${esc(s.fl.o)}</div>
+        <div class="aop">${s.fl.r ? esc(s.fl.r) + " · " : ""}${esc(s.fl.t)} · ${esc(s.fl.o)}</div>
         ${leadFlagHTML(s.fl)}
         ${tankerMapHTML(s.fl, s.a)}
       </div></div>`;
@@ -2589,9 +2589,17 @@ function writeURL() {
 function edToast(msg: string) {
   const el = $("edToast");
   el.textContent = msg;
+  if (msg.startsWith("Not saved")) return;
   window.setTimeout(() => {
     if (el.textContent === msg) el.textContent = "";
   }, 2500);
+}
+
+function setSaveButtons(disabled: boolean) {
+  for (const id of ["edSave", "edRemove", "edOriginal"]) {
+    const btn = document.getElementById(id) as HTMLButtonElement | null;
+    if (btn) btn.disabled = disabled;
+  }
 }
 
 const ROSTER_CACHE_KEY = "atv_roster_cache";
@@ -2605,10 +2613,17 @@ let rosterBanner = "";
 let rosterConflict = "";
 let editorDirty = false;
 let rosterPoll = 0;
+let openVersion = 0;
+let browserSendHidden = false;
+let rosterLogRows: { id: string; at: number; name: string; summary: string }[] = [];
+let rosterLogMore = false;
+let seenVersions: { fleet: Record<string, number>; bases: Record<string, number> } = { fleet: {}, bases: {} };
 
 function rememberRosterCache() {
   localStorage.setItem(ROSTER_CACHE_KEY, JSON.stringify({ at: Date.now(), rev: rosterRev, bases: B, fleet: F, versions: rosterVersions }));
 }
+
+let quietApply = false;
 
 function applyRoster(bases: Base[], fleet: Tail[], versions?: { fleet: Record<string, number>; bases: Record<string, number> }, rev?: number) {
   const openKey = edKey;
@@ -2616,6 +2631,7 @@ function applyRoster(bases: Base[], fleet: Tail[], versions?: { fleet: Record<st
   replaceAll(B, bases);
   replaceAll(F, fleet);
   if (versions) rosterVersions = versions;
+  if (versions && !quietApply) seenVersions = { fleet: { ...versions.fleet }, bases: { ...versions.bases } };
   if (typeof rev === "number") rosterRev = rev;
   rosterReady = true;
   rememberRosterCache();
@@ -2649,7 +2665,9 @@ function loadCachedRoster() {
 async function loadSharedRoster(quiet = false) {
   try {
     const query = quiet && rosterRev ? `?rev=${rosterRev}` : "";
-    const r = await apiFetch("/api/roster" + query, { cache: "no-store" });
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), quiet ? 15000 : 10000);
+    const r = await apiFetch("/api/roster" + query, { cache: "no-store", signal: ctrl.signal }).finally(() => window.clearTimeout(timer));
     if (!r.ok) throw new Error("roster");
     const body = await r.json();
     if (body.unchanged) {
@@ -2661,10 +2679,22 @@ async function loadSharedRoster(quiet = false) {
     const scroll = window.scrollY;
     const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const focusId = active?.id || "";
+    quietApply = quiet;
     applyRoster(body.bases, body.fleet, body.versions, body.rev);
+    quietApply = false;
     rosterBanner = body.warning || "";
     rosterSavingOn = body.saving !== false;
     if (quiet) {
+      if (mode === "editor" && edDraft && edKey && !editorDirty) {
+        const liveVersion = recordVersion(edKind === "fleet" ? "fleet" : "base", edKey);
+        if (liveVersion !== openVersion) {
+          const found = edKind === "fleet" ? F.find((row) => row.id === edKey) : B.find((row) => row.c === edKey);
+          if (found) {
+            edDraft = structuredClone(found);
+            openVersion = liveVersion;
+          }
+        }
+      }
       render();
       window.scrollTo(0, scroll);
       if (focusId) document.getElementById(focusId)?.focus();
@@ -2898,7 +2928,14 @@ async function saveTailRecord(tail: Tail) {
     edToast("Type your name before the first save.");
     return;
   }
-  const result = await postRoster("/api/roster/save", { kind: "fleet", key: tail.id, version: recordVersion("fleet", tail.id), record: tail, name });
+  const version = edKey === tail.id ? openVersion : seenVersions.fleet[tail.id] || 0;
+  const result = await postRoster("/api/roster/save", { kind: "fleet", key: tail.id, version, record: tail, name });
+  if (result.status === 409) {
+    pendingConflict = { kind: "fleet", key: tail.id, record: tail, version: Number(result.body.version || 0), current: (result.body.current as Tail) || null };
+    showEdErr("Someone else changed this. Choose Keep theirs or Save mine anyway.");
+    render();
+    return;
+  }
   if (result.status !== 200 || result.body.ok !== true) {
     edToast("Not saved. " + String(result.body.error || "The server did not save it."));
     return;
@@ -3004,7 +3041,7 @@ function input(name: string, label: string, value: string, extra = "", wide = fa
   return `<label class="${wide ? "wide" : ""}">${label}${extra ? "<br>" + extra : ""}<input data-f="${name}" value="${esc(value)}"></label>`;
 }
 
-function renderEditor() {
+function renderEditor(keepForm = false) {
   $("deckPanel").innerHTML = "";
   $("list").innerHTML = "";
   $("stat").innerHTML = "";
@@ -3024,9 +3061,11 @@ function renderEditor() {
             `<button type="button" class="editem${edKey === b.c && !edNew ? " on" : ""}" data-edkey="${esc(b.c)}"><b>${esc(b.n)}</b><small>${esc(b.c)} · ${esc(b.g)}</small></button>`,
         );
   $("edList").innerHTML = items.length ? items.join("") : `<div class="edempty">Nothing matches.</div>`;
-  $("edForm").innerHTML = edFormHTML();
-  paintSilPreview();
-  rememberShape();
+  if (!keepForm || !document.getElementById("edRecord")) {
+    $("edForm").innerHTML = edFormHTML();
+    paintSilPreview();
+    rememberShape();
+  }
   loadSuggestions();
 }
 
@@ -3234,25 +3273,40 @@ function showEdErr(msg: string) {
 }
 
 let saveBusy = false;
-let pendingConflict: { kind: "fleet" | "base"; key: string; record: Tail | Base; version: number; current: Tail | Base | null } | null = null;
+let pendingConflict: { kind: "fleet" | "base"; key: string; record: Tail | Base; version: number; current: Tail | Base | null; undoId?: string; remove?: boolean } | null = null;
 
 async function postRoster(path: string, body: Record<string, unknown>) {
-  const r = await apiFetch(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...editorHeaders() },
-    body: JSON.stringify(body),
-  });
-  const text = await r.text();
-  let parsed: Record<string, unknown> = {};
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), 15000);
   try {
-    parsed = JSON.parse(text);
-  } catch {
-    parsed = { error: "Not saved" };
+    const r = await apiFetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...editorHeaders() },
+      body: JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+    const text = await r.text();
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = { error: "The server did not save it." };
+    }
+    return { status: r.status, body: parsed };
+  } catch (err) {
+    const reason = err instanceof Error && err.name === "AbortError" ? "The server took too long." : "The network request failed.";
+    return { status: 0, body: { error: reason } };
+  } finally {
+    window.clearTimeout(timer);
   }
-  return { status: r.status, body: parsed };
 }
 
-async function saveEditor(replace = false) {
+function saveVersion(kind: "fleet" | "base", key: string | null, adding: boolean) {
+  if (!adding) return openVersion;
+  return recordVersion(kind, key);
+}
+
+async function saveEditor(forcedVersion?: number) {
   if (saveBusy) return;
   if (!rosterReady || !rosterSavingOn) {
     showEdErr("Not saved. The shared roster is not ready.");
@@ -3277,10 +3331,16 @@ async function saveEditor(replace = false) {
       return;
     }
     saveBusy = true;
+    setSaveButtons(true);
     edToast("Saving...");
     const key = edNew ? read.tail.id : edKey || read.tail.id;
-    const result = await postRoster("/api/roster/save", { kind: "fleet", key, version: recordVersion("fleet", edNew ? null : edKey), record: read.tail, name, replace });
-    saveBusy = false;
+    let result: { status: number; body: Record<string, unknown> };
+    try {
+      result = await postRoster("/api/roster/save", { kind: "fleet", key, version: forcedVersion ?? saveVersion("fleet", key, edNew), record: read.tail, name });
+    } finally {
+      saveBusy = false;
+      setSaveButtons(false);
+    }
     if (result.status === 409) {
       pendingConflict = { kind: "fleet", key, record: read.tail, version: Number(result.body.version || 0), current: (result.body.current as Tail) || null };
       edDraft = structuredClone(read.tail);
@@ -3297,6 +3357,7 @@ async function saveEditor(replace = false) {
     rosterConflict = "";
     edKey = read.tail.id;
     edDraft = structuredClone(read.tail);
+    openVersion = recordVersion("fleet", edKey);
   } else {
     const read = readBase();
     if ("error" in read) {
@@ -3310,10 +3371,16 @@ async function saveEditor(replace = false) {
       return;
     }
     saveBusy = true;
+    setSaveButtons(true);
     edToast("Saving...");
     const key = edNew ? read.base.c : edKey || read.base.c;
-    const result = await postRoster("/api/roster/save", { kind: "base", key, version: recordVersion("base", edNew ? null : edKey), record: read.base, name, replace });
-    saveBusy = false;
+    let result: { status: number; body: Record<string, unknown> };
+    try {
+      result = await postRoster("/api/roster/save", { kind: "base", key, version: forcedVersion ?? saveVersion("base", key, edNew), record: read.base, name });
+    } finally {
+      saveBusy = false;
+      setSaveButtons(false);
+    }
     if (result.status === 409) {
       pendingConflict = { kind: "base", key, record: read.base, version: Number(result.body.version || 0), current: (result.body.current as Base) || null };
       edDraft = structuredClone(read.base);
@@ -3330,6 +3397,7 @@ async function saveEditor(replace = false) {
     rosterConflict = "";
     edKey = read.base.c;
     edDraft = structuredClone(read.base);
+    openVersion = recordVersion("base", edKey);
   }
   edNew = false;
   edQuery = "";
@@ -3338,17 +3406,60 @@ async function saveEditor(replace = false) {
 }
 
 let rosterLogOffset = 0;
-async function paintRosterLog() {
+async function paintRosterLog(reset = false) {
   const box = document.getElementById("rosterLog");
   if (!box || !editorUnlocked()) return;
+  if (reset) {
+    rosterLogOffset = 0;
+    rosterLogRows = [];
+  }
   const r = await apiFetch(`/api/roster/log?offset=${rosterLogOffset}&limit=50`, { cache: "no-store", headers: editorHeaders() });
   if (!r.ok) return;
   const body = await r.json();
-  const rows = (body.rows || []).map((row: { id: string; at: number; name: string; summary: string }) => {
-    const when = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(new Date(row.at));
+  const incoming = (body.rows || []) as { id: string; at: number; name: string; summary: string }[];
+  const seen = new Set(rosterLogRows.map((row) => row.id));
+  for (const row of incoming) if (!seen.has(row.id)) rosterLogRows.push(row);
+  rosterLogMore = !!body.more;
+  const rows = rosterLogRows.map((row) => {
+    const when = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(row.at));
     return `<div class="ednote">${esc(when)} · ${esc(row.name)} · ${esc(row.summary)} <button type="button" data-undo="${esc(row.id)}">Undo</button></div>`;
   }).join("");
-  box.innerHTML = `<h3>Recent changes</h3>${rows || `<div class="ednote">No changes yet.</div>`}${body.more ? `<button type="button" id="rosterMore">Show more</button>` : ""}`;
+  box.innerHTML = `<h3>Recent changes</h3>${rows || `<div class="ednote">No changes yet.</div>`}${rosterLogMore ? `<button type="button" id="rosterMore">Show more</button>` : ""}`;
+}
+
+function stableValue(value: unknown): string {
+  if (Array.isArray(value)) return "[" + value.map((item) => stableValue(item)).sort().join(",") + "]";
+  if (value && typeof value === "object") {
+    return "{" + Object.keys(value as object).sort().map((key) => key + ":" + stableValue((value as Record<string, unknown>)[key])).join(",") + "}";
+  }
+  return JSON.stringify(value ?? null);
+}
+
+function plainField(value: unknown): string {
+  if (value == null || value === "") return "blank";
+  if (Array.isArray(value) && value.length && Array.isArray(value[0])) return (value as string[][]).map((range) => range.join(" - ")).join(", ");
+  if (Array.isArray(value)) return value.join(", ") || "blank";
+  return String(value);
+}
+
+function fieldDiffs(live: Record<string, unknown> | undefined, mine: Record<string, unknown>, label: string) {
+  const keys = new Set([...Object.keys(live || {}), ...Object.keys(mine)]);
+  const bits: string[] = [];
+  for (const key of keys) {
+    if (stableValue(live?.[key]) === stableValue(mine[key])) continue;
+    bits.push(`${label} · ${key} · ${plainField(live?.[key])} to ${plainField(mine[key])}`);
+  }
+  return bits;
+}
+
+function repairedBrowserFleet(fleet: Tail[]) {
+  const repaired = repairSavedHexes(fleet);
+  return mergeBundledShapes(repaired.fleet, BUNDLED_F).map((tail) => {
+    const next = { ...tail };
+    if (next.delay == null && next.su != null && next.su > 0) next.delay = next.su;
+    delete next.su;
+    return next;
+  });
 }
 
 function browserDiffs() {
@@ -3356,14 +3467,19 @@ function browserDiffs() {
   if (!saved) return [];
   const sent = new Set<string>(JSON.parse(localStorage.getItem(ROSTER_SENT_KEY) || "[]"));
   const diffs: { id: string; text: string; kind: "fleet" | "base"; key: string; record: Tail | Base | null }[] = [];
+  const browserFleet = repairedBrowserFleet(saved.fleet);
   const fleetNow = new Map(F.map((row) => [row.id, row]));
-  const fleetOld = new Map(saved.fleet.map((row) => [row.id, row]));
+  const fleetOld = new Map(browserFleet.map((row) => [row.id, row]));
   for (const [id, row] of fleetOld) {
     const mark = "fleet:" + id;
     if (sent.has(mark)) continue;
     const live = fleetNow.get(id);
-    if (!live) diffs.push({ id: mark, text: `${id} · added in this browser`, kind: "fleet", key: id, record: row });
-    else if (JSON.stringify(live) !== JSON.stringify(row)) diffs.push({ id: mark, text: `${id} · changed in this browser`, kind: "fleet", key: id, record: row });
+    const edited = (rosterVersions.fleet[id] || 0) > 0 ? " · already edited on the shared roster" : "";
+    if (!live) diffs.push({ id: mark, text: `${id} · added in this browser${edited}`, kind: "fleet", key: id, record: row });
+    else {
+      const bits = fieldDiffs(live as unknown as Record<string, unknown>, row as unknown as Record<string, unknown>, id);
+      if (bits.length) diffs.push({ id: mark, text: bits.join("; ") + edited, kind: "fleet", key: id, record: row });
+    }
   }
   for (const [id] of fleetNow) {
     const mark = "fleet:" + id;
@@ -3375,8 +3491,12 @@ function browserDiffs() {
     const mark = "base:" + code;
     if (sent.has(mark)) continue;
     const live = baseNow.get(code);
-    if (!live) diffs.push({ id: mark, text: `${code} · added in this browser`, kind: "base", key: code, record: row });
-    else if (JSON.stringify(live) !== JSON.stringify(row)) diffs.push({ id: mark, text: `${code} · changed in this browser`, kind: "base", key: code, record: row });
+    const edited = (rosterVersions.bases[code] || 0) > 0 ? " · already edited on the shared roster" : "";
+    if (!live) diffs.push({ id: mark, text: `${code} · added in this browser${edited}`, kind: "base", key: code, record: row });
+    else {
+      const bits = fieldDiffs(live as unknown as Record<string, unknown>, row as unknown as Record<string, unknown>, code);
+      if (bits.length) diffs.push({ id: mark, text: bits.join("; ") + edited, kind: "base", key: code, record: row });
+    }
   }
   for (const [code] of baseNow) {
     const mark = "base:" + code;
@@ -3388,6 +3508,7 @@ function browserDiffs() {
 function paintBrowserSend() {
   const box = document.getElementById("rosterSend");
   if (!box) return;
+  if (box.querySelector("[data-send]")) return;
   const diffs = browserDiffs();
   if (!diffs.length) {
     box.innerHTML = "";
@@ -3403,7 +3524,12 @@ function conflictHTML() {
   const theirs = current as unknown as Record<string, unknown>;
   const keys = [...new Set([...Object.keys(mine), ...Object.keys(theirs)])].filter((key) => JSON.stringify(mine[key]) !== JSON.stringify(theirs[key]));
   const rows = keys.map((key) => `<div>${esc(key)}: theirs ${esc(JSON.stringify(theirs[key] ?? ""))}, yours ${esc(JSON.stringify(mine[key] ?? ""))}</div>`).join("");
-  return `<div class="stalewarn">${rows}<button type="button" id="keepTheirs">Keep theirs</button> <button type="button" id="saveMine">Save mine anyway</button></div>`;
+  const mineLabel = pendingConflict.undoId ? "Undo anyway" : "Save mine anyway";
+  const mineHead = pendingConflict.undoId ? "undo would put back" : "yours";
+  const undoRows = pendingConflict.undoId
+    ? keys.map((key) => `<div>${esc(key)}: now ${esc(JSON.stringify(theirs[key] ?? ""))}, ${mineHead} ${esc(JSON.stringify(mine[key] ?? ""))}</div>`).join("")
+    : rows;
+  return `<div class="stalewarn">${undoRows}<button type="button" id="keepTheirs">Keep theirs</button> <button type="button" id="saveMine">${mineLabel}</button></div>`;
 }
 
 function render() {
@@ -3415,14 +3541,14 @@ function render() {
     const nameBox = document.getElementById("edName") as HTMLInputElement | null;
     if (nameBox && !nameBox.value) nameBox.value = localStorage.getItem(EDITOR_NAME_KEY) || "";
     notes.innerHTML = `${rosterBanner ? `<div class="stalewarn">${esc(rosterBanner)}</div>` : ""}${rosterConflict ? `<div class="stalewarn">${esc(rosterConflict)}</div>` : ""}${pendingConflict ? conflictHTML() : ""}`;
-    void paintRosterLog();
-    paintBrowserSend();
+    if (!document.getElementById("rosterLog")?.childElementCount) void paintRosterLog(true);
+    if (!browserSendHidden) paintBrowserSend();
   }
   $("deckPanel").innerHTML = deckHTML();
   if (mode === "finder") renderFinder();
   else if (mode === "fleet") renderFleet();
   else if (mode === "tac") renderTac();
-  else renderEditor();
+  else renderEditor(mode === "editor" && editorDirty && !!document.getElementById("edRecord"));
   writeURL();
 }
 
@@ -3880,7 +4006,10 @@ function showMarker(index: number) {
   const point = trackPoints[index];
   if (!point) return;
   trackSession.setMarker(index);
-  if (trackMarker) trackMarker.setLatLng([point.lat, point.lon]);
+  if (trackMarker) {
+    trackMarker.setLatLng([point.lat, point.lon]);
+    trackMarker.setStyle({ fillColor: trackColor(point) });
+  }
   const zone = String(trackMeta?.zone || "America/Denver");
   const clock = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit", second: "2-digit" }).format(new Date(point.t));
   const facts = markerFacts(point, clock, String(trackMeta?.zoneShort || ""));
@@ -3998,7 +4127,7 @@ function drawChartNow(points: TrackPoint[]) {
   const keepMarker = trackSession.refreshKeeps().marker;
   const focusId = document.activeElement instanceof HTMLElement && chart.contains(document.activeElement) ? document.activeElement.id : "";
   const groundOnly = trackMeta.kind === "ground";
-  chart.innerHTML = `<div class="charthead"><div class="bname">${esc(String(title))}</div><button type="button" id="trackClose">Close</button></div>${unavailable}${factsHtml()}${groundOnly ? "" : `<svg role="img" aria-label="Height above ground"></svg><div class="hint">Height above ground, approx.</div>`}${sliderHtml(points, !groundOnly)}<div class="hint">${TRACK_CREDIT}</div>`;
+  chart.innerHTML = `<div class="charthead"><div class="bname">${esc(String(title))}</div><button type="button" id="trackClose">Close</button></div>${unavailable}${factsHtml()}${groundOnly ? "" : `<svg role="img" aria-label="Height above ground"></svg>`}${sliderHtml(points, !groundOnly)}${groundOnly ? "" : `<div class="hint">Height above ground, approx.</div>`}<div class="hint">${TRACK_CREDIT}</div>`;
   chart.querySelector("#trackClose")?.addEventListener("click", () => clearTrack());
   chart.querySelector("#trackRetry")?.addEventListener("click", () => retryTrack());
   bindSlider(points);
@@ -4309,6 +4438,8 @@ function keepEditorTyping() {
 }
 
 function enterEditor() {
+  browserSendHidden = false;
+  rosterLogRows = [];
   mode = "editor";
   $("editorGate").hidden = true;
   $("mEdit").setAttribute("aria-expanded", "false");
@@ -4850,6 +4981,8 @@ function bind() {
   $("edAdd").onclick = () => {
     edNew = true;
     edKey = null;
+    openVersion = 0;
+    editorDirty = false;
     edDraft = edKind === "fleet" ? blankTail() : blankBase();
     if (edKind === "fleet") loadDaysOffEditor(edDraft as Tail);
     render();
@@ -4966,13 +5099,17 @@ function bind() {
     if (row) {
       edNew = false;
       edKey = row.dataset.edkey || null;
+      editorDirty = false;
+      rosterConflict = "";
       if (edKind === "fleet") {
         const found = F.find((x) => x.id === edKey);
         edDraft = found ? structuredClone(found) : null;
+        openVersion = recordVersion("fleet", edKey);
         if (found) loadDaysOffEditor(found);
       } else {
         const found = B.find((x) => x.c === edKey);
         edDraft = found ? structuredClone(found) : null;
+        openVersion = recordVersion("base", edKey);
       }
       render();
       return;
@@ -5009,6 +5146,7 @@ function bind() {
       });
     }
     if (t.closest("#sendLater")) {
+      browserSendHidden = true;
       const box = document.getElementById("rosterSend");
       if (box) box.innerHTML = "";
     }
@@ -5068,12 +5206,53 @@ function bind() {
     if (t.closest("#saveMine") && pendingConflict) {
       const pending = pendingConflict;
       pendingConflict = null;
+      if (pending.undoId) {
+        const name = editorName();
+        void postRoster("/api/roster/undo", { id: pending.undoId, name, version: pending.version }).then((result) => {
+          if (result.status === 409) {
+            pendingConflict = { ...pending, version: Number(result.body.version || 0), current: (result.body.current as Tail | Base) || null, record: (result.body.restore as Tail | Base) || pending.record };
+            showEdErr("Someone else changed this. Choose Keep theirs or Undo anyway.");
+            render();
+            return;
+          }
+          if (result.status !== 200 || result.body.ok !== true) {
+            showEdErr("Not saved. " + String(result.body.error || "Undo failed."));
+            return;
+          }
+          applyRoster(result.body.bases as Base[], result.body.fleet as Tail[], result.body.versions as { fleet: Record<string, number>; bases: Record<string, number> }, Number(result.body.rev));
+          edToast("Saved for everyone.");
+          void paintRosterLog(true);
+          render();
+        });
+        return;
+      }
+      if (pending.remove) {
+        const name = editorName();
+        void postRoster("/api/roster/remove", { kind: pending.kind, key: pending.key, version: pending.version, name }).then((result) => {
+          if (result.status === 409) {
+            pendingConflict = { ...pending, version: Number(result.body.version || 0), current: (result.body.current as Tail | Base) || null };
+            showEdErr("Someone else changed this. Choose Keep theirs or Save mine anyway.");
+            render();
+            return;
+          }
+          if (result.status !== 200 || result.body.ok !== true) {
+            showEdErr("Not saved. " + String(result.body.error || "The server did not save it."));
+            return;
+          }
+          applyRoster(result.body.bases as Base[], result.body.fleet as Tail[], result.body.versions as { fleet: Record<string, number>; bases: Record<string, number> }, Number(result.body.rev));
+          edKey = null;
+          edDraft = null;
+          edToast("Saved for everyone.");
+          void paintRosterLog(true);
+          render();
+        });
+        return;
+      }
       edKind = pending.kind;
       edKey = pending.key;
       edDraft = structuredClone(pending.record);
-      if (pending.kind === "fleet") rosterVersions.fleet[pending.key] = pending.version;
-      else rosterVersions.bases[pending.key] = pending.version;
-      void saveEditor(true);
+      openVersion = pending.version;
+      void saveEditor(pending.version);
     }
     if (t.closest("#edOriginal") && edKey) {
       if (!window.confirm("Use the original record? This replaces the shared edit for everyone.")) return;
@@ -5082,8 +5261,31 @@ function bind() {
         showEdErr("There is no original record. Use Remove to take it off the roster.");
         return;
       }
-      edDraft = structuredClone(original);
-      void saveEditor();
+      const name = editorName();
+      if (!name) {
+        showEdErr("Type your name before the first save.");
+        return;
+      }
+      void postRoster("/api/roster/restore", { kind: edKind === "fleet" ? "fleet" : "base", key: edKey, version: openVersion, name }).then((result) => {
+        if (result.status === 409) {
+          pendingConflict = { kind: edKind === "fleet" ? "fleet" : "base", key: edKey || "", record: (edDraft || original) as Tail | Base, version: Number(result.body.version || 0), current: (result.body.current as Tail | Base) || null };
+          showEdErr("Someone else changed this. Choose Keep theirs or Save mine anyway.");
+          render();
+          return;
+        }
+        if (result.status !== 200 || result.body.ok !== true) {
+          showEdErr("Not saved. " + String(result.body.error || "The server did not save it."));
+          return;
+        }
+        applyRoster(result.body.bases as Base[], result.body.fleet as Tail[], result.body.versions as { fleet: Record<string, number>; bases: Record<string, number> }, Number(result.body.rev));
+        const found = edKind === "fleet" ? F.find((row) => row.id === edKey) : B.find((row) => row.c === edKey);
+        edDraft = found ? structuredClone(found) : null;
+        openVersion = recordVersion(edKind === "fleet" ? "fleet" : "base", edKey);
+        editorDirty = false;
+        edToast("Saved for everyone.");
+        void paintRosterLog(true);
+        render();
+      });
     }
     if (t.closest("[data-undo]")) {
       const id = (t.closest("[data-undo]") as HTMLElement).dataset.undo;
@@ -5094,8 +5296,16 @@ function bind() {
       }
       void postRoster("/api/roster/undo", { id, name }).then((result) => {
         if (result.status === 409) {
-          pendingConflict = { kind: "fleet", key: String(result.body.key || ""), record: (result.body.current as Tail) || blankTail(), version: Number(result.body.version || 0), current: (result.body.current as Tail) || null };
-          showEdErr("Someone else changed this. Choose Keep theirs or Save mine anyway.");
+          const kind = result.body.kind === "base" ? "base" : "fleet";
+          pendingConflict = {
+            kind,
+            key: String(result.body.key || ""),
+            record: (result.body.restore as Tail | Base) || (kind === "base" ? blankBase() : blankTail()),
+            version: Number(result.body.version || 0),
+            current: (result.body.current as Tail | Base) || null,
+            undoId: id,
+          };
+          showEdErr("Someone else changed this. Choose Keep theirs or Undo anyway.");
           render();
           return;
         }
@@ -5116,7 +5326,13 @@ function bind() {
         showEdErr("Type your name before the first save.");
         return;
       }
-      void postRoster("/api/roster/remove", { kind: edKind === "fleet" ? "fleet" : "base", key: label, version: recordVersion(edKind === "fleet" ? "fleet" : "base", label), name }).then((result) => {
+      void postRoster("/api/roster/remove", { kind: edKind === "fleet" ? "fleet" : "base", key: label, version: openVersion, name }).then((result) => {
+        if (result.status === 409) {
+          pendingConflict = { kind: edKind === "fleet" ? "fleet" : "base", key: label, record: (edDraft || (edKind === "fleet" ? blankTail() : blankBase())) as Tail | Base, version: Number(result.body.version || 0), current: (result.body.current as Tail | Base) || null, remove: true };
+          showEdErr("Someone else changed this. Choose Keep theirs or Save mine anyway.");
+          render();
+          return;
+        }
         if (result.status !== 200 || result.body.ok !== true) {
           showEdErr("Not saved. " + String(result.body.error || "The server did not save it."));
           return;

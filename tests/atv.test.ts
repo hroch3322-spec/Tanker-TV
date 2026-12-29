@@ -653,7 +653,7 @@ describe("clock zone labels", () => {
 
 describe("esc", () => {
   it("neutralizes HTML in incident names", () => {
-    expect(esc('<img src=x onerror=alert(1)>')).toBe("&lt;img src=x onerror=alert(1)>");
+    expect(esc('<img src=x onerror=alert(1)>')).toBe("&lt;img src=x onerror=alert(1)&gt;");
   });
 });
 

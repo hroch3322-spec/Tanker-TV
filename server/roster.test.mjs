@@ -189,4 +189,80 @@ describe("shared roster", () => {
     expect(long.status).toBe(400);
     expect(existsSync(join(dataDir, "roster", "current.json"))).toBe(false);
   });
+
+  it("ignores replace and still returns 409 for a stale version", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-roster-"));
+    const store = createRosterStore({ dataDir, fleet, bases });
+    await store.save({ kind: "fleet", key: "T-900", version: 0, record: sampleTail(), name: "Pat" });
+    await store.save({ kind: "fleet", key: "T-900", version: 1, record: { ...sampleTail(), o: "Bob" }, name: "Bob" });
+    const stale = await store.save({ kind: "fleet", key: "T-900", version: 1, record: { ...sampleTail(), o: "Ann" }, name: "Ann", replace: true });
+    expect(stale.status).toBe(409);
+    expect(store.snapshot().fleet.find((row) => row.id === "T-900").o).toBe("Bob");
+  });
+
+  it("lets a removed aircraft be added back with the removal version", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-roster-"));
+    const store = createRosterStore({ dataDir, fleet, bases });
+    await store.remove({ kind: "fleet", key: "T-01", version: 0, name: "Pat" });
+    const removedVersion = store.snapshot().versions.fleet["T-01"];
+    const back = await store.save({ kind: "fleet", key: "T-01", version: removedVersion, record: fleet.find((row) => row.id === "T-01"), name: "Pat" });
+    expect(back.status).toBe(200);
+    expect(store.snapshot().fleet.some((row) => row.id === "T-01")).toBe(true);
+  });
+
+  it("writes the roster and log together and keeps saving if the daily copy fails", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-roster-"));
+    mkdirSync(join(dataDir, "roster"), { recursive: true });
+    writeFileSync(join(dataDir, "roster", "daily"), "not a folder");
+    const store = createRosterStore({ dataDir, fleet, bases });
+    const saved = await store.save({ kind: "fleet", key: "T-900", version: 0, record: sampleTail(), name: "Pat" });
+    expect(saved.status).toBe(200);
+    const disk = JSON.parse(readFileSync(join(dataDir, "roster", "current.json"), "utf8"));
+    expect(disk.fleet["T-900"].record.o).toBe("Test");
+    expect(disk.log.length).toBe(1);
+  });
+
+  it("keeps saving off after a restart when the roster is damaged and no copy is good", () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-roster-"));
+    mkdirSync(join(dataDir, "roster"), { recursive: true });
+    writeFileSync(join(dataDir, "roster", "current.json"), "{bad");
+    const first = createRosterStore({ dataDir, fleet, bases });
+    expect(first.saving()).toBe(false);
+    const second = createRosterStore({ dataDir, fleet, bases });
+    expect(second.saving()).toBe(false);
+    expect(second.warning()).toMatch(/Saving is off/);
+  });
+
+  it("sets a damaged log aside instead of replacing it with an empty one", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-roster-"));
+    const store = createRosterStore({ dataDir, fleet, bases });
+    await store.save({ kind: "fleet", key: "T-900", version: 0, record: sampleTail(), name: "Pat" });
+    writeFileSync(join(dataDir, "roster", "log.json"), "{bad");
+    const again = createRosterStore({ dataDir, fleet, bases });
+    expect(again.warning()).toMatch(/log/);
+    expect(readdirSync(join(dataDir, "roster")).some((name) => name.startsWith("log.json.bad-"))).toBe(true);
+  });
+
+  it("removes the edit when the original record is used", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-roster-"));
+    const store = createRosterStore({ dataDir, fleet, bases });
+    const ship = fleet.find((row) => row.id === "T-02");
+    await store.save({ kind: "fleet", key: "T-02", version: 0, record: { ...ship, o: "Edited" }, name: "Pat" });
+    const restored = await store.restore({ kind: "fleet", key: "T-02", version: 1, name: "Pat" });
+    expect(restored.status).toBe(200);
+    const nextFleet = fleet.map((row) => (row.id === "T-02" ? { ...row, o: "New release" } : row));
+    const again = createRosterStore({ dataDir, fleet: nextFleet, bases });
+    expect(again.snapshot().fleet.find((row) => row.id === "T-02").o).toBe("New release");
+  });
+
+  it("refuses unsafe tanker text and wrong field types", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-roster-"));
+    const store = createRosterStore({ dataDir, fleet, bases });
+    const badId = await store.save({ kind: "fleet", key: "T-900", version: 0, record: { ...sampleTail(), id: "<img src=x onerror=alert(1)>" }, name: "Pat" });
+    expect(badId.status).toBe(400);
+    const badRole = await store.save({ kind: "fleet", key: "T-900", version: 0, record: { ...sampleTail(), role: "captain" }, name: "Pat" });
+    expect(badRole.status).toBe(400);
+    const badFlag = await store.save({ kind: "fleet", key: "T-900", version: 0, record: { ...sampleTail(), nia: "yes" }, name: "Pat" });
+    expect(badFlag.status).toBe(400);
+  });
 });

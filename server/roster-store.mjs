@@ -31,7 +31,7 @@ function readJson(file) {
 }
 
 function validOverlay(saved) {
-  return saved && typeof saved === "object" && Number.isFinite(saved.rev) && saved.fleet && typeof saved.fleet === "object" && saved.bases && typeof saved.bases === "object";
+  return saved && typeof saved === "object" && Number.isFinite(saved.rev) && saved.fleet && typeof saved.fleet === "object" && saved.bases && typeof saved.bases === "object" && (saved.log == null || Array.isArray(saved.log));
 }
 
 export function createRosterStore(opts) {
@@ -43,6 +43,7 @@ export function createRosterStore(opts) {
   const currentFile = join(root, "current.json");
   const logFile = join(root, "log.json");
   const dailyDir = join(root, "daily");
+  const savingOffFile = join(root, "saving-off");
 
   let overlay = { rev: 0, fleet: {}, bases: {} };
   let log = [];
@@ -69,17 +70,32 @@ export function createRosterStore(opts) {
 
   function persist(nextOverlay, nextLog) {
     mkdirSync(root, { recursive: true });
-    mkdirSync(dailyDir, { recursive: true });
-    writeAtomic(currentFile, JSON.stringify(nextOverlay));
-    writeAtomic(logFile, JSON.stringify(nextLog));
-    const day = denverDay(nowMs());
-    writeAtomic(join(dailyDir, day + ".json"), JSON.stringify(nextOverlay));
-    const cutoff = denverDay(nowMs() - 30 * DAY_MS);
-    for (const name of readdirSync(dailyDir)) {
-      if (name.slice(0, 10) < cutoff) rmSync(join(dailyDir, name), { force: true });
-    }
     const logCutoff = nowMs() - 365 * DAY_MS;
-    return nextLog.filter((row) => row.at >= logCutoff);
+    const kept = nextLog.filter((row) => row.at >= logCutoff);
+    writeAtomic(currentFile, JSON.stringify({ ...nextOverlay, log: kept }));
+    try {
+      mkdirSync(dailyDir, { recursive: true });
+      const day = denverDay(nowMs());
+      writeAtomic(join(dailyDir, day + ".json"), JSON.stringify({ ...nextOverlay, log: kept }));
+      const cutoff = denverDay(nowMs() - 30 * DAY_MS);
+      for (const name of readdirSync(dailyDir)) {
+        if (name.slice(0, 10) < cutoff) rmSync(join(dailyDir, name), { force: true });
+      }
+    } catch {
+      // A failed daily copy does not undo the save.
+    }
+    return kept;
+  }
+
+  function holdSavingOff(message) {
+    saving = false;
+    warning = message;
+    try {
+      mkdirSync(root, { recursive: true });
+      writeAtomic(savingOffFile, message);
+    } catch {
+      // The warning still shows even if the marker cannot be written.
+    }
   }
 
   function loadDaily() {
@@ -104,19 +120,35 @@ export function createRosterStore(opts) {
       warning = "The roster folder cannot be written. Saving is off.";
       return;
     }
+    if (existsSync(savingOffFile)) {
+      saving = false;
+      try {
+        warning = readFileSync(savingOffFile, "utf8") || "Saving is off.";
+      } catch {
+        warning = "Saving is off.";
+      }
+    }
     if (existsSync(logFile)) {
       try {
         const saved = readJson(logFile);
-        if (Array.isArray(saved)) log = saved;
+        if (!Array.isArray(saved)) throw new Error("damaged");
+        log = saved;
       } catch {
-        log = [];
+        const aside = logFile + ".bad-" + nowMs();
+        try {
+          renameSync(logFile, aside);
+        } catch {
+          // Leave the damaged log if it cannot be set aside.
+        }
+        warning = warning || "The change log was damaged and was set aside.";
       }
     }
     if (!existsSync(currentFile)) return;
     try {
       const saved = readJson(currentFile);
       if (!validOverlay(saved)) throw new Error("damaged");
-      overlay = saved;
+      overlay = { rev: saved.rev, fleet: saved.fleet, bases: saved.bases };
+      if (Array.isArray(saved.log)) log = saved.log;
     } catch {
       const aside = currentFile + ".bad-" + nowMs();
       try {
@@ -131,13 +163,11 @@ export function createRosterStore(opts) {
         try {
           writeAtomic(currentFile, JSON.stringify(overlay));
         } catch {
-          saving = false;
-          warning = "The saved roster was damaged, and the daily copy could not be saved. Saving is off.";
+        holdSavingOff("The saved roster was damaged, and the daily copy could not be saved. Saving is off.");
         }
       } else {
         overlay = { rev: 0, fleet: {}, bases: {} };
-        saving = false;
-        warning = "The saved roster was damaged and no good copy was found. Saving is off. The original roster is in use.";
+        holdSavingOff("The saved roster was damaged and no good copy was found. Saving is off. The original roster is in use.");
       }
     }
   }
@@ -159,18 +189,70 @@ export function createRosterStore(opts) {
     return now.fleet.find((row) => row.id === key) || null;
   }
 
+  const FIELD_NAMES = {
+    id: "tanker number",
+    r: "N-number",
+    h: "hex",
+    t: "type",
+    o: "owner",
+    g: "gallons",
+    v: "VLAT",
+    k: "kind",
+    nia: "Non-IA",
+    aktp: "AKTP",
+    mf: "MAFFS",
+    role: "role",
+    spd: "cruise speed",
+    delay: "delay",
+    mp: "MAP dates",
+    do: "days off",
+    staff7: "7 day staffing",
+    leadMatch: "Lead/ASM matching",
+    sil: "silhouette",
+    n: "name",
+    c: "code",
+    la: "latitude",
+    lo: "longitude",
+    el: "elevation",
+    p: "pits",
+    pk: "park",
+    ls: "simul",
+    oc: "offload",
+    rt: "retardant",
+    rf: "ramp",
+    d: "dispatch",
+    hz: "hazards",
+  };
+
+  function plainValue(value) {
+    if (value == null || value === "") return "blank";
+    if (Array.isArray(value) && value.length && Array.isArray(value[0])) {
+      return value.map((range) => range.join(" - ")).join(", ");
+    }
+    if (Array.isArray(value)) return value.join(", ") || "blank";
+    if (typeof value === "boolean") return value ? "yes" : "no";
+    return String(value);
+  }
+
+  function changedFields(before, after) {
+    const keys = new Set([...Object.keys(before || {}), ...Object.keys(after || {})]);
+    const fields = [];
+    for (const key of keys) {
+      if (plainValue(before?.[key]) !== plainValue(after?.[key]) && JSON.stringify(before?.[key] ?? null) !== JSON.stringify(after?.[key] ?? null)) {
+        fields.push(`${FIELD_NAMES[key] || key} · ${plainValue(before?.[key])} to ${plainValue(after?.[key])}`);
+      }
+    }
+    return fields;
+  }
+
   function summary(kind, before, after) {
     const label = kind === "base" ? (after?.c || before?.c || "") : (after?.id || before?.id || "");
     if (!before && after) return `${label} · added`;
     if (before && !after) return `${label} · removed`;
     if (kind === "fleet" && before && after && before.id !== after.id) return `${before.id} · renamed to ${after.id}`;
     if (kind === "base" && before && after && before.c !== after.c) return `${before.c} · code changed to ${after.c}`;
-    const fields = [];
-    const keys = new Set([...Object.keys(before || {}), ...Object.keys(after || {})]);
-    for (const key of keys) {
-      if (JSON.stringify(before?.[key]) !== JSON.stringify(after?.[key])) fields.push(key);
-    }
-    return `${label} · ${fields.join(", ") || "changed"}`;
+    const fields = changedFields(before, after);
+    return `${label} · ${fields.join("; ") || "changed"}`;
   }
 
   function basesChangedForHistory(before, after) {
@@ -238,8 +320,8 @@ export function createRosterStore(opts) {
         const key = String(input.key || (kind === "base" ? record.c : record.id));
         const version = Number(input.version || 0);
         const liveVersion = currentVersion(kind, key);
-        if (version !== liveVersion && !input.replace) {
-          return { error: { status: 409, body: { ok: false, conflict: true, current: recordOf(kind, key), version: liveVersion, key } } };
+        if (version !== liveVersion) {
+          return { error: { status: 409, body: { ok: false, conflict: true, current: recordOf(kind, key), version: liveVersion, key, kind } } };
         }
         const othersFleet = before.fleet.filter((row) => row.id !== key);
         const othersBases = before.bases.filter((row) => row.c !== key);
@@ -249,6 +331,9 @@ export function createRosterStore(opts) {
         if (nextCount > 400) return { error: { status: 400, body: { ok: false, error: "The roster can have at most 400 aircraft." } } };
         const bag = kind === "base" ? nextOverlay.bases : nextOverlay.fleet;
         const beforeRecord = recordOf(kind, key);
+        if (beforeRecord && changedFields(beforeRecord, record).length === 0 && (kind === "base" ? beforeRecord.c === record.c : beforeRecord.id === record.id)) {
+          return { error: { status: 200, body: { ok: true, rev: overlay.rev, fleet: before.fleet, bases: before.bases, versions: before.versions }, history: false } };
+        }
         const newKey = kind === "base" ? record.c : record.id;
         if (newKey !== key && bag[key]) {
           bag[key] = { v: (bag[key].v || 0) + 1, record: null };
@@ -280,8 +365,8 @@ export function createRosterStore(opts) {
         const key = String(input.key || "");
         const version = Number(input.version || 0);
         const liveVersion = currentVersion(kind, key);
-        if (version !== liveVersion && !input.replace) {
-          return { error: { status: 409, body: { ok: false, conflict: true, current: recordOf(kind, key), version: liveVersion, key } } };
+        if (version !== liveVersion) {
+          return { error: { status: 409, body: { ok: false, conflict: true, current: recordOf(kind, key), version: liveVersion, key, kind } } };
         }
         const beforeRecord = recordOf(kind, key);
         if (!beforeRecord) return { error: { status: 404, body: { ok: false, error: "That record is not on the roster." } } };
@@ -312,8 +397,9 @@ export function createRosterStore(opts) {
         const kind = entry.kind;
         const key = entry.after ? (kind === "base" ? entry.after.c : entry.after.id) : entry.key;
         const liveVersion = currentVersion(kind, key);
-        if (liveVersion !== entry.version && !input.replace) {
-          return { error: { status: 409, body: { ok: false, conflict: true, current: recordOf(kind, key), version: liveVersion, key, undo: entry } } };
+        const undoVersion = input.version == null ? entry.version : Number(input.version);
+        if (liveVersion !== undoVersion) {
+          return { error: { status: 409, body: { ok: false, conflict: true, current: recordOf(kind, key), version: liveVersion, key, kind, restore: entry.before, undo: entry } } };
         }
         const bag = kind === "base" ? nextOverlay.bases : nextOverlay.fleet;
         if (entry.before && entry.after && ((kind === "base" && entry.before.c !== entry.after.c) || (kind === "fleet" && entry.before.id !== entry.after.id))) {
@@ -343,6 +429,39 @@ export function createRosterStore(opts) {
         const last = nextLog[nextLog.length - 1];
         const backKey = entry.before ? (kind === "base" ? entry.before.c : entry.before.id) : key;
         last.version = (kind === "base" ? nextOverlay.bases : nextOverlay.fleet)[backKey]?.v || 0;
+        return {};
+      }));
+    },
+    restore(input) {
+      return enqueue(() => commit((nextOverlay, nextLog) => {
+        const named = cleanName(input.name);
+        if (named.error) return { error: { status: 400, body: { ok: false, error: named.error } } };
+        const kind = input.kind === "base" ? "base" : "fleet";
+        const key = String(input.key || "");
+        const version = Number(input.version || 0);
+        const liveVersion = currentVersion(kind, key);
+        if (version !== liveVersion) {
+          return { error: { status: 409, body: { ok: false, conflict: true, current: recordOf(kind, key), version: liveVersion, key, kind } } };
+        }
+        const bundled = kind === "base" ? bundledBases.find((row) => row.c === key) : bundledFleet.find((row) => row.id === key);
+        if (!bundled) return { error: { status: 400, body: { ok: false, error: "There is no original record. Use Remove to take it off the roster." } } };
+        const bag = kind === "base" ? nextOverlay.bases : nextOverlay.fleet;
+        if (!bag[key]) return { error: { status: 400, body: { ok: false, error: "This record already matches the original roster." } } };
+        const beforeRecord = recordOf(kind, key);
+        delete bag[key];
+        nextOverlay.rev += 1;
+        nextLog.push({
+          id: String(nextOverlay.rev),
+          at: nowMs(),
+          name: named.name,
+          kind,
+          key,
+          action: "restore",
+          before: beforeRecord,
+          after: bundled,
+          summary: `${key} · used the original record`,
+          version: 0,
+        });
         return {};
       }));
     },

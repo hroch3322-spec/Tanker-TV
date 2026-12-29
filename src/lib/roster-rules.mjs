@@ -20,10 +20,18 @@ function clipText(value) {
   return { text };
 }
 
+const ID_OK = /^[A-Za-z0-9 .\-\/]+$/;
+
+function badId(value) {
+  const text = String(value || "").trim();
+  return !text || !ID_OK.test(text);
+}
+
 export function tailError(t, others) {
   const id = String(t.id || "").trim();
   if (!id) return "Tanker number is required.";
-  if (badName(id)) return "That name is not allowed.";
+  if (badName(id) || badId(id)) return "Tanker number can use only letters, numbers, spaces, dashes, periods, and slashes.";
+  if (t.r && badId(t.r)) return "N-number can use only letters, numbers, spaces, dashes, periods, and slashes.";
   if (others.some((o) => String(o.id || "").trim().toUpperCase() === id.toUpperCase())) return `${id} is already on the roster.`;
   const hex = String(t.h || "").trim().toLowerCase();
   if (hex && !/^[0-9a-f]{6}$/.test(hex)) return "ADS-B hex must be 6 hex characters, or blank.";
@@ -91,7 +99,20 @@ export function cleanTail(raw) {
   tail.id = String(tail.id || "").trim();
   tail.h = String(tail.h || "").trim().toLowerCase();
   tail.g = Number(tail.g);
-  tail.v = !!tail.v;
+  if (typeof raw.v !== "boolean" && raw.v != null) return { error: "VLAT flag must be true or false." };
+  tail.v = raw.v === true;
+  for (const key of ["nia", "aktp", "mf", "staff7", "leadMatch"]) {
+    if (!(key in raw) || raw[key] == null) {
+      delete tail[key];
+      continue;
+    }
+    if (typeof raw[key] !== "boolean") return { error: key + " must be true or false." };
+    tail[key] = raw[key];
+  }
+  if (tail.role != null && tail.role !== "") {
+    if (tail.role !== "leadplane" && tail.role !== "asm" && tail.role !== "hlco") return { error: "Pick Leadplane, ASM, or HLCO." };
+  } else delete tail.role;
+  if (tail.sil != null && typeof raw.sil !== "string") return { error: "Silhouette must be text." };
   if (tail.spd != null && tail.spd !== "") tail.spd = Number(tail.spd);
   else delete tail.spd;
   if (tail.delay != null && tail.delay !== "") tail.delay = Number(tail.delay);
@@ -125,7 +146,10 @@ export function cleanBase(raw) {
   base.la = Number(base.la);
   base.lo = Number(base.lo);
   base.el = Number(base.el);
-  for (const key of ["v", "l", "m", "hl", "fl", "hr", "bf"]) base[key] = !!base[key];
+  for (const key of ["v", "l", "m", "hl", "fl", "hr", "bf"]) {
+    if (key in raw && raw[key] != null && typeof raw[key] !== "boolean") return { error: key + " must be true or false." };
+    base[key] = raw[key] === true;
+  }
   const ranges = cleanRanges(base.mp);
   if (ranges && ranges.error) return ranges;
   if (ranges) base.mp = ranges;

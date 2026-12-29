@@ -1272,7 +1272,7 @@ async function handleApi(req, res) {
     json(res, 200, { ok: true, ...page });
     return true;
   }
-  if ((path === "/api/roster/save" || path === "/api/roster/remove" || path === "/api/roster/undo") && req.method === "POST") {
+  if ((path === "/api/roster/save" || path === "/api/roster/remove" || path === "/api/roster/undo" || path === "/api/roster/restore") && req.method === "POST") {
     if (!sessionApproved(req)) {
       json(res, 401, { ok: false, error: "Editor locked, sign in again" });
       return true;
@@ -1291,7 +1291,7 @@ async function handleApi(req, res) {
       json(res, 400, { ok: false, error: "The save was not valid." });
       return true;
     }
-    const result = path.endsWith("/undo") ? await rosterStore.undo(body) : path.endsWith("/remove") ? await rosterStore.remove(body) : await rosterStore.save(body);
+    const result = path.endsWith("/undo") ? await rosterStore.undo(body) : path.endsWith("/remove") ? await rosterStore.remove(body) : path.endsWith("/restore") ? await rosterStore.restore(body) : await rosterStore.save(body);
     if (result.status === 200) applyRosterRuntime(result.history);
     json(res, result.status, result.body);
     return true;
