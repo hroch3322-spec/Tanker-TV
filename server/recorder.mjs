@@ -1576,6 +1576,14 @@ export function createRecorder(opts) {
   return {
     start,
     stop,
+    setRosterHexes(list) {
+      if (!rosterHexes) return;
+      rosterHexes.clear();
+      for (const hex of list || []) {
+        const clean = String(hex || "").toLowerCase();
+        if (/^[0-9a-f]{6}$/.test(clean)) rosterHexes.add(clean);
+      }
+    },
     health,
     readHistory,
     lastPointBefore,

@@ -7,7 +7,11 @@ import { fileURLToPath } from "node:url";
 import { tzFor as sharedTz } from "../src/lib/tz-shared.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const BASES = JSON.parse(readFileSync(join(ROOT, "src/data/bases.json"), "utf8"));
+let BASES = JSON.parse(readFileSync(join(ROOT, "src/data/bases.json"), "utf8"));
+
+export function setLegBases(bases) {
+  if (Array.isArray(bases)) BASES = bases;
+}
 const AIRPORTS = JSON.parse(readFileSync(join(ROOT, "src/data/airports.json"), "utf8"));
 
 const NACP_M = [18520, 18520, 7408, 3704, 1852, 926, 555.6, 185.2, 92.6, 30, 10, 3];

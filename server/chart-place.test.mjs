@@ -19,7 +19,12 @@ describe("chart place", () => {
     expect(app).toContain('id="trackSlider"');
     expect(app).toContain("Above ground");
     expect(app).toContain('trackMeta.kind !== "ground"');
-    expect(css).toContain("#trackSlider::-webkit-slider-thumb{width:28px;height:28px}");
+    expect(css).toContain("width:28px;height:28px");
+    expect(css).toContain("appearance:none");
+    expect(css).toContain("touch-action:pan-y");
+    expect(app).toContain("${esc(st.fl.id)} · ${esc(st.fl.r)}");
+    expect(app).toContain("openVersion");
+    expect(app).not.toContain("replace: true");
     expect(css).toContain("font-size:18px");
   });
 });

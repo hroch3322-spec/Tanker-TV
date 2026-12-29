@@ -4,7 +4,8 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import { buildDayItems, rulesVersion } from "./legs.mjs";
+import { buildDayItems, rulesVersion, setLegBases } from "./legs.mjs";
+import { createRosterStore } from "./roster-store.mjs";
 import { legTrack } from "./leg-track.mjs";
 import { prepareTerrain, trimTerrain } from "./terrain.mjs";
 import { loadRecorderSettings } from "./recorder.mjs";
@@ -196,9 +197,16 @@ function refuseSignedOut(req, res, api) {
   });
   res.end(signInPage({ missing, next }));
 }
-const fleet = JSON.parse(readFileSync(join(ROOT, "src/data/fleet.json"), "utf8"));
-const HEXES = normalizeHexList(fleet.map((f) => f.h));
-const BUILTIN_HEXES = new Set(HEXES);
+const bundledFleet = JSON.parse(readFileSync(join(ROOT, "src/data/fleet.json"), "utf8"));
+const bundledBases = JSON.parse(readFileSync(join(ROOT, "src/data/bases.json"), "utf8"));
+const rosterStore = createRosterStore({
+  dataDir: (process.env.ATV_DATA_DIR || "").trim() || join(ROOT, "data"),
+  fleet: bundledFleet,
+  bases: bundledBases,
+});
+let fleet = rosterStore.snapshot().fleet;
+let HEXES = normalizeHexList(fleet.map((f) => f.h));
+let BUILTIN_HEXES = new Set(HEXES);
 const EXTRA_HEX_MAX = 50;
 const TOTAL_HEX_MAX = 400;
 const EXTRA_HEX_TTL_MS = 30 * 60 * 1000;
@@ -871,9 +879,25 @@ const recorder = createRecorder({
     FIRE_BASE + "WFIGS_Interagency_Perimeters_Current/FeatureServer/0/query",
 });
 
+function applyRosterRuntime(history) {
+  const snap = rosterStore.snapshot();
+  fleet = snap.fleet;
+  HEXES = normalizeHexList(fleet.map((f) => f.h));
+  BUILTIN_HEXES = new Set(HEXES);
+  rebuildPollHexes();
+  recorder.setRosterHexes(HEXES);
+  setLegBases(snap.bases);
+  if (history) {
+    const root = join(dataDir(), "legs");
+    if (existsSync(root)) rmSync(root, { recursive: true, force: true });
+  }
+}
+
 function health() {
+  const rosterWarning = rosterStore.warning();
   return {
     ok: true,
+    rosterWarning: rosterWarning || undefined,
     version: "16.0.0",
     fleet: pollHexes.length,
     aircraft: {
@@ -973,6 +997,24 @@ async function getReg(raw) {
   }
   if (adsbErr) return { ok: false, error: adsbErr };
   return { ok: false, error: "No aircraft registered as " + reg + "." };
+}
+
+function readRosterBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let n = 0;
+    req.on("data", (c) => {
+      n += c.length;
+      if (n > 256 * 1024) {
+        reject(new Error("too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
 }
 
 function readBody(req) {
@@ -1189,7 +1231,8 @@ async function handleApi(req, res) {
   const force = url.searchParams.get("force") === "1";
 
   if (path === "/api/health") {
-    json(res, 200, appSignedIn(req) ? health() : { ok: true });
+    const warning = rosterStore.warning();
+    json(res, 200, appSignedIn(req) ? health() : warning ? { ok: true, rosterWarning: warning } : { ok: true });
     return true;
   }
   if (path === "/api/app-auth" && req.method === "POST") {
@@ -1207,6 +1250,50 @@ async function handleApi(req, res) {
   }
   if (!appSignedIn(req)) {
     refuseSignedOut(req, res, true);
+    return true;
+  }
+  if (path === "/api/roster" && req.method === "GET") {
+    const snap = rosterStore.snapshot();
+    const revRaw = url.searchParams.get("rev");
+    const rev = Number(revRaw);
+    if (revRaw != null && revRaw !== "" && Number.isFinite(rev) && rev === snap.rev) {
+      json(res, 200, { ok: true, unchanged: true, rev: snap.rev, warning: snap.warning || undefined, saving: snap.saving });
+      return true;
+    }
+    json(res, 200, { ok: true, rev: snap.rev, fleet: snap.fleet, bases: snap.bases, versions: snap.versions, warning: snap.warning || undefined, saving: snap.saving });
+    return true;
+  }
+  if (path === "/api/roster/log" && req.method === "GET") {
+    if (!sessionApproved(req)) {
+      json(res, 401, { ok: false, error: "Editor locked, sign in again" });
+      return true;
+    }
+    const page = rosterStore.logPage(Number(url.searchParams.get("offset") || 0), Number(url.searchParams.get("limit") || 50));
+    json(res, 200, { ok: true, ...page });
+    return true;
+  }
+  if ((path === "/api/roster/save" || path === "/api/roster/remove" || path === "/api/roster/undo" || path === "/api/roster/restore") && req.method === "POST") {
+    if (!sessionApproved(req)) {
+      json(res, 401, { ok: false, error: "Editor locked, sign in again" });
+      return true;
+    }
+    let raw = "";
+    try {
+      raw = await readRosterBody(req);
+    } catch {
+      json(res, 413, { ok: false, error: "That save is too large." });
+      return true;
+    }
+    let body;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      json(res, 400, { ok: false, error: "The save was not valid." });
+      return true;
+    }
+    const result = path.endsWith("/undo") ? await rosterStore.undo(body) : path.endsWith("/remove") ? await rosterStore.remove(body) : path.endsWith("/restore") ? await rosterStore.restore(body) : await rosterStore.save(body);
+    if (result.status === 200) applyRosterRuntime(result.history);
+    json(res, result.status, result.body);
     return true;
   }
   if (path === "/api/aircraft") {
@@ -1475,6 +1562,7 @@ async function start() {
   });
 
   prepareTerrain(dataDir());
+  applyRosterRuntime(false);
   const host = listenHost(PROD);
   server.listen(PORT, host, () => {
     console.log(`ATV listening on ${host}:${PORT} (${PROD ? "prod" : "dev"})`);
