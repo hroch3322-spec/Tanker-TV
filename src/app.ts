@@ -5223,7 +5223,9 @@ function bind() {
       const draft = "tail" in read ? read.tail : read.base;
       draft.mp = [...(draft.mp ?? []), ["", ""]];
       edDraft = draft;
+      editorDirty = false;
       render();
+      editorDirty = true;
       return;
     }
     if (t.closest("[data-mpdel]")) {
@@ -5236,7 +5238,9 @@ function bind() {
       draft.mp = (draft.mp ?? []).filter((_, i) => i !== idx);
       if (!draft.mp.length) delete draft.mp;
       edDraft = draft;
+      editorDirty = false;
       render();
+      editorDirty = true;
       return;
     }
     if (t.closest("#sendCheckAll")) {
