@@ -8,6 +8,14 @@ export type Base = {
   v: boolean;
   l: boolean;
   m: boolean;
+  /** Takes SEATs. */
+  s?: boolean;
+  /** Takes Cal Fire S-2Ts. */
+  s2?: boolean;
+  /** Retardant jettison points. */
+  ja?: { la: number; lo: number }[];
+  /** Where the data came from and its date. */
+  src?: string;
   p: string;
   pk: string;
   ls: string;

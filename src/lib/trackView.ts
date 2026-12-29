@@ -7,6 +7,8 @@ export type TrackPoint = {
   altFt: number | null;
   heightFt: number | null;
   groundFt: number | null;
+  /** Coordinates when this point is far from any U.S. field. */
+  far?: string;
 };
 
 export function trackColor(point: TrackPoint) {

@@ -1,4 +1,5 @@
-import { airportAt, AIRPORTS } from "./airports";
+import { airportAt, nearestAirport } from "./airports";
+import { farPlace, inHawaii, isFar, NEAR_NM } from "./place-rules.mjs";
 import { distNM, nearest } from "./geo";
 import { tzFor } from "./tz";
 
@@ -158,8 +159,16 @@ export function durationLabel(ms: number) {
   return h ? h + "h" + String(m).padStart(2, "0") : m + " min";
 }
 
+function farPoint(point: HistoryPoint, bases: PlaceBase[]) {
+  const near = nearest(point.lat, point.lon, bases, (b) => b.la, (b) => b.lo);
+  if (near && near.d <= NEAR_NM) return false;
+  return isFar(near?.d, nearestAirport(point.lat, point.lon, undefined, NEAR_NM)?.d);
+}
+
 export function startZone(point: HistoryPoint, bases: PlaceBase[]) {
   const near = nearest(point.lat, point.lon, bases, (b) => b.la, (b) => b.lo);
+  if (farPoint(point, bases)) return "UTC";
+  if (inHawaii(point.lat, point.lon) && !(near && near.d <= NEAR_NM)) return "Pacific/Honolulu";
   return tzFor(point.lat, point.lon, near && near.d <= 30 ? near.item.c : null);
 }
 
@@ -169,9 +178,10 @@ export function placeName(point: HistoryPoint | null, bases: PlaceBase[], limits
   if (base && base.d <= limits.baseNearNm) return base.item.c;
   const airport = airportAt(point.lat, point.lon, limits.airportNearNm);
   if (airport) return airport;
-  const closest = nearest(point.lat, point.lon, AIRPORTS, (a) => a.la, (a) => a.lo);
+  const closest = nearestAirport(point.lat, point.lon, undefined, NEAR_NM);
   if (closest) return "near " + closest.item.c;
-  return "near " + point.lat.toFixed(2) + ", " + point.lon.toFixed(2);
+  if (base && base.d <= NEAR_NM) return "near " + base.item.c;
+  return farPlace(point.lat, point.lon);
 }
 
 export function legEndLabel(leg: HistoryLeg, bases: PlaceBase[], limits: HistoryLimits, nowMs: number, lastSeenMs: number | null) {
@@ -185,10 +195,12 @@ export function legEndLabel(leg: HistoryLeg, bases: PlaceBase[], limits: History
 }
 
 export function legLine(leg: HistoryLeg, bases: PlaceBase[], limits: HistoryLimits, nowMs: number, lastSeenMs: number | null) {
-  const zone = startZone(leg.origin || leg.start, bases);
-  const start = leg.origin || leg.start;
-  const from = leg.origin ? placeName(leg.origin, bases, limits) : "already airborne";
-  const to = legEndLabel(leg, bases, limits, nowMs, lastSeenMs);
+  const farStart = farPoint(leg.origin || leg.start, bases);
+  const farEnd = farPoint(leg.end, bases);
+  const zone = farStart || farEnd ? "UTC" : startZone(leg.origin || leg.start, bases);
+  const from = leg.origin ? placeName(leg.origin, bases, limits) : "already airborne" + (farStart ? " at " + farPlace(leg.start.lat, leg.start.lon) : "");
+  let to = legEndLabel(leg, bases, limits, nowMs, lastSeenMs);
+  if (farEnd && (to === "signal lost" || to === "airborne now")) to += " at " + farPlace(leg.end.lat, leg.end.lon);
   const gap = leg.gap ? " · signal gap" : "";
   return `${clockAt(leg.start.t, zone)} to ${clockAt(leg.end.t, zone)} ${zoneShort(leg.start.t, zone)} · ${from} to ${to} · ${durationLabel(leg.end.t - leg.start.t)}${gap}`;
 }

@@ -1,7 +1,12 @@
 const KINDS = ["lat", "vlat", "scooper", "lead", "aa"];
 const GACCS = new Set(["AKCC", "NWCC", "NOCC", "SOCC", "NRCC", "GBCC", "SWCC", "RMCC", "EACC", "SACC"]);
 const TAIL_FIELDS = ["id", "r", "h", "sil", "t", "o", "g", "v", "k", "nia", "aktp", "mf", "role", "spd", "su", "delay", "mp", "do", "wk", "wkAdd", "wkSkip", "staff7", "leadMatch"];
-const BASE_FIELDS = ["n", "c", "g", "la", "lo", "el", "v", "l", "m", "p", "pk", "ls", "oc", "hl", "fl", "hr", "rt", "rf", "d", "hz", "bf", "mp"];
+const BASE_FIELDS = ["n", "c", "g", "la", "lo", "el", "v", "l", "m", "p", "pk", "ls", "oc", "hl", "fl", "hr", "rt", "rf", "d", "hz", "bf", "mp", "s", "s2", "ja", "src"];
+export const BASE_TEXT_FIELDS = ["n", "c", "g", "p", "pk", "ls", "oc", "rt", "rf", "d", "hz", "src"];
+export const JA_MAX = 5;
+export const JA_FAR_NM = 40;
+export const SRC_MAX = 80;
+export const IMPORT_MAX_BYTES = 1024 * 1024;
 const TEXT_MAX = 500;
 
 function iso(s) {
@@ -68,7 +73,60 @@ export function baseError(b, others) {
     if (!iso(range[0]) || !iso(range[1])) return "Each MAP window needs a start and end date.";
     if (range[0] > range[1]) return "A MAP window ends before it starts.";
   }
+  if (b.src != null && String(b.src).length > SRC_MAX) return "Source must be 80 characters or less.";
+  if (b.ja != null) {
+    if (!Array.isArray(b.ja)) return "Jettison area must be a list of points.";
+    if (b.ja.length > JA_MAX) return "A base can have at most 5 jettison points.";
+    for (const p of b.ja) {
+      if (!p || !Number.isFinite(p.la) || p.la < 18 || p.la > 72) return "Enter a jettison latitude between 18 and 72.";
+      if (!Number.isFinite(p.lo) || p.lo < -170 || p.lo > -66) return "Enter a jettison longitude between 170 and 66 west.";
+    }
+  }
   return null;
+}
+
+export function nmBetween(a1, o1, a2, o2) {
+  const r = Math.PI / 180;
+  const h = Math.sin(((a2 - a1) * r) / 2) ** 2 + Math.cos(a1 * r) * Math.cos(a2 * r) * Math.sin(((o2 - o1) * r) / 2) ** 2;
+  return 2 * 3440.065 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/** Distance of the farthest jettison point past 40 NM, or null. */
+export function farJettisonNm(b) {
+  let far = null;
+  for (const p of Array.isArray(b.ja) ? b.ja : []) {
+    if (!p || !Number.isFinite(p.la) || !Number.isFinite(p.lo) || !Number.isFinite(b.la) || !Number.isFinite(b.lo)) continue;
+    const d = nmBetween(b.la, b.lo, p.la, p.lo);
+    if (d > JA_FAR_NM && (far == null || d > far)) far = d;
+  }
+  return far;
+}
+
+export function jettisonFarError(b, confirmed) {
+  const d = farJettisonNm(b);
+  if (d == null || confirmed === true) return null;
+  return `This jettison point is ${d.toFixed(1)} NM from the base. Points over 40 NM must be confirmed.`;
+}
+
+function coord(value) {
+  if (typeof value === "number") return value;
+  if (typeof value === "string" && value.trim() !== "") return Number(value);
+  return Number.NaN;
+}
+
+function cleanJettison(value) {
+  if (value == null) return { ja: [] };
+  if (!Array.isArray(value)) return { error: "Jettison area must be a list of points." };
+  if (value.length > JA_MAX) return { error: "A base can have at most 5 jettison points." };
+  const ja = [];
+  for (const p of value) {
+    if (!p || typeof p !== "object" || Array.isArray(p)) return { error: "Each jettison point needs a latitude and a longitude." };
+    const la = coord(p.la);
+    let lo = coord(p.lo);
+    if (Number.isFinite(lo) && lo > 0 && lo <= 180) lo = -lo;
+    ja.push({ la, lo });
+  }
+  return { ja };
 }
 
 function cleanRanges(value) {
@@ -281,7 +339,148 @@ export function cleanBase(raw) {
   if (ranges && ranges.error) return ranges;
   if (ranges) base.mp = ranges;
   else delete base.mp;
+  for (const [key, words] of [["s", "Takes SEATs"], ["s2", "Takes S-2Ts"]]) {
+    if (raw[key] != null && typeof raw[key] !== "boolean") return { error: words + " must be true or false." };
+    if (raw[key] === true) base[key] = true;
+    else delete base[key];
+  }
+  const points = cleanJettison(raw.ja);
+  if (points.error) return points;
+  if (points.ja.length) base.ja = points.ja;
+  else delete base.ja;
+  if (raw.src != null && typeof raw.src !== "string") return { error: "Source must be text." };
+  const src = String(raw.src || "").trim();
+  if (src.length > SRC_MAX) return { error: "Source must be 80 characters or less." };
+  if (src) base.src = src;
+  else delete base.src;
   return { base };
+}
+
+export const BASE_WORDS = {
+  n: "name", c: "code", g: "region", la: "latitude", lo: "longitude", el: "elevation",
+  v: "VLAT", l: "LAT", m: "MAFFS", s: "takes SEATs", s2: "takes S-2Ts", ja: "jettison area", src: "source",
+  p: "pits", pk: "park", ls: "simul", oc: "offload", hl: "hot load", fl: "fuel and load", hr: "HR flag",
+  rt: "retardant", rf: "ramp", d: "dispatch", hz: "hazards", bf: "FAA coords", mp: "MAP dates",
+};
+
+export function baseValueText(key, value) {
+  if (["v", "l", "m", "s", "s2", "hl", "fl", "hr", "bf"].includes(key)) return value ? "Yes" : "No";
+  if (key === "ja") return Array.isArray(value) && value.length ? value.map((p) => `${p.la}, ${p.lo}`).join("; ") : "none";
+  if (key === "mp") return Array.isArray(value) && value.length ? value.map((r) => r.join(" - ")).join(", ") : "blank";
+  if (value == null || value === "") return "blank";
+  return String(value);
+}
+
+/** Fields that differ between two base records. */
+export function baseDiff(before, after) {
+  const out = [];
+  for (const key of BASE_FIELDS) {
+    const a = before ? before[key] : undefined;
+    const b = after ? after[key] : undefined;
+    if (baseValueText(key, a) !== baseValueText(key, b)) out.push({ key, label: BASE_WORDS[key] || key, from: baseValueText(key, a), to: baseValueText(key, b) });
+  }
+  return out;
+}
+
+/** Read an import file. Returns { file } or { error }. */
+export function parseImport(text) {
+  if (typeof text !== "string") return { error: "Choose a .json file." };
+  if (new TextEncoder().encode(text).length > IMPORT_MAX_BYTES) return { error: "That file is over 1 MB." };
+  let file;
+  try {
+    file = JSON.parse(text);
+  } catch {
+    return { error: "That file is not valid JSON." };
+  }
+  const problem = importShapeError(file);
+  return problem ? { error: problem } : { file };
+}
+
+function importShapeError(file) {
+  if (!file || typeof file !== "object" || Array.isArray(file) || !Array.isArray(file.bases)) return 'The file needs a "bases" list.';
+  if (!file.bases.length) return "The file lists no bases.";
+  if (file.bases.length > 500) return "One import can hold at most 500 bases.";
+  if (file.src != null && typeof file.src !== "string") return "Source must be text.";
+  if (String(file.src || "").trim().length > SRC_MAX) return "Source must be 80 characters or less.";
+  return null;
+}
+
+const BLANK_BASE = { n: "", c: "", g: "", la: null, lo: null, el: null, v: false, l: false, m: false, p: "", pk: "", ls: "", oc: "", hl: false, fl: false, hr: false, rt: "", rf: "", d: "", hz: "", bf: false };
+
+/** Lay the fields present in the file over the current record. */
+export function mergeImportBase(current, raw, src) {
+  const merged = { ...(current || BLANK_BASE) };
+  for (const key of BASE_FIELDS) {
+    if (!Object.prototype.hasOwnProperty.call(raw, key) || raw[key] == null) continue;
+    // An import never erases MAP dates.
+    if (key === "mp" && Array.isArray(raw.mp) && !raw.mp.length) continue;
+    merged[key] = raw[key];
+  }
+  if (raw.src == null && src) merged.src = src;
+  if (typeof merged.lo === "number" || (typeof merged.lo === "string" && merged.lo.trim())) {
+    const lo = Number(merged.lo);
+    if (lo > 0 && lo <= 180) merged.lo = -lo;
+  }
+  for (const key of ["la", "lo", "el"]) merged[key] = coord(merged[key]);
+  return merged;
+}
+
+/** Check one imported base with the normal save rules. */
+export function checkImportBase(current, raw, src, others, confirmed) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "Base record is missing." };
+  for (const key of BASE_TEXT_FIELDS) {
+    if (raw[key] != null && typeof raw[key] === "object") return { error: (BASE_WORDS[key] || key) + " must be text." };
+  }
+  const cleaned = cleanBase(mergeImportBase(current, raw, src));
+  if (cleaned.error) return cleaned;
+  const problem = baseError(cleaned.base, others);
+  if (problem) return { error: problem };
+  const far = jettisonFarError(cleaned.base, confirmed);
+  if (far) return { error: far, far: farJettisonNm(cleaned.base), base: cleaned.base };
+  return cleaned;
+}
+
+export function importCode(raw) {
+  return raw && typeof raw === "object" && (typeof raw.c === "string" || typeof raw.c === "number") ? String(raw.c).trim().toUpperCase() : "";
+}
+
+/** Sort a file into new, changed, unchanged, and problem bases. */
+export function planImport(file, bases, versions = {}) {
+  const shape = importShapeError(file);
+  if (shape) return { error: shape };
+  const src = String(file.src || "").trim();
+  const byCode = new Map(bases.map((b) => [b.c, b]));
+  const counts = new Map();
+  for (const raw of file.bases) {
+    const code = importCode(raw);
+    if (code) counts.set(code, (counts.get(code) || 0) + 1);
+  }
+  const plan = { src, added: [], changed: [], same: [], problems: [] };
+  file.bases.forEach((raw, index) => {
+    const code = importCode(raw);
+    const name = raw && typeof raw.n === "string" ? raw.n.slice(0, 120) : "";
+    const row = { index, code: code.slice(0, 120), name };
+    if (code && counts.get(code) > 1) {
+      plan.problems.push({ ...row, reason: `${row.code} appears more than once in the file.` });
+      return;
+    }
+    const current = byCode.get(code) || null;
+    const checked = checkImportBase(current, raw, src, [], false);
+    if (checked.error && checked.far == null) {
+      plan.problems.push({ ...row, reason: checked.error });
+      return;
+    }
+    const entry = { ...row, code: checked.base.c, name: checked.base.n, version: versions[code] || 0, base: checked.base };
+    const changes = current ? baseDiff(current, checked.base) : [];
+    if (current && !changes.length) {
+      plan.same.push(row);
+      return;
+    }
+    if (current) entry.changes = changes;
+    if (checked.far != null) plan.problems.push({ ...entry, reason: checked.error, far: checked.far, isNew: !current });
+    else (current ? plan.changed : plan.added).push(entry);
+  });
+  return plan;
 }
 
 export function cleanName(value) {

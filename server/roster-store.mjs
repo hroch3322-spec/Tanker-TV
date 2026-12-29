@@ -1,6 +1,9 @@
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
-import { baseError, cleanBase, cleanName, cleanTail, daysOffLogText, tailError } from "../src/lib/roster-rules.mjs";
+import { baseDiff, baseError, baseValueText, checkImportBase, cleanBase, cleanName, cleanTail, daysOffLogText, importCode, jettisonFarError, planImport, tailError } from "../src/lib/roster-rules.mjs";
+
+const refuse = (status, error, extra = {}) => ({ error: { status, body: { ok: false, error, ...extra } } });
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 const DAY_MS = 86400000;
 
@@ -225,6 +228,10 @@ export function createRosterStore(opts) {
     rf: "ramp",
     d: "dispatch",
     hz: "hazards",
+    s: "takes SEATs",
+    s2: "takes S-2Ts",
+    ja: "jettison area",
+    src: "source",
   };
 
   function plainValue(value) {
@@ -252,6 +259,11 @@ export function createRosterStore(opts) {
       const left = before?.[key];
       const right = after?.[key];
       if (sameWhenOff(key, left, right)) continue;
+      if (key === "s" || key === "s2" || key === "ja" || key === "src") {
+        const [was, now] = [baseValueText(key, left), baseValueText(key, right)];
+        if (was !== now) fields.push(`${FIELD_NAMES[key]} · ${was} to ${now}`);
+        continue;
+      }
       if (key === "wk" || key === "do") {
         if (fields.some((field) => field.startsWith("days off ·"))) continue;
         const text = daysOffLogText(before, after);
@@ -327,7 +339,63 @@ export function createRosterStore(opts) {
       const start = Math.max(0, offset || 0);
       const size = Math.min(50, Math.max(1, limit || 50));
       const rows = log.slice().reverse();
-      return { rows: rows.slice(start, start + size), more: start + size < rows.length, total: rows.length };
+      const page = rows.slice(start, start + size).map((row) => (row.group ? { ...row, group: row.group.map((g) => ({ key: g.key, text: g.text })) } : row));
+      return { rows: page, more: start + size < rows.length, total: rows.length };
+    },
+    previewImport(input) {
+      const now = resolved();
+      const plan = planImport(input && input.file, now.bases, now.versions.bases);
+      if (plan.error) return { status: 400, body: { ok: false, error: plan.error } };
+      return { status: 200, body: { ok: true, plan } };
+    },
+    importBases(input) {
+      return enqueue(() => commit((nextOverlay, nextLog, before) => {
+        const named = cleanName(input.name);
+        if (named.error) return refuse(400, named.error);
+        const picks = Array.isArray(input.picks) ? input.picks : [];
+        if (!picks.length) return refuse(400, "Check at least one base.");
+        if (picks.length > 500) return refuse(400, "One import can hold at most 500 bases.");
+        if (input.src != null && typeof input.src !== "string") return refuse(400, "Source must be text.");
+        const src = String(input.src || "").trim();
+        const byCode = new Map(before.bases.map((b) => [b.c, b]));
+        const seen = new Set();
+        const conflicts = [];
+        const group = [];
+        for (const pick of picks) {
+          const raw = pick && pick.record;
+          const code = importCode(raw);
+          if (seen.has(code)) return refuse(400, `${code.slice(0, 20)} appears more than once. Nothing was saved.`);
+          seen.add(code);
+          const current = byCode.get(code) || null;
+          const live = currentVersion("base", code);
+          const checked = checkImportBase(current, raw, src, [], pick.jaFar === true);
+          if (Number(pick.version || 0) !== live) {
+            conflicts.push({ key: code, version: live, current, mine: checked.base || null, changes: checked.base ? baseDiff(current, checked.base) : [], error: checked.base ? "" : checked.error });
+            continue;
+          }
+          if (checked.error) return refuse(400, `${code.slice(0, 20) || "A base"}: ${checked.error} Nothing was saved.`);
+          const changes = current ? baseDiff(current, checked.base) : [];
+          if (current && !changes.length) continue;
+          group.push({
+            key: checked.base.c,
+            before: current,
+            after: checked.base,
+            text: current ? `${code} · ${changes.map((c) => `${c.label} · ${c.from} to ${c.to}`).join("; ")}` : `${code} · added ${checked.base.n}`,
+          });
+        }
+        if (conflicts.length) return refuse(409, "Someone else changed these bases first.", { importConflict: true, conflicts });
+        if (!group.length) return refuse(400, "Those bases already match the roster.");
+        nextOverlay.rev += 1;
+        for (const g of group) nextOverlay.bases[g.key] = { v: nextOverlay.rev, record: g.after };
+        const added = group.filter((g) => !g.before).length;
+        nextLog.push({
+          id: String(nextOverlay.rev), at: nowMs(), name: named.name, kind: "base", key: "", action: "import",
+          before: null, after: null, group,
+          summary: `Imported ${plural(added, "new base")}, changed ${group.length - added}`,
+          version: nextOverlay.rev,
+        });
+        return {};
+      }));
     },
     save(input) {
       return enqueue(() => commit((nextOverlay, nextLog, before) => {
@@ -347,6 +415,10 @@ export function createRosterStore(opts) {
         const othersBases = before.bases.filter((row) => row.c !== key);
         const problem = kind === "base" ? baseError(record, othersBases) : tailError(record, othersFleet);
         if (problem) return { error: { status: 400, body: { ok: false, error: problem } } };
+        if (kind === "base") {
+          const far = jettisonFarError(record, input.jaFar);
+          if (far) return refuse(400, far);
+        }
         const nextCount = kind === "fleet" ? othersFleet.length + 1 : before.fleet.length;
         if (nextCount > 400) return { error: { status: 400, body: { ok: false, error: "The roster can have at most 400 aircraft." } } };
         const bag = kind === "base" ? nextOverlay.bases : nextOverlay.fleet;
@@ -410,6 +482,25 @@ export function createRosterStore(opts) {
         if (named.error) return { error: { status: 400, body: { ok: false, error: named.error } } };
         const entry = nextLog.find((row) => row.id === String(input.id));
         if (!entry) return { error: { status: 404, body: { ok: false, error: "That change is not in the log." } } };
+        if (entry.group) {
+          const stale = entry.group.filter((g) => currentVersion("base", g.key) !== entry.version).map((g) => g.key);
+          const rest = entry.group.filter((g) => !stale.includes(g.key));
+          if (!rest.length) return refuse(409, "Every base in this group has changed since, so nothing can be undone.", { groupConflict: true, changed: stale, rest: 0 });
+          const agreed = Array.isArray(input.skip) ? input.skip.map(String) : [];
+          if (stale.some((code) => !agreed.includes(code))) return refuse(409, "Some bases changed since.", { groupConflict: true, changed: stale, rest: rest.length });
+          nextOverlay.rev += 1;
+          const group = rest.map((g) => {
+            nextOverlay.bases[g.key] = { v: nextOverlay.rev, record: g.before };
+            return { key: g.key, before: g.after, after: g.before, text: `${g.key} · ${g.before ? "put back" : "removed"}` };
+          });
+          nextLog.push({
+            id: String(nextOverlay.rev), at: nowMs(), name: named.name, kind: "base", key: "", action: "undo",
+            before: null, after: null, group,
+            summary: "Undo · " + entry.summary + (stale.length ? ` (left ${stale.join(", ")} alone)` : ""),
+            version: nextOverlay.rev,
+          });
+          return {};
+        }
         const kind = entry.kind;
         const key = entry.after ? (kind === "base" ? entry.after.c : entry.after.id) : entry.key;
         const liveVersion = currentVersion(kind, key);

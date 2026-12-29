@@ -64,7 +64,7 @@ button{font:inherit;cursor:pointer}
 #heightChart{margin-top:8px}
 #heightChart svg{width:100%;height:132px;touch-action:pan-y;display:block}
 .charthead{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
-.charthead .bname{flex:1;min-width:0}
+.charthead .bname{flex:1;min-width:0;overflow-wrap:anywhere}
 .charthead #trackClose{flex:0 0 auto}
 #heightChart .hint{margin-top:2px}
 .trackfacts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
@@ -72,7 +72,7 @@ button{font:inherit;cursor:pointer}
 .trackfacts span{display:block;font-size:12px;font-weight:700;color:var(--muted)}
 .trackfacts b{display:block;font-size:18px;line-height:1.25;color:var(--ink)}
 .trackslide{margin-top:6px}
-.trackslide.onchart{padding:0 12px 0 52px;margin-left:-14px;margin-right:-14px;width:calc(100% + 28px)}
+.trackslide.onchart{padding:0 0 0 38px;margin:6px 0 0;width:100%;box-sizing:border-box}
 #trackSlider{width:100%;height:28px;margin:0;accent-color:#111;touch-action:pan-y;appearance:none;background:transparent}
 #trackSlider::-webkit-slider-runnable-track{height:6px;background:#c5cdd2;border-radius:4px}
 #trackSlider::-webkit-slider-thumb{appearance:none;width:28px;height:28px;margin-top:-11px;border-radius:50%;background:#111;border:2px solid #fff}
@@ -399,3 +399,33 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
   body[data-mode="editor"] .work{display:block}
   body[data-mode="editor"] .edgrid{grid-template-columns:1fr 1fr 1fr}
 }
+.t.s2t{background:#FBE3DC;color:#9C3315}
+.t.seat{background:#E2F1E6;color:#23633B}
+.t.notype{background:#FFF0C2;color:#7A5A00}
+.clsseg button{font-size:11.5px;letter-spacing:.03em;padding:8px 3px}
+.jett{margin-top:4px}
+.jettnone{display:inline-block;margin-top:6px;font-size:12px;color:var(--muted)}
+.etebtn[aria-pressed="true"]{background:#B0127A;border-color:#B0127A;color:#fff}
+.jettleg{font-family:var(--mono);font-size:12px;margin-top:5px}
+.jettnote{margin-top:6px;font-size:12px;line-height:1.4;color:#6B0B4A;background:#FBEEF6;border-left:3px solid #B0127A;padding:5px 8px}
+.jettmark{background:none;border:none}
+.jettmark svg{display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.5))}
+.jettmark span{position:absolute;left:26px;top:3px;white-space:nowrap;background:#B0127A;color:#fff;font-weight:800;font-size:12px;line-height:18px;padding:0 6px;border-radius:4px}
+.jettmid span{position:absolute;transform:translate(-50%,8px);white-space:nowrap;background:#fff;color:#8A0E5F;border:1px solid #B0127A;font:700 11px/16px var(--mono);padding:0 4px;border-radius:4px}
+.tacseats{border-top:1px solid #E4DDD0}
+.tacseats summary{cursor:pointer;padding:7px 10px;font-size:12px;font-weight:700;color:#23633B;background:#F1F8F3}
+.tacfind{border:none;background:none;padding:0;font-size:12px;font-weight:700;color:var(--blue);text-decoration:underline;cursor:pointer;align-self:flex-start}
+.impbox{margin-top:10px;border:1.5px solid var(--line);border-radius:8px;padding:10px;max-height:70vh;overflow:auto;overflow-wrap:anywhere}
+.impbox h3{margin:0 0 4px;font-size:15px}
+.impbox h4{margin:12px 0 4px;font-size:13px}
+.improw{display:flex;gap:8px;align-items:flex-start;padding:5px 0;border-bottom:1px solid var(--panel);font-size:13px}
+.improw input[type=checkbox]{flex:0 0 auto;width:18px;height:18px;margin:1px 0 0}
+.impchg{font-size:12px;color:var(--muted)}
+.impbad .impchg{color:#9C1B0F}
+.impfar{display:flex;gap:6px;margin-top:4px;font-weight:700}
+.impbox button[aria-pressed="true"]{background:var(--ink);color:#fff}
+.impbox button:disabled{opacity:.5}
+.loggroup summary{cursor:pointer}
+.loggroup div{padding:2px 0 2px 14px;overflow-wrap:anywhere}
+#edJa .mprow input{flex:1 1 90px;width:90px}
+.trackfacts div{min-width:0;overflow-wrap:anywhere}

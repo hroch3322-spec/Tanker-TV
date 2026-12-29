@@ -1,0 +1,15 @@
+type Flags = { v?: boolean; l?: boolean; m?: boolean; s?: boolean; s2?: boolean };
+type Ship = { k?: string; v?: boolean; t?: string; sil?: string; mf?: boolean };
+export const NEAR_NM: number;
+export const REGION_NM: number;
+export function inAustralia(lat: number, lon: number): boolean;
+export function farPlace(lat: number, lon: number): string;
+export function isFarPlace(text: unknown): boolean;
+export function isFar(baseNm: number | null | undefined, airportNm: number | null | undefined): boolean;
+export function inRegion(baseNm: number | null | undefined): boolean;
+export function inHawaii(lat: number, lon: number): boolean;
+export function hasBaseType(b: Flags): boolean;
+export function seatOnly(b: Flags): boolean;
+export function baseTypes(b: Flags): string[];
+export function tankerClass(fl: Ship | null | undefined): "maffs" | "vlat" | "s2t" | "seat" | "lat" | null;
+export function baseTakes(b: Flags, fl: Ship | null | undefined): boolean;

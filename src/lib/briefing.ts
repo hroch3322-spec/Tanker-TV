@@ -1,3 +1,5 @@
+import { finderClassLabel, parseFinderClass, type FinderClass } from "./baseTypes";
+import { baseTypes } from "./place-rules.mjs";
 import type { FleetFilter, RankedBase } from "../types";
 import { parseFilter, parseIds } from "./fleetFilter";
 import { mapClosedNote, mapDatesLabel, mapStatus } from "./mapdates";
@@ -9,7 +11,7 @@ export type ShareMode = "finder" | "fleet" | "tac" | "editor";
 export function rankingBriefing(opts: {
   fire: [number, number];
   fireName: string | null;
-  cls: "L" | "V";
+  cls: FinderClass;
   reqHL: boolean;
   reqFL: boolean;
   reqM: boolean;
@@ -17,7 +19,7 @@ export function rankingBriefing(opts: {
   generatedAt?: Date;
 }): string {
   const filters = [
-    opts.cls === "V" ? "VLAT capable" : "LAT capable",
+    finderClassLabel(opts.cls),
     opts.reqHL ? "hot loading req’d" : "",
     opts.reqFL ? "fuel & load req’d" : "",
     opts.reqM ? "MAFFS req’d" : "",
@@ -41,7 +43,7 @@ export function rankingBriefing(opts: {
     const tz = tzFor(r.b.la, r.b.lo, r.b.c);
     const status = mapStatus(r.b, when, tz);
     const tags = [
-      r.b.v ? "VLAT" : "LAT",
+      r.b.v ? "VLAT" : r.b.l ? "LAT" : baseTypes(r.b).filter((t) => t !== "MAFFS").join(" "),
       r.b.hl ? "hot-load" : "",
       r.b.fl ? "fuel+load" : "",
       r.b.m ? "MAFFS" : "",
@@ -71,7 +73,7 @@ export function shareQuery(opts: {
   mode: ShareMode;
   fire: [number, number] | null;
   fireName: string | null;
-  cls: "L" | "V";
+  cls: FinderClass;
   reqHL: boolean;
   reqFL: boolean;
   reqM: boolean;
@@ -87,7 +89,7 @@ export function shareQuery(opts: {
     q.set("lon", opts.fire[1].toFixed(4));
     if (opts.fireName) q.set("fire", opts.fireName);
   }
-  if (opts.cls === "V") q.set("cls", "V");
+  if (opts.cls !== "L") q.set("cls", opts.cls);
   if (opts.reqHL) q.set("hl", "1");
   if (opts.reqFL) q.set("fl", "1");
   if (opts.reqM) q.set("maffs", "1");
@@ -103,7 +105,7 @@ export function parseShareQuery(search: string): {
   mode: ShareMode;
   fire: [number, number] | null;
   fireName: string | null;
-  cls: "L" | "V";
+  cls: FinderClass;
   reqHL: boolean;
   reqFL: boolean;
   reqM: boolean;
@@ -128,7 +130,7 @@ export function parseShareQuery(search: string): {
     mode,
     fire,
     fireName: q.get("fire"),
-    cls: q.get("cls") === "V" ? "V" : "L",
+    cls: parseFinderClass(q.get("cls")),
     reqHL: q.get("hl") === "1",
     reqFL: q.get("fl") === "1",
     reqM: q.get("maffs") === "1",

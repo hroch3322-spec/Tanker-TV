@@ -49,6 +49,10 @@ export type TacShip = {
   seen?: string | null;
   live?: boolean;
   landingNotSeen?: boolean;
+  /** Has a position more than 500 NM from every base. */
+  outside?: boolean;
+  /** Show `where` in full even when live. */
+  worded?: boolean;
 };
 
 export type TacBaseRow = {
@@ -59,6 +63,7 @@ export type TacBaseRow = {
   status: BaseStatus | null;
   map: string | null;
   statusText?: string | null;
+  seatOnly?: boolean;
 };
 
 export type TacGroup = {
@@ -67,6 +72,9 @@ export type TacGroup = {
   /** Ships on a ramp in this region plus ships in the region that are not at a base. */
   aircraft: number;
   bases: { base: TacBaseRow; ships: TacShip[] }[];
+  /** SEAT only bases, listed after the others. */
+  seats: { base: TacBaseRow; ships: TacShip[] }[];
+  seatsOpen: boolean;
   /** In this region, not parked at a base. */
   loose: TacShip[];
 };
@@ -88,6 +96,7 @@ export type TacBuilt = {
   unassigned: TacShip[];
   /** Not seen in 30 days, or never recorded. */
   quiet: TacShip[];
+  outside: TacShip[];
 };
 
 const KIND_RANK: Record<TacKind, number> = { fire: 0, air: 1, gndoff: 2, base: 3, nosig: 4 };
@@ -119,7 +128,7 @@ export function buildTacReport(scope: string, bases: TacBaseRow[], ships: TacShi
   const inBases = national ? bases : bases.filter((b) => b.gacc === scopeCode);
   const baseByCode = new Map(inBases.map((b) => [b.code, b]));
   const quiet = ships.filter((s) => s.quiet && (national || !s.area || s.area === scopeCode));
-  const inShips = ships.filter((s) => !s.quiet && (national || s.area === scopeCode));
+  const inShips = ships.filter((s) => !s.quiet && (national || (!s.outside && s.area === scopeCode)));
 
   const at = new Map<string, TacShip[]>();
   const off: TacShip[] = [];
@@ -143,15 +152,17 @@ export function buildTacReport(scope: string, bases: TacBaseRow[], ships: TacShi
   }
   const groups: TacGroup[] = [...grouped.entries()]
     .map(([gacc, rows]) => {
-      const loose = off.filter((s) => s.area === gacc);
-      const baseRows = [...rows]
+      const loose = off.filter((s) => !s.outside && s.area === gacc);
+      const all = [...rows]
         .map((base) => ({ base, ships: at.get(base.code) ?? [] }))
         .sort((a, b) => b.ships.length - a.ships.length || a.base.name.localeCompare(b.base.name));
-      const onBase = baseRows.reduce((n, row) => n + row.ships.length, 0);
-      return { gacc, name: gaccName(gacc), aircraft: onBase + loose.length, bases: baseRows, loose };
+      const onBase = all.reduce((n, row) => n + row.ships.length, 0);
+      const seats = all.filter((row) => row.base.seatOnly);
+      return { gacc, name: gaccName(gacc), aircraft: onBase + loose.length, bases: all.filter((row) => !row.base.seatOnly), seats, seatsOpen: seats.some((row) => row.ships.length > 0), loose };
     })
     .sort((a, b) => b.aircraft - a.aircraft || a.name.localeCompare(b.name));
-  const unassigned = off.filter((s) => !s.area || !grouped.has(s.area));
+  const unassigned = off.filter((s) => !s.outside && (!s.area || !grouped.has(s.area)));
+  const outside = off.filter((s) => s.outside);
 
   return {
     scope: scopeCode,
@@ -168,6 +179,7 @@ export function buildTacReport(scope: string, bases: TacBaseRow[], ships: TacShi
     offRamp: off,
     unassigned,
     quiet,
+    outside,
   };
 }
 
@@ -194,7 +206,8 @@ export function formatTacReport(report: TacBuilt, generatedAt = new Date(), adsb
   ];
   for (const g of report.groups) {
     lines.push(`${g.name} — ${g.aircraft} aircraft`);
-    for (const row of g.bases) {
+    for (const row of [...g.bases, ...g.seats]) {
+      if (row === g.seats[0]) lines.push(`SEAT bases (${g.seats.length})`);
       lines.push(sheetLine([row.base.name, row.base.code, row.base.map ?? "", statusWord(row.base.status, row.base.statusText), typeCountText(row.ships)]));
       for (const s of row.ships) {
         const cells = ["", s.id, s.duty];
@@ -206,9 +219,14 @@ export function formatTacReport(report: TacBuilt, generatedAt = new Date(), adsb
     if (g.loose.length) {
       lines.push("Not at a base");
       for (const s of g.loose) {
-        lines.push(sheetLine(["", s.id, s.seen ? s.where : s.near ?? ""]));
+        lines.push(sheetLine(["", s.id, s.seen || s.worded ? s.where : s.near ?? ""]));
       }
     }
+    lines.push("");
+  }
+  if (report.outside.length) {
+    lines.push(`Outside our regions — ${report.outside.length} aircraft`);
+    for (const s of report.outside) lines.push(sheetLine(["", s.id, s.where]));
     lines.push("");
   }
   if (report.unassigned.length) {
@@ -233,7 +251,7 @@ export function unknownGaccs(bases: Pick<Base, "c" | "g">[]): string[] {
   return bases.filter((b) => !isGacc(b.g)).map((b) => `${b.c}:${b.g}`);
 }
 
-export type TacPlace = Pick<TacShip, "where" | "atBase" | "area" | "near" | "quiet" | "seen" | "landingNotSeen">;
+export type TacPlace = Pick<TacShip, "where" | "atBase" | "area" | "near" | "quiet" | "seen" | "landingNotSeen" | "outside" | "worded">;
 
 /** Where a ship that is not live goes in the Tac Report. */
 export function tacLastSeenPlace(row: LastSeenRow, atBase: Pick<Base, "c" | "n" | "g"> | null, nearestBase: Pick<Base, "c" | "g"> | null): TacPlace {
@@ -246,13 +264,15 @@ export function tacLastSeenPlace(row: LastSeenRow, atBase: Pick<Base, "c" | "n" 
   if (atBase) {
     return { where: baseCardSeen(row), atBase: atBase.c, area: atBase.g, near: atBase.c, quiet: false, seen, landingNotSeen: row.place === "likely landed" };
   }
-  return { where: label, atBase: null, area: nearestBase?.g ?? null, near: row.code ?? nearestBase?.c ?? null, quiet: false, seen };
+  const area = row.region !== undefined ? row.region : nearestBase?.g ?? null;
+  return { where: label, atBase: null, area, near: row.code, quiet: false, seen, outside: !area };
 }
 
 /** One ship line on the Tac Report page. */
 export function tacShipHTML(s: TacShip, loose: boolean, extraHTML = ""): string {
   const id = `<span class="mono tacid">${esc(s.id)}</span>`;
-  if (loose && s.seen) return `<li>${id}<span class="tacwhere">${esc(s.where)}</span>${extraHTML}</li>`;
+  if (loose && s.outside) return `<li><button type="button" class="mono tacid tacfind" data-tacfind="${esc(s.id)}" title="Show on the map">${esc(s.id)}</button><span class="tacwhere">${esc(s.where)}</span>${extraHTML}</li>`;
+  if (loose && (s.seen || s.worded)) return `<li>${id}<span class="tacwhere">${esc(s.where)}</span>${extraHTML}</li>`;
   const dutyCls = s.daysOff ? "off" : s.duty === "Off MAP" ? "shut" : "";
   const extra = loose ? `<span class="mono">${s.near ? esc(s.near) : "—"}</span>` : `<span class="${dutyCls}">${esc(s.duty)}</span>`;
   const seen = s.seen ? `<span class="muted tacseen">last seen ${esc(s.seen)}${s.landingNotSeen ? " · landing not seen" : ""}</span>` : "";

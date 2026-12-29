@@ -4,7 +4,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import { buildDayItems, rulesVersion, setLegBases } from "./legs.mjs";
+import { buildDayItems, rulesVersion, setLegBases, setLegFleet } from "./legs.mjs";
 import { createRosterStore } from "./roster-store.mjs";
 import { legTrack } from "./leg-track.mjs";
 import { prepareTerrain, savedElevations, trimTerrain } from "./terrain.mjs";
@@ -118,7 +118,7 @@ function legsForDay(hex, day, today, version, settings) {
       // Damaged saved result is rebuilt.
     }
   }
-  const items = buildDayItems(points, settings).filter((item) => item.day === day);
+  const items = buildDayItems(points, settings, hex).filter((item) => item.day === day);
   if (day !== today) {
     try {
       mkdirSync(join(dataDir(), "legs", hex), { recursive: true });
@@ -137,7 +137,7 @@ function summarizeDay(day, items, points, hex, settings) {
   const shown = items.map((item) => {
     if (item.kind !== "leg" || !item.open) return item;
     const recent = lastT && nowMs() - lastT < (settings.airborneNowMs || 600000);
-    return { ...item, to: recent ? "airborne now" : "signal lost" };
+    return { ...item, to: recent ? String(item.to || "signal lost").replace("signal lost", "airborne now") : item.to || "signal lost" };
   });
   items = shown;
   const legs = items.filter((item) => item.kind === "leg" || item.kind === "unseen");
@@ -146,6 +146,7 @@ function summarizeDay(day, items, points, hex, settings) {
   const minutes = items.filter((item) => item.kind === "leg" && item.countTime).reduce((sum, item) => sum + (item.minutes || 0), 0);
   return {
     day,
+    zones: [...new Set(items.map((item) => item.zoneShort).filter(Boolean))],
     items,
     legs: legs.length,
     groundMoves: ground.length,
@@ -918,6 +919,7 @@ function applyRosterRuntime(history) {
   rebuildPollHexes();
   recorder.setRosterHexes(HEXES);
   setLegBases(snap.bases);
+  setLegFleet(snap.fleet);
   if (history) {
     const root = join(dataDir(), "legs");
     if (existsSync(root)) rmSync(root, { recursive: true, force: true });
@@ -1030,15 +1032,15 @@ async function getReg(raw) {
   return { ok: false, error: "No aircraft registered as " + reg + "." };
 }
 
-function readRosterBody(req) {
+function readRosterBody(req, limit = 256 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let n = 0;
     req.on("data", (c) => {
       n += c.length;
-      if (n > 256 * 1024) {
+      if (n > limit) {
         reject(new Error("too large"));
-        req.destroy();
+        if (limit === 256 * 1024 || n > 8 * 1024 * 1024) req.destroy();
         return;
       }
       chunks.push(c);
@@ -1303,16 +1305,17 @@ async function handleApi(req, res) {
     json(res, 200, { ok: true, ...page });
     return true;
   }
-  if ((path === "/api/roster/save" || path === "/api/roster/remove" || path === "/api/roster/undo" || path === "/api/roster/restore") && req.method === "POST") {
+  if ((path === "/api/roster/save" || path === "/api/roster/import" || path === "/api/roster/import-preview" || path === "/api/roster/remove" || path === "/api/roster/undo" || path === "/api/roster/restore") && req.method === "POST") {
     if (!sessionApproved(req)) {
       json(res, 401, { ok: false, error: "Editor locked, sign in again" });
       return true;
     }
     let raw = "";
     try {
-      raw = await readRosterBody(req);
+      // Room for the wrapper around a 1 MB import file.
+      raw = await readRosterBody(req, path.startsWith("/api/roster/import") ? 1024 * 1024 + 64 * 1024 : undefined);
     } catch {
-      json(res, 413, { ok: false, error: "That save is too large." });
+      json(res, 413, { ok: false, error: path.startsWith("/api/roster/import") ? "That file is over 1 MB." : "That save is too large." });
       return true;
     }
     let body;
@@ -1322,8 +1325,9 @@ async function handleApi(req, res) {
       json(res, 400, { ok: false, error: "The save was not valid." });
       return true;
     }
-    const result = path.endsWith("/undo") ? await rosterStore.undo(body) : path.endsWith("/remove") ? await rosterStore.remove(body) : path.endsWith("/restore") ? await rosterStore.restore(body) : await rosterStore.save(body);
-    if (result.status === 200) applyRosterRuntime(result.history);
+    if (!body || typeof body !== "object") body = {};
+    const result = path.endsWith("/import-preview") ? rosterStore.previewImport(body) : path.endsWith("/import") ? await rosterStore.importBases(body) : path.endsWith("/undo") ? await rosterStore.undo(body) : path.endsWith("/remove") ? await rosterStore.remove(body) : path.endsWith("/restore") ? await rosterStore.restore(body) : await rosterStore.save(body);
+    if (result.status === 200 && !path.endsWith("/import-preview")) applyRosterRuntime(result.history);
     json(res, result.status, result.body);
     return true;
   }

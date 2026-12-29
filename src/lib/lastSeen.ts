@@ -1,4 +1,5 @@
 import { esc } from "./html";
+import { farPlace } from "./place-rules.mjs";
 
 export type LastSeenStatus =
   | "parked"
@@ -20,6 +21,7 @@ export type LastSeenRow = {
   code: string | null;
   base: boolean;
   zone: string | null;
+  region?: string | null;
 };
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
@@ -32,7 +34,7 @@ export function lastSeenStamp(ms: number, zone: string): string {
   }
   const parts: Record<string, string> = {};
   for (const part of fmt.formatToParts(new Date(ms))) parts[part.type] = part.value;
-  return `${parts.month} ${parts.day}, ${parts.hour}:${parts.minute} ${parts.dayPeriod} ${parts.timeZoneName || zone}`;
+  return `${parts.month} ${parts.day}, ${parts.hour}:${parts.minute} ${parts.dayPeriod} ${zone === "UTC" ? "UTC" : parts.timeZoneName || zone}`;
 }
 
 export function rowStamp(row: LastSeenRow): string | null {
@@ -44,12 +46,13 @@ export function lastSeenLabel(row: LastSeenRow, baseName?: string | null): strin
   if (when == null || row.lat == null || row.lon == null) return "Never recorded";
   const stamp = "last seen " + when;
   const place = row.place || row.status;
-  const near = row.code || `${row.lat.toFixed(2)}, ${row.lon.toFixed(2)}`;
+  const near = row.code || farPlace(row.lat, row.lon);
+  const prep = row.code ? "near" : "at";
   const where = row.base && baseName && row.code ? `${baseName} (${row.code})` : near;
   if (place === "parked" && row.code) return `Parked at ${where}, ${stamp}`;
   if (place === "likely landed" && row.code) return `Likely landed at ${where}, landing not seen, ${stamp}`;
-  if (place === "parked off airport") return `On the ground near ${near}, ${stamp}`;
-  return `Last seen in the air near ${near}, ${when}`;
+  if (place === "parked off airport") return `On the ground ${prep} ${near}, ${stamp}`;
+  return `Last seen in the air ${prep} ${near}, ${when}`;
 }
 
 /** Text after a ship on a base card. */
@@ -72,6 +75,7 @@ export const MATCH_HOLD_MS = 36 * 3600 * 1000;
 
 export function usableForMatching(row: LastSeenRow, now: number): boolean {
   if (row.t == null || row.lat == null || row.lon == null) return false;
+  if (row.region === null) return false;
   if (row.place !== "parked" && row.place !== "parked off airport" && row.place !== "likely landed") return false;
   return now - row.t < MATCH_HOLD_MS;
 }
