@@ -88,7 +88,7 @@ import { selfTest } from "./lib/selftest";
 import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
 import { daySummary as historyDaySummary, histItemLine } from "./lib/historyView";
-import { createTrackSession, joinTrackLines, segmentStyle, type TrackPoint } from "./lib/trackView";
+import { chartHeightLabels, createTrackSession, feetLabel, joinTrackLines, segmentStyle, shouldRefreshLeg, type TrackPoint } from "./lib/trackView";
 import { HOUSE_CLOSED, HOUSE_OPEN, baseHouseColor, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "./lib/mapdates";
 import { cleanDaysOff, daysOffOutsideMap, daysOffToSave, likelyOldDaysOffDamage, patternDaysOff, sameDaysOff } from "./lib/daysOff";
 import { cruiseTas, typicalCruiseKt } from "./lib/cruise";
@@ -854,6 +854,7 @@ let trackPoints: TrackPoint[] = [];
 let trackMeta: Record<string, unknown> | null = null;
 let trackTimer: ReturnType<typeof setInterval> | null = null;
 let trackOwner: { hex: string; id: string; title: string } | null = null;
+let chartDrawing = false;
 
 type BoundKind = "gacc" | "dispatch";
 const BOUND_STYLE: Record<BoundKind, L.PathOptions> = {
@@ -3564,7 +3565,7 @@ async function showHistory(hex: string, id = "") {
 }
 
 function fitMapToTrack() {
-  map?.invalidateSize();
+  map?.invalidateSize({ animate: false, pan: false });
 }
 
 function setTrackStatus(text: string, retry = false) {
@@ -3605,6 +3606,7 @@ function clearTrack() {
   }
   setTrackStatus("");
   fitMapToTrack();
+  if (histState) paintHistory();
 }
 
 function drawTrack(points: TrackPoint[], fit: boolean) {
@@ -3633,10 +3635,6 @@ function drawTrack(points: TrackPoint[], fit: boolean) {
     const markerPoint = points[markerIndex] || start;
     trackMarker = L.circleMarker([markerPoint.lat, markerPoint.lon], { radius: 5, color: "#111", fillColor: "#fff", fillOpacity: 1 }).addTo(gHist);
   }
-  if (fit && trackSession.shouldZoom() && bounds.length) {
-    map.fitBounds(L.latLngBounds(bounds), { padding: [24, 24] });
-    trackSession.markZoomed();
-  }
   const key = document.getElementById("trackKey");
   if (key) {
     key.hidden = false;
@@ -3644,6 +3642,10 @@ function drawTrack(points: TrackPoint[], fit: boolean) {
       '<span style="--c:#000">On the ground</span><span style="--c:#E6007A">Under 500 ft</span><span style="--c:#E69F00">500 to 1,500 ft</span><span style="--c:#0072B2">Above 1,500 ft</span><span style="--c:#888">Height unknown</span><span class="dash" style="--c:#888">Not seen</span>';
   }
   fitMapToTrack();
+  if (fit && trackSession.shouldZoom() && bounds.length) {
+    map.fitBounds(L.latLngBounds(bounds), { padding: [24, 24], animate: false });
+    trackSession.markZoomed();
+  }
 }
 
 function showMarker(index: number) {
@@ -3663,6 +3665,16 @@ function showMarker(index: number) {
 }
 
 function drawChart(points: TrackPoint[]) {
+  if (chartDrawing) return;
+  chartDrawing = true;
+  try {
+    drawChartNow(points);
+  } finally {
+    chartDrawing = false;
+  }
+}
+
+function drawChartNow(points: TrackPoint[]) {
   const chart = document.getElementById("heightChart");
   if (!chart || !trackMeta || trackMeta.kind !== "leg" && trackMeta.kind !== "today") {
     if (chart) chart.hidden = true;
@@ -3673,35 +3685,43 @@ function drawChart(points: TrackPoint[]) {
   const unavailable = trackMeta.heightsUnavailable ? `<div class="hint">Ground height unavailable right now <button type="button" id="trackRetry">Try again</button></div>` : "";
   const keepMarker = trackSession.refreshKeeps().marker;
   const focusChart = document.activeElement instanceof SVGElement && chart.contains(document.activeElement);
-  chart.innerHTML = `<div class="bname">${esc(String(title))}</div><button type="button" id="trackClose">Close</button>${unavailable}<div id="trackReadout" class="hint"></div><svg viewBox="0 0 640 150" role="img" aria-label="Height above ground"></svg><div class="hint">Height above ground, approx.</div><div class="hint">Approximate. From ADS-B and USGS ground elevation. Trees, towers and buildings aren't included. Not for navigation.</div>`;
+  chart.innerHTML = `<div class="charthead"><div class="bname">${esc(String(title))}</div><button type="button" id="trackClose">Close</button></div>${unavailable}<div id="trackReadout" class="hint"></div><svg role="img" aria-label="Height above ground"></svg><div class="hint">Height above ground, approx.</div><div class="hint">Approximate. From ADS-B and USGS ground elevation. Trees, towers and buildings aren't included. Not for navigation.</div>`;
   chart.querySelector("#trackClose")?.addEventListener("click", () => clearTrack());
   chart.querySelector("#trackRetry")?.addEventListener("click", () => retryTrack());
   const svg = chart.querySelector("svg");
   if (!svg || points.length < 2) return;
+  const width = Math.max(240, Math.round(svg.getBoundingClientRect().width || chart.clientWidth || 320));
+  const height = Math.max(120, Math.round(svg.getBoundingClientRect().height || 132));
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.setAttribute("width", String(width));
+  svg.setAttribute("height", String(height));
   const t0 = points[0].t;
   const t1 = points[points.length - 1].t || t0 + 1;
   const maxH = Math.max(1600, ...points.map((point) => point.heightFt || 0));
-  const x = (t: number) => 42 + ((t - t0) / (t1 - t0)) * 580;
-  const y = (h: number) => 122 - (h / maxH) * 100;
+  const left = 52;
+  const right = width - 12;
+  const x = (t: number) => left + ((t - t0) / (t1 - t0)) * (right - left);
+  const y = (h: number) => height - 22 - (h / maxH) * (height - 36);
   const label = (text: string, lx: number, ly: number, anchor: string) => {
     const node = document.createElementNS("http://www.w3.org/2000/svg", "text");
     node.setAttribute("x", String(lx));
     node.setAttribute("y", String(ly));
     node.setAttribute("text-anchor", anchor);
-    node.setAttribute("font-size", "10");
+    node.setAttribute("font-size", "11");
     node.setAttribute("fill", "#68737D");
     node.textContent = text;
     svg.appendChild(node);
   };
-  for (const mark of [0, 500, 1500, maxH]) label(String(Math.round(mark)), 38, y(mark) + 3, "end");
+  for (const mark of chartHeightLabels([0, 500, 1500, maxH], y)) label(feetLabel(mark), left - 6, y(mark) + 4, "end");
   const zone = String(trackMeta.zone || "America/Denver");
   const clock = (ms: number) => new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(new Date(ms));
-  label(clock(t0), 42, 146, "start");
-  label(clock(t1), 622, 146, "end");
+  label(clock(t0), left, height - 6, "start");
+  label(clock(t1), right, height - 6, "end");
   for (const mark of [500, 1500]) {
+    if (mark > maxH) continue;
     const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
-    line.setAttribute("x1", "20");
-    line.setAttribute("x2", "620");
+    line.setAttribute("x1", String(left));
+    line.setAttribute("x2", String(right));
     line.setAttribute("y1", String(y(mark)));
     line.setAttribute("y2", String(y(mark)));
     line.setAttribute("stroke", "#dddddd");
@@ -3722,7 +3742,7 @@ function drawChart(points: TrackPoint[]) {
   }
   const pickAt = (clientX: number) => {
     const rect = svg.getBoundingClientRect();
-    const px = ((clientX - rect.left) / rect.width) * 640;
+    const px = ((clientX - rect.left) / rect.width) * width;
     let best = 0;
     let bestD = Infinity;
     points.forEach((point, index) => {
@@ -3750,6 +3770,12 @@ function drawChart(points: TrackPoint[]) {
   showMarker(nextIndex < 0 ? 0 : nextIndex);
   if (focusChart) svg.focus();
   fitMapToTrack();
+  if (!chart.dataset.watch) {
+    chart.dataset.watch = "1";
+    new ResizeObserver(() => {
+      if (!chart.hidden && trackPoints.length) drawChart(trackPoints);
+    }).observe(chart);
+  }
 }
 
 async function readTrack(url: string) {
@@ -3819,12 +3845,14 @@ async function pickHistItem(kind: string, start: number, again = false) {
     const index = trackPoints.findIndex((point) => point.t === markerTime);
     if (index >= 0) trackSession.setMarker(index);
   }
-  drawTrack(trackPoints, !again);
   drawChart(trackPoints);
+  drawTrack(trackPoints, trackSession.shouldZoom());
   paintHistory();
   if (!again && window.innerWidth < 700) document.getElementById("mapCard")?.scrollIntoView({ behavior: "smooth", block: "start" });
-  if (body.open || again) {
-    if (trackTimer) clearInterval(trackTimer);
+  const lastT = trackPoints.length ? trackPoints[trackPoints.length - 1].t : null;
+  if (trackTimer) clearInterval(trackTimer);
+  trackTimer = null;
+  if (shouldRefreshLeg(!!body.open, lastT, Date.now())) {
     trackTimer = setInterval(() => void pickHistItem(kind, start, true), 30000);
   }
 }
@@ -3851,8 +3879,8 @@ async function showTodayTrack(hex: string, idLabel: string, again = false) {
     setTrackStatus("");
     trackMeta = { ...result.body, kind: "today", startLabel: "Start", endLabel: "End" };
     trackPoints = result.body.points as TrackPoint[];
-    drawTrack(trackPoints, false);
     drawChart(trackPoints);
+    drawTrack(trackPoints, false);
     if (trackTimer) clearInterval(trackTimer);
     trackTimer = setInterval(() => void showTodayTrack(hex, idLabel, true), 30000);
   } catch {

@@ -35,6 +35,26 @@ export function joinTrackLines(points: TrackPoint[]) {
   return lines;
 }
 
+export function chartHeightLabels(marks: number[], yOf: (mark: number) => number, minGap = 14) {
+  const unique = [...new Set(marks)].sort((a, b) => a - b);
+  const kept: number[] = [];
+  for (const mark of unique) {
+    const required = mark === unique[0] || mark === unique[unique.length - 1];
+    const y = yOf(mark);
+    const overlaps = kept.some((other) => Math.abs(yOf(other) - y) < minGap);
+    if (required || !overlaps) kept.push(mark);
+  }
+  return kept;
+}
+
+export function feetLabel(value: number) {
+  return Math.round(value).toLocaleString("en-US");
+}
+
+export function shouldRefreshLeg(open: boolean, lastT: number | null, now: number) {
+  return !!open && lastT != null && now - lastT < 10 * 60000;
+}
+
 export function createTrackSession() {
   let seq = 0;
   let picked: string | null = null;

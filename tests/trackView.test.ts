@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createTrackSession, joinTrackLines, segmentStyle } from "../src/lib/trackView";
+import { chartHeightLabels, createTrackSession, feetLabel, joinTrackLines, segmentStyle, shouldRefreshLeg } from "../src/lib/trackView";
 
 const air = { t: 0, lat: 1, lon: 1, ground: false, gs: 120, altFt: 2000, heightFt: 800, groundFt: 1200 };
 
@@ -40,6 +40,21 @@ describe("track view", () => {
     session.refresh();
     expect(session.shouldZoom()).toBe(false);
     expect(session.refreshKeeps().marker).toBe(3);
+  });
+
+  it("keeps 0 and the top chart numbers and skips overlaps", () => {
+    const y = (mark: number) => 140 - mark / 50;
+    const labels = chartHeightLabels([0, 500, 1500, 1600], y);
+    expect(labels).toContain(0);
+    expect(labels).toContain(1600);
+    expect(feetLabel(6750)).toBe("6,750");
+  });
+
+  it("refreshes only an open leg seen in the last 10 minutes", () => {
+    const now = Date.parse("2026-12-28T20:00:00Z");
+    expect(shouldRefreshLeg(true, now - 60000, now)).toBe(true);
+    expect(shouldRefreshLeg(false, now - 60000, now)).toBe(false);
+    expect(shouldRefreshLeg(true, now - 11 * 60000, now)).toBe(false);
   });
 
   it("shows only the second of two quick taps", () => {

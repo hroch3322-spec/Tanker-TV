@@ -178,6 +178,40 @@ describe("leg track api", () => {
     expect(track.points.some((point) => point.t === hold && point.ground)).toBe(true);
   }, 20000);
 
+  it("returns a long track within the elevation time limit and saves heights that arrived", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-track-"));
+    const day = pacificDay(Date.now() - 2 * 86400000);
+    const t = Date.now() - 2 * 86400000;
+    mkdirSync(join(dataDir, "points", HEX), { recursive: true });
+    const line = (at, lat, lon, alt, geom, gs) => `${at},${lat},${lon},${alt},${geom},${gs},90,,,,10,10,`;
+    const rows = [line(t, 38.8133, -104.7117, "ground", "", 12)];
+    for (let i = 0; i < 523; i++) rows.push(line(t + 20000 + i * 1000, 38.7 - i * 0.002, -104.8 - i * 0.002, 8000, 8100, 160));
+    rows.push(line(t + 20000 + 523 * 1000, 35.04, -106.61, "ground", "", 0));
+    writeFileSync(join(dataDir, "points", HEX, day + ".pts"), rows.join("\n") + "\n");
+    let calls = 0;
+    const fake = await fakeElevation((body, res) => {
+      calls += 1;
+      const geom = JSON.parse(new URLSearchParams(body).get("geometry"));
+      if (calls > 1) return;
+      const samples = geom.points.map((_, index) => ({ locationId: index, value: 1600 }));
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ samples }));
+    });
+    const port = await boot(dataDir, fake.url);
+    const cookie = await signIn(port);
+    const legs = await fetch(`http://127.0.0.1:${port}/api/legs?hex=${HEX}&days=3&start=${day}`, { headers: { Cookie: cookie } }).then((r) => r.json());
+    const leg = legs.days.flatMap((row) => row.items).find((item) => item.kind === "leg");
+    const started = Date.now();
+    const track = await fetch(`http://127.0.0.1:${port}/api/leg-track?hex=${HEX}&start=${leg.start}`, { headers: { Cookie: cookie } }).then((r) => r.json());
+    expect(Date.now() - started).toBeLessThan(15000);
+    expect(track.ok).toBe(true);
+    expect(track.points.length).toBeGreaterThan(500);
+    expect(track.heightsUnavailable).toBe(true);
+    expect(calls).toBe(2);
+    const saved = JSON.parse(readFileSync(join(dataDir, "elevations", HEX, leg.start + ".json"), "utf8"));
+    expect(Object.keys(saved.points).length).toBeGreaterThan(0);
+  }, 25000);
+
   it("looks up elevation once, shares work, and rebuilds a damaged file", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "atv-track-"));
     const day = pacificDay(Date.now() - 2 * 86400000);

@@ -46,7 +46,8 @@ function writeCache(file, body) {
   renameSync(tmp, file);
 }
 
-async function fetchBatch(points) {
+async function fetchBatch(points, timeoutMs) {
+  if (timeoutMs <= 0) throw new Error("elevation");
   const geometry = {
     points: points.map((point) => [point.lon, point.lat]),
     spatialReference: { wkid: 4326 },
@@ -59,7 +60,7 @@ async function fetchBatch(points) {
     f: "json",
   });
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 15000);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetch(elevationUrl(), { method: "POST", body, signal: ctrl.signal });
     if (!res.ok) throw new Error("elevation");
@@ -91,10 +92,16 @@ export async function groundElevations(dataDir, hex, key, points, finished) {
       if (saved.points[id] == null) missing.push(point);
     }
     let failed = false;
+    const deadline = Date.now() + 10000;
     for (let i = 0; i < missing.length; i += 500) {
+      const left = deadline - Date.now();
+      if (left <= 0) {
+        failed = true;
+        break;
+      }
       const batch = missing.slice(i, i + 500);
       try {
-        const values = await withSlot(() => fetchBatch(batch));
+        const values = await withSlot(() => fetchBatch(batch, Math.max(1, deadline - Date.now())));
         values.forEach((value, index) => {
           if (value == null) return;
           saved.points[String(batch[index].t)] = value;
@@ -102,6 +109,7 @@ export async function groundElevations(dataDir, hex, key, points, finished) {
         if (values.some((value) => value == null)) failed = true;
       } catch {
         failed = true;
+        break;
       }
     }
     if (Object.keys(saved.points).length) {
