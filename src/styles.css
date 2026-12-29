@@ -271,7 +271,7 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
 .fp .fpmono{font-family:var(--mono);font-size:11px}
 @media(min-width:640px){body{padding:22px 20px 60px}}
 .sharebar{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
-.sharebar button,#rosterSend button,#rosterLog button{border:1.5px solid var(--line);background:#fff;border-radius:7px;padding:6px 12px;font-weight:700;font-size:12px;letter-spacing:.05em;color:var(--ink)}
+.sharebar button,#rosterLog button,#edFirstDayNotes button{border:1.5px solid var(--line);background:#fff;border-radius:7px;padding:6px 12px;font-weight:700;font-size:12px;letter-spacing:.05em;color:var(--ink)}
 .sharebar button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .toast{font-size:12px;color:var(--ok);font-weight:700;margin-top:6px;min-height:1.2em}
 .stalewarn{background:#FFF6D9;border:1px solid #E8D48A;color:#8A6D00;border-radius:8px;padding:9px 12px;font-size:13px;margin-bottom:10px}
@@ -367,6 +367,8 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
 .weekday.on{background:var(--ink);color:#fff;border-color:var(--ink)}
 .weekchange{margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
 .linkish{margin-top:8px;border:none;background:none;color:var(--blue);font-weight:800;padding:8px 0;min-height:44px}
+#edFirstDayNotes .ednote{margin-top:8px}
+#edFirstDayNotes button{min-height:44px;margin-left:6px}
 .otherdates{margin-top:10px}
 .otherdates summary{min-height:44px;font-weight:800;cursor:pointer}
 @media(max-width:520px){.posrow{flex-direction:column}.go{padding:11px 18px}.edgrid{grid-template-columns:1fr}}

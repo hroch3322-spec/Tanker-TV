@@ -161,6 +161,27 @@ export function weekdayWords(days: number[]): string {
   return [...new Set(days)].filter((day) => day >= 0 && day <= 6).sort((a, b) => a - b).map((day) => names[day]).join(", ");
 }
 
+/** First days of MAP windows that are also weekday days off. */
+export function mapFirstDayNotes(h: MapCal): { day: string; text: string }[] {
+  if (h.staff7 || !h.wk || !h.mp?.length) return [];
+  const notes: { day: string; text: string }[] = [];
+  for (const [start] of h.mp) {
+    if (!ymdParts(start) || h.wkSkip?.includes(start)) continue;
+    const row = weekRowOn(h.wk, start);
+    const weekdayHit = !!row?.days.includes(weekdayOf(start));
+    const added = !!h.wkAdd?.includes(start);
+    if (!weekdayHit && !added) continue;
+    notes.push({ day: start, text: `${DOW_SHORT[weekdayOf(start)]}, ${fmtMapDay(start)} is the first day of the MAP and a day off.` });
+  }
+  return notes;
+}
+
+/** Skips added for a MAP first day that is no longer a first day. */
+export function staleFirstDaySkips(skips: string[], starts: string[]): string[] {
+  const keep = new Set(starts);
+  return skips.filter((day) => !keep.has(day));
+}
+
 export function weekdayOffLabel(h: MapCal): string | null {
   if (h.staff7) return "7 day staffing";
   if (!h.wk?.length) return null;

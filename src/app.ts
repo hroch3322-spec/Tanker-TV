@@ -9,15 +9,11 @@ import { doiPayCodes, fsAssistLabel } from "./lib/paycodes";
 import { buildTacReport, formatTacReport, GACCS, typeCountText, type TacBaseRow, type TacShip } from "./lib/tac";
 import { terminatorCollection } from "./lib/terminator";
 import {
-  ROSTER_KEY,
   baseError,
   blankBase,
   blankTail,
   matchBase,
   matchTail,
-  mergeBundledShapes,
-  repairSavedHexes,
-  parseRoster,
   replaceAll,
   tailError,
   westLon,
@@ -89,7 +85,7 @@ import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
 import { daySummary as historyDaySummary, histItemLine } from "./lib/historyView";
 import { chartHeightLabels, chartViewBox, createTrackSession, feetLabel, joinTrackLines, markerFacts, segmentStyle, shouldRefreshLeg, takeoffIndex, trackColor, type TrackPoint } from "./lib/trackView";
-import { HOUSE_CLOSED, HOUSE_MISSING, HOUSE_OPEN, baseHouseColor, datesNotLoaded, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, mapStatus, missingThisYear, onMap, tankerMapNote, weekdayOffLabel, weekdayWords, yearInZone, type WeekRow } from "./lib/mapdates";
+import { HOUSE_CLOSED, HOUSE_MISSING, HOUSE_OPEN, baseHouseColor, datesNotLoaded, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, mapFirstDayNotes, mapStatus, missingThisYear, onMap, staleFirstDaySkips, tankerMapNote, weekdayOffLabel, weekdayWords, yearInZone, type WeekRow } from "./lib/mapdates";
 import { cleanDaysOff, daysOffOutsideMap, daysOffToSave, patternDaysOff } from "./lib/daysOff";
 import { cruiseTas, typicalCruiseKt } from "./lib/cruise";
 import { registryFill } from "./lib/registry";
@@ -2635,7 +2631,6 @@ function setSaveButtons(disabled: boolean) {
 }
 
 const ROSTER_CACHE_KEY = "atv_roster_cache";
-const ROSTER_SENT_KEY = "atv_roster_sent";
 const EDITOR_NAME_KEY = "atv_editor_name";
 let rosterRev = 0;
 let rosterVersions: { fleet: Record<string, number>; bases: Record<string, number> } = { fleet: {}, bases: {} };
@@ -2646,7 +2641,6 @@ let rosterConflict = "";
 let editorDirty = false;
 let rosterPoll = 0;
 let openVersion = 0;
-let browserSendHidden = false;
 let rosterLogRows: { id: string; at: number; name: string; summary: string }[] = [];
 let rosterLogMore = false;
 let seenVersions: { fleet: Record<string, number>; bases: Record<string, number> } = { fleet: {}, bases: {} };
@@ -2859,6 +2853,7 @@ function readTail(keepEmpty = false): { tail: Tail } | { error: string } {
     tail.leadMatch = fieldOn("leadMatch");
   }
   if (maps.ranges.length) tail.mp = maps.ranges;
+  dropStaleFirstDaySkips(maps.ranges);
   writeDaysOff(tail, staff7);
   return { tail };
 }
@@ -2923,6 +2918,7 @@ let edStaff7 = false;
 let edWeekRows: WeekRow[] = [{ days: [] }];
 let edWkAdd = new Set<string>();
 let edWkSkip = new Set<string>();
+let edFirstDaySkips = new Set<string>();
 let edLegacyDates: string[] | null = null;
 let edWeekChosen = false;
 let edPatternDates: string[] | null = null;
@@ -3014,6 +3010,7 @@ function loadDaysOffEditor(t: Tail) {
   edStaff7 = !!t.staff7;
   edWkAdd = new Set(t.wkAdd || []);
   edWkSkip = new Set(t.wkSkip || []);
+  edFirstDaySkips = new Set((t.wkSkip || []).filter((day) => (t.mp || []).some((range) => range[0] === day)));
   edWeekChosen = !!t.wk;
   edPatternDates = null;
   edLegacyDates = !t.wk && !t.staff7 && t.do?.length ? [...t.do] : null;
@@ -3049,6 +3046,7 @@ function daysOffEditorHTML(t: Tail): string {
       <button type="button" data-wkremove="${index + 1}">Remove</button>
     </div>`).join("");
   return `<div class="weekdays">${weekButtons(0, edStaff7 ? [] : edWeekRows[0]?.days || [])}<button type="button" class="weekday${edStaff7 ? " on" : ""}" data-staff7 aria-pressed="${edStaff7}">7 day staffing</button></div>
+    <div id="edFirstDayNotes">${firstDayNotesHTML()}</div>
     <div class="ednote" id="edWeekWords">${esc(weekWordsNow())}</div>
     ${extra}
     <button type="button" class="linkish" data-wkaddrow>Changes partway through the season</button>
@@ -3069,6 +3067,28 @@ function daysOffEditorHTML(t: Tail): string {
       <div class="sharebar"><button type="button" id="edPatPreview">Show pattern dates</button><button type="button" id="edPatApply">Use these dates</button></div>
       <div class="ednote" id="edPatOut">The pattern saves plain dates and turns the weekday off.</div>
     </details>`;
+}
+
+function editorMapCal(): { mp?: [string, string][]; wk: WeekRow[]; wkAdd: string[]; wkSkip: string[]; staff7?: boolean } {
+  return { mp: (edDraft as Tail | null)?.mp, wk: edWeekRows, wkAdd: [...edWkAdd], wkSkip: [...edWkSkip], staff7: edStaff7 || undefined };
+}
+
+function firstDayNotesHTML(): string {
+  if (!edWeekChosen || edStaff7 || edPatternDates) return "";
+  return mapFirstDayNotes(editorMapCal()).map((note) => `<div class="ednote" data-firstday="${esc(note.day)}">${esc(note.text)} <button type="button" data-workday="${esc(note.day)}">Work that day</button></div>`).join("");
+}
+
+function paintFirstDayNotes() {
+  const box = document.getElementById("edFirstDayNotes");
+  if (box) box.innerHTML = firstDayNotesHTML();
+}
+
+function dropStaleFirstDaySkips(ranges: [string, string][]) {
+  const stale = staleFirstDaySkips([...edFirstDaySkips], ranges.map((range) => range[0]).filter(Boolean));
+  for (const day of stale) {
+    edWkSkip.delete(day);
+    edFirstDaySkips.delete(day);
+  }
 }
 
 function calendarDayOn(iso: string): boolean {
@@ -3572,95 +3592,6 @@ function daysOffChange(before: unknown, after: unknown) {
   return `days off · added ${added.join(", ") || "none"} · removed ${removed.join(", ") || "none"}`;
 }
 
-function fieldDiffs(live: Record<string, unknown> | undefined, mine: Record<string, unknown>, label: string) {
-  const keys = new Set([...Object.keys(live || {}), ...Object.keys(mine)]);
-  const bits: string[] = [];
-  for (const key of keys) {
-    if (sameFlag(key, live?.[key], mine[key])) continue;
-    if (key === "wk") {
-      const words = (rows: unknown) => {
-        const days = Array.isArray(rows) && rows[0] && Array.isArray((rows[0] as { days?: number[] }).days) ? (rows[0] as { days: number[] }).days : [];
-        return weekdayWords(days) || "none";
-      };
-      if (stableValue(live?.wk) !== stableValue(mine.wk)) bits.push(`${label} · days off · ${words(live?.wk)} to ${words(mine.wk)}`);
-      continue;
-    }
-    if (key === "do") {
-      const change = daysOffChange(live?.do, mine.do);
-      if (change) bits.push(`${label} · ${change}`);
-      continue;
-    }
-    if (stableValue(live?.[key]) === stableValue(mine[key])) continue;
-    bits.push(`${label} · ${FIELD_WORDS[key] || key} · ${plainField(live?.[key])} to ${plainField(mine[key])}`);
-  }
-  return bits;
-}
-
-function repairedBrowserFleet(fleet: Tail[]) {
-  const repaired = repairSavedHexes(fleet);
-  return mergeBundledShapes(repaired.fleet, BUNDLED_F).map((tail) => {
-    const next = { ...tail };
-    if (next.delay == null && next.su != null && next.su > 0) next.delay = next.su;
-    delete next.su;
-    return next;
-  });
-}
-
-function browserDiffs() {
-  const saved = parseRoster(localStorage.getItem(ROSTER_KEY));
-  if (!saved) return [];
-  const sent = new Set<string>(JSON.parse(localStorage.getItem(ROSTER_SENT_KEY) || "[]"));
-  const diffs: { id: string; text: string; kind: "fleet" | "base"; key: string; record: Tail | Base | null }[] = [];
-  const browserFleet = repairedBrowserFleet(saved.fleet);
-  const fleetNow = new Map(F.map((row) => [row.id, row]));
-  const fleetOld = new Map(browserFleet.map((row) => [row.id, row]));
-  for (const [id, row] of fleetOld) {
-    const mark = "fleet:" + id;
-    if (sent.has(mark)) continue;
-    const live = fleetNow.get(id);
-    const edited = (rosterVersions.fleet[id] || 0) > 0 ? " · already edited on the shared roster" : "";
-    if (!live) diffs.push({ id: mark, text: `${id} · added in this browser${edited}`, kind: "fleet", key: id, record: row });
-    else {
-      const bits = fieldDiffs(live as unknown as Record<string, unknown>, row as unknown as Record<string, unknown>, id);
-      if (bits.length) diffs.push({ id: mark, text: bits.join("; ") + edited, kind: "fleet", key: id, record: row });
-    }
-  }
-  for (const [id] of fleetNow) {
-    const mark = "fleet:" + id;
-    if (!fleetOld.has(id) && BUNDLED_F.some((row) => row.id === id) && !sent.has(mark)) diffs.push({ id: mark, text: `${id} · removed in this browser`, kind: "fleet", key: id, record: null });
-  }
-  const baseNow = new Map(B.map((row) => [row.c, row]));
-  const baseOld = new Map(saved.bases.map((row) => [row.c, row]));
-  for (const [code, row] of baseOld) {
-    const mark = "base:" + code;
-    if (sent.has(mark)) continue;
-    const live = baseNow.get(code);
-    const edited = (rosterVersions.bases[code] || 0) > 0 ? " · already edited on the shared roster" : "";
-    if (!live) diffs.push({ id: mark, text: `${code} · added in this browser${edited}`, kind: "base", key: code, record: row });
-    else {
-      const bits = fieldDiffs(live as unknown as Record<string, unknown>, row as unknown as Record<string, unknown>, code);
-      if (bits.length) diffs.push({ id: mark, text: bits.join("; ") + edited, kind: "base", key: code, record: row });
-    }
-  }
-  for (const [code] of baseNow) {
-    const mark = "base:" + code;
-    if (!baseOld.has(code) && BUNDLED_B.some((row) => row.c === code) && !sent.has(mark)) diffs.push({ id: mark, text: `${code} · removed in this browser`, kind: "base", key: code, record: null });
-  }
-  return diffs;
-}
-
-function paintBrowserSend() {
-  const box = document.getElementById("rosterSend");
-  if (!box) return;
-  if (box.querySelector("[data-send]")) return;
-  const diffs = browserDiffs();
-  if (!diffs.length) {
-    box.innerHTML = "";
-    return;
-  }
-  box.innerHTML = `<div class="stalewarn">This browser has changes that only you can see. The browser copy may be older than the app, so some differences may be old data, not real edits.${diffs.map((row) => `<label class="edcheck"><input type="checkbox" data-send="${esc(row.id)}"> ${esc(row.text)}</label>`).join("")}<button type="button" id="sendCheckAll">Check all</button> <button type="button" id="sendRoster">Send to everyone</button> <button type="button" id="downloadRoster">Download a copy</button> <button type="button" id="sendLater">Not now</button> <button type="button" id="sendDiscard">Discard</button></div>`;
-}
-
 function conflictHTML() {
   if (!pendingConflict) return "";
   const current = pendingConflict.current || {};
@@ -3694,7 +3625,6 @@ function render() {
     const nameBox = document.getElementById("edName") as HTMLInputElement | null;
     if (nameBox && !nameBox.value) nameBox.value = localStorage.getItem(EDITOR_NAME_KEY) || "";
     notes.innerHTML = `${rosterBanner ? `<div class="stalewarn">${esc(rosterBanner)}</div>` : ""}${rosterConflict ? `<div class="stalewarn">${esc(rosterConflict)}</div>` : ""}${pendingConflict ? conflictHTML() : ""}`;
-    if (!browserSendHidden) paintBrowserSend();
   }
   $("deckPanel").innerHTML = deckHTML();
   if (mode === "finder") renderFinder();
@@ -4579,13 +4509,13 @@ function keepEditorTyping() {
   });
   const maps = readMapRanges(true);
   if (!("error" in maps)) (edDraft as Tail | Base).mp = maps.ranges;
+  if (!("error" in maps)) dropStaleFirstDaySkips(maps.ranges);
   if (edDraft && "g" in edDraft) {
     writeDaysOff(edDraft as Tail, edStaff7);
   }
 }
 
 function enterEditor() {
-  browserSendHidden = false;
   rosterLogRows = [];
   mode = "editor";
   void paintRosterLog(true);
@@ -5160,13 +5090,34 @@ function bind() {
   $("editorUI").addEventListener("input", (e) => {
     const t = e.target as HTMLElement;
     if (t instanceof HTMLInputElement && t.dataset.f === "t") paintSilPreview();
-    if (t instanceof HTMLInputElement && (t.hasAttribute("data-mpfrom") || t.hasAttribute("data-mpto"))) paintDaysOffWarn();
+    if (t instanceof HTMLInputElement && (t.hasAttribute("data-mpfrom") || t.hasAttribute("data-mpto"))) {
+      const typed = readMapRanges(true);
+      if (!("error" in typed) && edDraft) {
+        (edDraft as Tail | Base).mp = typed.ranges;
+        dropStaleFirstDaySkips(typed.ranges);
+      }
+      paintDaysOffWarn();
+      paintFirstDayNotes();
+    }
   });
   $("editorUI").addEventListener("change", (e) => {
     const t = e.target as HTMLElement;
+    if (t instanceof HTMLInputElement && (t.hasAttribute("data-mpfrom") || t.hasAttribute("data-mpto"))) {
+      const typed = readMapRanges(true);
+      if (!("error" in typed) && edDraft) {
+        (edDraft as Tail | Base).mp = typed.ranges;
+        dropStaleFirstDaySkips(typed.ranges);
+      }
+      paintDaysOffWarn();
+      paintFirstDayNotes();
+      return;
+    }
     if (!(t instanceof HTMLInputElement) || t.dataset.wkfrom == null) return;
     const row = Number(t.dataset.wkfrom);
-    if (edWeekRows[row]) edWeekRows[row].from = t.value;
+    if (edWeekRows[row]) {
+      edWeekRows[row].from = t.value;
+      paintFirstDayNotes();
+    }
   });
   $("editorUI").addEventListener("keydown", (e) => {
     if (!(e instanceof KeyboardEvent) || e.key !== "Enter") return;
@@ -5220,6 +5171,16 @@ function bind() {
       editorDirty = false;
       render();
       editorDirty = true;
+      return;
+    }
+    const workDay = t.closest("[data-workday]") as HTMLElement | null;
+    if (workDay?.dataset.workday) {
+      edWkSkip.add(workDay.dataset.workday);
+      edFirstDaySkips.add(workDay.dataset.workday);
+      edWkAdd.delete(workDay.dataset.workday);
+      paintFirstDayNotes();
+      const cal = document.getElementById("edCal");
+      if (cal) cal.innerHTML = monthCalendarHTML();
       return;
     }
     const dayBtn = t.closest("[data-day]") as HTMLElement | null;
@@ -5330,60 +5291,6 @@ function bind() {
       render();
       editorDirty = true;
       return;
-    }
-    if (t.closest("#sendCheckAll")) {
-      document.querySelectorAll<HTMLInputElement>("[data-send]").forEach((box) => {
-        box.checked = true;
-      });
-    }
-    if (t.closest("#sendLater")) {
-      browserSendHidden = true;
-      const box = document.getElementById("rosterSend");
-      if (box) box.innerHTML = "";
-    }
-    if (t.closest("#sendDiscard")) {
-      if (window.confirm("Discard the changes saved only in this browser?")) {
-        localStorage.removeItem(ROSTER_KEY);
-        const box = document.getElementById("rosterSend");
-        if (box) box.innerHTML = "";
-      }
-    }
-    if (t.closest("#downloadRoster")) {
-      const raw = localStorage.getItem(ROSTER_KEY) || "";
-      const blob = new Blob([raw], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "tanker-tv-roster.json";
-      a.click();
-      URL.revokeObjectURL(url);
-    }
-    if (t.closest("#sendRoster")) {
-      const name = editorName();
-      if (!name) {
-        showEdErr("Type your name before the first save.");
-        return;
-      }
-      const chosen = browserDiffs().filter((row) => document.querySelector<HTMLInputElement>(`[data-send="${row.id}"]`)?.checked);
-      void (async () => {
-        const sent = new Set<string>(JSON.parse(localStorage.getItem(ROSTER_SENT_KEY) || "[]"));
-        const failed: string[] = [];
-        for (const row of chosen) {
-          const result = row.record
-            ? await postRoster("/api/roster/save", { kind: row.kind, key: row.key, version: recordVersion(row.kind, row.key), record: row.record, name })
-            : await postRoster("/api/roster/remove", { kind: row.kind, key: row.key, version: recordVersion(row.kind, row.key), name });
-          if (result.status === 200 && result.body.ok === true) {
-            sent.add(row.id);
-            applyRoster(result.body.bases as Base[], result.body.fleet as Tail[], result.body.versions as { fleet: Record<string, number>; bases: Record<string, number> }, Number(result.body.rev));
-          } else failed.push(`${row.key}: ${String(result.body.error || "not saved")}`);
-        }
-        localStorage.setItem(ROSTER_SENT_KEY, JSON.stringify([...sent]));
-        edToast(failed.length ? "Some were not sent. " + failed.join(" ") : "Saved for everyone.");
-        const box = document.getElementById("rosterSend");
-        if (box) box.innerHTML = "";
-        void paintRosterLog(true);
-        render();
-      })();
     }
     if (t.closest("#rosterMore")) {
       rosterLogOffset += 50;

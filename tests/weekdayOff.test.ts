@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isDayOff, weekdayOffLabel } from "../src/lib/mapdates";
+import { isDayOff, mapFirstDayNotes, staleFirstDaySkips, weekdayOffLabel } from "../src/lib/mapdates";
 import fleet from "../src/data/fleet.json";
 import type { Tail } from "../src/types";
 
@@ -56,6 +56,18 @@ describe("weekday days off", () => {
     expect(weekdayOffLabel(old)).toBe("Off every Wednesday while on MAP");
     old.mp = [["2026-01-01", "2026-12-31"], ["2027-01-01", "2027-12-31"]];
     expect(isDayOff(old, new Date("2027-01-06T18:00:00Z"), "America/Denver")).toBe(true);
+  });
+
+  it("notes a Monday MAP start, skips that day, and clears the note when the start moves", () => {
+    const ship: { mp: [string, string][]; wk: { days: number[] }[]; wkSkip?: string[] } = { mp: [["2027-02-01", "2027-03-31"]], wk: [{ days: [1] }] };
+    expect(mapFirstDayNotes(ship)).toEqual([{ day: "2027-02-01", text: "Mon, Feb 1 is the first day of the MAP and a day off." }]);
+    ship.wkSkip = ["2027-02-01"];
+    expect(mapFirstDayNotes(ship)).toEqual([]);
+    expect(isDayOff(ship, new Date("2027-02-01T18:00:00Z"), "America/Denver")).toBe(false);
+    expect(isDayOff(ship, new Date("2027-02-08T18:00:00Z"), "America/Denver")).toBe(true);
+    ship.mp = [["2027-02-03", "2027-03-31"]];
+    expect(mapFirstDayNotes(ship)).toEqual([]);
+    expect(staleFirstDaySkips(["2027-02-01"], ["2027-02-03"])).toEqual(["2027-02-01"]);
   });
 
   it("keeps every 2026 day-off answer for the bundled roster", () => {

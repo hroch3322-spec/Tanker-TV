@@ -398,13 +398,17 @@ describe("shared roster", () => {
     expect(store.snapshot().fleet.find((row) => row.id === ship.id).wk).toEqual([{ days: [3] }, { from: "2027-09-09", days: [1] }]);
   });
 
-  it("shows plain field names in the browser list and drops sent rows", () => {
+  it("shows plain field names in the conflict box and does not read the old browser roster", () => {
     const app = readFileSync(new URL("../src/app.ts", import.meta.url), "utf8");
+    const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
     expect(app).toContain("o: \"owner\"");
     expect(app).toContain("mp: \"MAP dates\"");
     expect(app).toContain("days off · added");
     expect(app).toContain("conflictLine(key, theirs[key], mine[key], \"theirs\", \"yours\")");
-    const send = app.slice(app.indexOf("t.closest(\"#sendRoster\")"), app.indexOf("t.closest(\"#rosterMore\")"));
-    expect(send).toContain("box.innerHTML = \"\"");
+    expect(app).not.toContain("atv_roster_sent");
+    expect(app).not.toContain("localStorage.getItem(ROSTER_KEY)");
+    expect(app).not.toContain("This browser has changes that only you can see");
+    expect(html).toContain("Save sends your change to everyone right away. You can undo it under Recent changes.");
+    expect(html).not.toContain("rosterSend");
   });
 });
