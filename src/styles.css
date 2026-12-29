@@ -453,3 +453,20 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
 .t.recon{background:#E8E6E1;color:#55504A}
 .aop,.where{overflow-wrap:anywhere}
 .fleetkind{max-width:100%}
+.charthead{flex-wrap:wrap}
+.charthead .bname{min-width:140px}
+.dl{display:contents}
+.dl button,.filehead button{border:1.5px solid var(--ink);background:#fff;border-radius:8px;padding:8px 12px;font-weight:700;color:var(--ink);cursor:pointer}
+.dl button:disabled{opacity:.6;cursor:wait}
+.dlmenu{order:9;flex:1 0 100%;display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px}
+.histdayrow{display:flex;flex-wrap:wrap;gap:0 6px;align-items:stretch}
+.histdayrow .histdaybtn{flex:1 1 0;min-width:0;width:auto}
+.histdayrow .dlbtn{margin-top:6px;padding:4px 8px;font-size:11.5px;border-color:var(--line);color:var(--blue);max-width:90px}
+.histdayrow .dlmenu{margin-top:6px}
+.legdrop{margin-top:12px;padding:8px;border:1.5px dashed var(--line);border-radius:8px}
+.legdrop .histretry{margin:0 0 4px;text-align:center}
+#histPanel.dragging .legdrop{border-color:var(--blue);background:#EEF4FA}
+.filebar{margin-bottom:8px;padding:8px 10px;border:2px solid #8A6D00;border-radius:8px;background:#FFF6D9;color:#5C4800;font-size:14px;overflow-wrap:anywhere}
+.filehead{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.filepicks{max-height:150px;overflow:auto;margin-top:6px}
+.filehead button{flex:0 0 auto;white-space:nowrap}
