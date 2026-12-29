@@ -154,6 +154,7 @@ export async function legTrack(opts) {
   if (item.kind !== "leg" && item.kind !== "ground") return { status: 400, body: { ok: false, error: "That item has no track." } };
   const trackPoints = sliceItem(points, item, settings);
   if (!trackPoints.points.length) return { status: 404, body: { ok: false, error: "No such leg or ground move." } };
+  const fire = item.kind === "leg" && opts.fireHistory ? opts.fireHistory.answers(hex, [item], { full: true }).get(item.start) : null;
   const decorated = await decorate(dataDir, hex, String(item.start || item.t), trackPoints, points, settings);
   return {
     status: 200,
@@ -173,6 +174,7 @@ export async function legTrack(opts) {
       startLabel: labelFor(item, false),
       endLabel: labelFor(item, true),
       open: !!item.open,
+      ...(fire ? { fire } : {}),
       points: decorated.points,
       heightsUnavailable: decorated.heightsUnavailable,
     },

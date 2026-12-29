@@ -95,3 +95,9 @@ export function parseTfrXml(xml) {
     areas,
   };
 }
+
+/** The stated purpose, kept for history only. */
+export function tfrPurpose(xml) {
+  const body = String(xml || "").split(/<html[\s>]/i)[0];
+  return tag(body, "txtDescrPurpose").slice(0, 400);
+}

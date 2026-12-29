@@ -22,6 +22,7 @@ import {
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { fireExtras, keepFireExtras, tfrRecord } from "./fire-work.mjs";
 import { extendSlowRun, slowRunFrom, slowRunStart } from "./slow-run.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -802,6 +803,7 @@ export function createRecorder(opts) {
       irwin,
       la,
       lo,
+      ...fireExtras(at),
     };
     const id = normIrwin(irwin) || "fire:" + hashOf([data.n, la, lo]).slice(0, 16);
     return { id, data };
@@ -854,6 +856,7 @@ export function createRecorder(opts) {
       const body = await getFires(true);
       if (!body || !body.ok || body.stale) return;
       const next = (body.features || []).filter((f) => f && f.geometry).map(fireFromFeature);
+      if (body.shortFields) for (const row of next) keepFireExtras(row.data, mem.fires.get(row.id));
       syncMap(firesFile, mem.fires, mem.fireHash, next);
     } catch {
       // Keep the last saved fires.
@@ -869,9 +872,11 @@ export function createRecorder(opts) {
       for (const feature of body.features || []) {
         const id = tfrId(feature);
         if (!groups.has(id)) groups.set(id, { id, data: { notam: id, areas: [] } });
-        groups.get(id).data.areas.push(feature);
+        const purpose = body.purposes?.[id];
+        groups.get(id).data.areas.push(purpose ? { ...feature, properties: { ...feature.properties, purpose } } : feature);
       }
       for (const group of groups.values()) {
+        tfrRecord(group.data, mem.tfrs.get(group.id));
         group.data.areas.sort((a, b) => hashOf(a).localeCompare(hashOf(b)));
       }
       syncMap(tfrsFile, mem.tfrs, mem.tfrHash, [...groups.values()]);
@@ -1594,6 +1599,14 @@ export function createRecorder(opts) {
     return { rows: unique, incomplete };
   }
 
+  /** Events needed to replay a span, with the time each was recorded. */
+  function eventsThrough(kind, atMs) {
+    return eventsFor(kind, atMs);
+  }
+  function hasEvents() {
+    return [firesFile, tfrsFile].some((f) => existsSync(f)) || existsSync(join(dataDir, "archives"));
+  }
+
   function activeAt(kind, at) {
     const atMs = at == null || at === "" ? nowMs() : Number.isFinite(Number(at)) ? Number(at) : Date.parse(at);
     const found = eventsFor(kind, atMs);
@@ -1628,6 +1641,8 @@ export function createRecorder(opts) {
     },
     firstRecorded,
     activeAt,
+    eventsThrough,
+    hasEvents,
     archiveOpens() {
       return mem.archiveOpens || 0;
     },
