@@ -61,7 +61,7 @@ describe("formats", () => {
     const pts = [pt(0, { ground: true, altFt: null }), pt(1, { heightFt: 200 }), pt(2), pt(3, { heightFt: 3000 }), pt(4, { heightFt: null }), pt(5, { heightFt: null }), pt(20, { heightFt: 3000 })];
     const kml = toKml(one({ points: pts }));
     const lines = [...kml.matchAll(/<color>(\w+)<\/color><width>(\d)<\/width><\/LineStyle><\/Style><LineString><altitudeMode>(\w+)/g)].map((m) => m.slice(1).join(" "));
-    expect(lines).toEqual(["ff000000 4 clampToGround", "ff7a00e6 4 absolute", "ff009fe0 4 absolute", "ffb27200 4 absolute", "ff888888 4 absolute", "ff888888 2 absolute"]);
+    expect(lines).toEqual(["ff000000 4 clampToGround", "ff7a00e6 4 absolute", "ff009fe6 4 absolute", "ffb27200 4 absolute", "ff888888 4 absolute", "ff888888 2 absolute"]);
     expect(kml).toContain("-105.123456,40.001,1829");
     expect(kmlColor("#0072B2")).toBe("ffb27200");
   });
