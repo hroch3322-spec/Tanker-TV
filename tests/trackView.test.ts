@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chartHeightLabels, createTrackSession, feetLabel, joinTrackLines, segmentStyle, shouldRefreshLeg } from "../src/lib/trackView";
+import { chartHeightLabels, chartViewBox, createTrackSession, feetLabel, joinTrackLines, segmentStyle, shouldRefreshLeg } from "../src/lib/trackView";
 
 const air = { t: 0, lat: 1, lon: 1, ground: false, gs: 120, altFt: 2000, heightFt: 800, groundFt: 1200 };
 
@@ -55,6 +55,11 @@ describe("track view", () => {
     expect(shouldRefreshLeg(true, now - 60000, now)).toBe(true);
     expect(shouldRefreshLeg(false, now - 60000, now)).toBe(false);
     expect(shouldRefreshLeg(true, now - 11 * 60000, now)).toBe(false);
+  });
+
+  it("uses the chart box size for the viewBox", () => {
+    expect(chartViewBox(412, 88)).toBe("0 0 412 88");
+    expect(chartViewBox(412.4, 131.6)).toBe("0 0 412 132");
   });
 
   it("shows only the second of two quick taps", () => {

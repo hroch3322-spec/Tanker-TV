@@ -51,6 +51,10 @@ export function feetLabel(value: number) {
   return Math.round(value).toLocaleString("en-US");
 }
 
+export function chartViewBox(width: number, height: number) {
+  return `0 0 ${Math.round(width)} ${Math.round(height)}`;
+}
+
 export function shouldRefreshLeg(open: boolean, lastT: number | null, now: number) {
   return !!open && lastT != null && now - lastT < 10 * 60000;
 }

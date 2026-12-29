@@ -357,8 +357,8 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
   .workbottom{grid-area:bottom;min-width:0}
   #mapCard{grid-area:map;position:sticky;top:12px;margin-bottom:0;max-height:calc(100vh - 24px);display:flex;flex-direction:column;overflow:auto}
   #mapEl{flex:1 1 auto;height:calc(100vh - 420px);min-height:220px}
-  #mapCard:has(#heightChart:not([hidden])) #mapEl{height:calc(100vh - 640px);min-height:180px}
-  #mapCard:has(#heightChart:not([hidden])) #heightChart svg{height:88px}
+  #mapCard:has(#heightChart:not([hidden])) #mapEl{height:calc(100vh - 684px);min-height:180px}
+  #mapCard:has(#heightChart:not([hidden])) #heightChart svg{height:132px}
   body[data-mode="editor"] .work{display:block}
   body[data-mode="editor"] .edgrid{grid-template-columns:1fr 1fr 1fr}
 }
