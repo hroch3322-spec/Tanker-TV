@@ -355,6 +355,18 @@ function leftAfter(leg, from, dist, limit, cfg) {
   return null;
 }
 
+/** The field landed at, when the aircraft climbed after `low` and then landed. */
+function landedAfter(leg, low, cfg) {
+  if (!leg.landed || !leg.landedAt) return null;
+  for (const q of leg.points) {
+    if (q.t <= low.t || q.ground) continue;
+    const alt = q.altFt ?? (typeof q.alt_baro === "number" ? q.alt_baro : null);
+    const base = q.altFt != null ? low.altFt : low.baroFt;
+    if (alt != null && base != null && alt - base >= cfg.fireClimbFt) return leg.landedAt;
+  }
+  return null;
+}
+
 function gapInside(leg, list, cfg) {
   const pts = leg.points, a = list[0].t, b = list[list.length - 1].t;
   for (let i = 1; i < pts.length; i++) {
@@ -414,9 +426,16 @@ function inPattern(p, cfg, edge) {
   return p.fieldFt != null && p.fieldNm <= cfg.firePatternNm && p.altFt - p.fieldFt < cfg.firePatternFt && edge > cfg.firePatternEdgeNm;
 }
 
+/** Fires that belong to a fire TFR, or null when it is not one. */
+function tfrFires(z, world, at, cfg) {
+  const word = FIRE_WORD.test(z.reason);
+  const inside = world.fires.filter((f) => inShape(z.shape, f.lat, f.lon) && (word ? f.disc == null || f.disc <= at : fireActive(f, at, cfg)));
+  return word || inside.length ? inside : null;
+}
+
 function judgeTfr(z, all, world, role, leg, cfg, clock) {
-  const inside = world.fires.filter((f) => (f.disc == null || f.disc <= all[all.length - 1].t) && inShape(z.shape, f.lat, f.lon));
-  if (!inside.length && !FIRE_WORD.test(z.reason)) return null;
+  const inside = tfrFires(z, world, all[0].t, cfg);
+  if (!inside) return null;
   const over = all.filter((p) => (z.start == null || p.t >= z.start) && (z.end == null || p.t <= z.end) && inShape(z.shape, p.lat, p.lon));
   if (!over.length) return null;
   const edge = (p) => Math.min(Infinity, ...inside.map((f) => fireDist(f, p, cfg.firePatternEdgeNm)));
@@ -448,9 +467,12 @@ function judgeTfr(z, all, world, role, leg, cfg, clock) {
   const last = leg.points[leg.points.length - 1];
   const lost = !leg.landed && inShape(z.shape, last.lat, last.lon);
   const away = leftAfter(leg, band[band.length - 1], (p) => edgeNm(z.shape, p.lat, p.lon, cfg.fireAwayNm + 1), 0, cfg);
-  if (role === "drop" && low && low.heightFt < cfg.fireTfrDropFt && away && !gap && !lost && !missing) {
-    why.push(`Then left ${heading(low, away)}.`);
-    return { ...base, kind: "drop", why };
+  if (role === "drop" && low && low.heightFt < cfg.fireTfrDropFt && !gap && !lost && !missing) {
+    const field = away ? null : landedAfter(leg, low, cfg);
+    if (away || field) {
+      why.push(away ? `Then left ${heading(low, away)}.` : `Then landed at ${field}.`);
+      return { ...base, kind: "drop", why };
+    }
   }
   if (lost) why.push("Signal was lost inside.");
   else if (gap) why.push("The signal had gaps there.");
@@ -523,8 +545,8 @@ function judgeFire(f, all, role, leg, cfg, clock, passes) {
     }
     if (!climbed) continue;
     const away = leftAfter(leg, p, dist, cfg.fireDropNm, cfg);
-    if (!away) continue;
-    why.push(`Then climbed and left ${heading(p, away)}.`);
+    if (!away && !leg.landedAt) continue;
+    why.push(away ? `Then climbed and left ${heading(p, away)}.` : `Then landed at ${leg.landedAt}.`);
     return { ...out, kind: "drop", low: p.heightFt === low.heightFt ? p : low };
   }
   return out;
@@ -574,7 +596,7 @@ export function judgeLeg(leg, plan, samples, role, cfg) {
   const covered = new Set();
   for (const z of plan.tfrs) {
     // A fire under its own TFR is judged by the TFR alone.
-    for (const f of plan.fires) if (inShape(z.shape, f.lat, f.lon)) covered.add(f.key);
+    for (const f of tfrFires(z, plan.world, all[0].t, cfg) || []) covered.add(f.key);
     const a = judgeTfr(z, all, plan.world, role, leg, cfg, clock);
     if (!a) continue;
     if (!found.some((o) => o.names[0] === a.names[0])) found.push(a);

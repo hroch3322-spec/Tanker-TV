@@ -30,7 +30,7 @@
   "stateEveryMs": 30000,
   "feetPerNm": 6076.12,
   "legsMaxDays": 14,
-  "legsRulesVersion": 8,
+  "legsRulesVersion": 9,
   "taxiSitMs": 300000,
   "unseenLandNearNm": 5,
   "unseenLandAboveFt": 2500,

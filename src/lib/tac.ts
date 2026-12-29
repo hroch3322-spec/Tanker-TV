@@ -1,5 +1,6 @@
 import type { Base, FleetKind } from "../types";
 import { esc } from "./html";
+import { compareIds } from "./fleetFilter";
 import { baseCardSeen, lastSeenLabel, rowStamp, type LastSeenRow } from "./lastSeen";
 
 /** Geographic area codes stored on each base (`g` in the ATBD roster). */
@@ -105,10 +106,11 @@ function shipSort(a: TacShip, b: TacShip): number {
   if (a.daysOff !== b.daysOff) return a.daysOff ? 1 : -1;
   const k = KIND_RANK[a.kind] - KIND_RANK[b.kind];
   if (k) return k;
-  return a.id.localeCompare(b.id, undefined, { numeric: true });
+  return compareIds(a.id, b.id);
 }
 
-const EMPTY_COUNTS: Record<FleetKind, number> = { vlat: 0, lat: 0, scooper: 0, aa: 0, lead: 0 };
+const EMPTY_COUNTS: Record<FleetKind, number> = { vlat: 0, lat: 0, seat: 0, scooper: 0, aa: 0, lead: 0, recon: 0 };
+const COUNT_WORDS: [FleetKind, string][] = [["vlat", "VLAT"], ["lat", "LAT"], ["seat", "SEAT"], ["scooper", "Scooper"], ["aa", "Air Attack"], ["lead", "Lead/ASM"], ["recon", "Recon"]];
 
 export function countTypes(ships: TacShip[]): Record<FleetKind, number> {
   const n = { ...EMPTY_COUNTS };
@@ -119,7 +121,13 @@ export function countTypes(ships: TacShip[]): Record<FleetKind, number> {
 /** VLAT, LAT, scooper, air attack, lead/ASM — zeros included. */
 export function typeCountText(ships: TacShip[]): string {
   const n = countTypes(ships);
-  return `${n.vlat} VLAT · ${n.lat} LAT · ${n.scooper} Scooper · ${n.aa} Air Attack · ${n.lead} Lead/ASM`;
+  return COUNT_WORDS.map(([k, w]) => `${n[k]} ${w}`).join(" · ");
+}
+
+/** Only the kinds present, for the page. */
+export function presentCountText(ships: TacShip[]): string {
+  const n = countTypes(ships);
+  return COUNT_WORDS.filter(([k]) => n[k]).map(([k, w]) => `${n[k]} ${w}`).join(" · ") || "No aircraft";
 }
 
 export function buildTacReport(scope: string, bases: TacBaseRow[], ships: TacShip[]): TacBuilt {

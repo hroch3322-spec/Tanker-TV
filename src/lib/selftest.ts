@@ -19,7 +19,7 @@ export function selfTest(B: Base[], F: Tail[]): string[] {
   if (F.length !== EXPECT_FLEET)
     fail.push(`fleet count ${F.length}, expected ${EXPECT_FLEET}`);
   const vb = B.filter((b) => b.v).length;
-  const counts = { lat: 0, vlat: 0, scooper: 0, lead: 0, aa: 0 };
+  const counts = { lat: 0, vlat: 0, seat: 0, scooper: 0, lead: 0, aa: 0, recon: 0 };
   for (const f of F) counts[kindOf(f)]++;
   if (vb !== EXPECT_VLAT_BASES)
     fail.push(`VLAT bases ${vb}, expected ${EXPECT_VLAT_BASES}`);

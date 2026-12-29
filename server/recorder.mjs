@@ -778,8 +778,10 @@ export function createRecorder(opts) {
     if (!body || body.stale || !body.ok || !Array.isArray(body.ac)) return;
     flushPending();
     const now = nowMs();
-    const seen = new Set();
+    // A group the feed failed to answer says nothing about those aircraft.
+    const seen = new Set(Array.isArray(body.staleHexes) ? body.staleHexes : []);
     for (const rec of body.ac) {
+      if (rec?.stale) continue;
       const point = pointFromRec(rec, body, now, body.source || body.feed);
       if (!point) continue;
       if (point.t > now + settings.futureSlackMs) {

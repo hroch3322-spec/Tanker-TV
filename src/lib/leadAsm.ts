@@ -45,6 +45,7 @@ export function isMaffsShip(fl: Pick<Tail, "mf">): boolean {
 
 /** Automatic for VLAT and MAFFS. Non-IA only when the toggle is on and an AKTP is not in the right seat. */
 export function leadNeed(fl: Tail): LeadNeed | null {
+  if (fl.k === "recon") return null;
   if (isVlat(fl)) return "vlat";
   if (isMaffsShip(fl)) return "maffs";
   if (fl.nia && !fl.aktp) return "nia";
@@ -53,7 +54,7 @@ export function leadNeed(fl: Tail): LeadNeed | null {
 
 /** AKTP clears the requirement for a Non-IA airtanker only. */
 export function aktpClears(fl: Tail): boolean {
-  return !!fl.nia && !!fl.aktp && !isVlat(fl) && !isMaffsShip(fl);
+  return fl.k !== "recon" && !!fl.nia && !!fl.aktp && !isVlat(fl) && !isMaffsShip(fl);
 }
 
 export function leadRole(fl: Pick<Tail, "k" | "role">): LeadRole | null {
