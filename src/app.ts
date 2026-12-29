@@ -72,6 +72,8 @@ import { baseCountText, baseTypeTags, destinationBases, eteRefusal, eteRowsFor, 
 import { baseTakes, baseTypes, isFarPlace, seatOnly } from "./lib/place-rules.mjs";
 import { aircraftPlace, liveWords, type AircraftPlace } from "./lib/place";
 import { createJettisonView, jettisonCardHTML, jettisonNote, jettisonPopupHTML } from "./lib/jettison";
+import { legName, loadedBar, makeFile, MAX_FILE_BYTES, readKml, trackTitle, type SavedFile } from "./lib/legFile";
+import { createDownloader } from "./lib/legDownload";
 import { logGroupHTML, mountImport } from "./lib/baseImport";
 import { dayFires, fireBoxHTML, fireLabelHTML, fireLineHTML, fireShapes, shapeTop, type LegFire } from "./lib/fireWorkView";
 import {
@@ -271,7 +273,7 @@ function tankerMapBits(fl: Tail, a: AcRec | null) {
 function tankerMapHTML(fl: Tail, a: AcRec | null) {
   const m = tankerMapBits(fl, a);
   const dates = m.dates && m.dates !== m.missingText ? `<div class="rt">MAP <b>${esc(m.dates)}</b></div>` : "";
-  const days = m.daysOff ? `<div class="rt">Days off: ${esc(m.daysOff)}</div>` : "";
+  const days = !m.daysOff ? "" : m.daysOff === "Days off not entered" ? `<div class="rt">${esc(m.daysOff)}</div>` : `<div class="rt">Days off: ${esc(m.daysOff)}</div>`;
   const note = m.missing && !m.dayOff
     ? `<div class="rt">${esc(m.missingText)}</div>`
     : m.note
@@ -2636,7 +2638,7 @@ function renderFleet() {
       if (s.c.code === "gndoff" && s.c.nb) det += ` · nearest base ${s.c.nb.item.c} ${Math.round(s.c.nb.d)} NM`;
     } else if (!hasHex(s.fl)) {
       det = "";
-    } else det = "Never seen this session — LADD-blocked, transponder off, or out of coverage.";
+    } else det = "No signal recorded since we started tracking it. It may be shut down, blocked from public tracking, or out of coverage.";
     const watching = customIds.has(s.fl.id);
     h += `<div class="arow ${selHex === s.fl.h ? "sel" : ""}" data-h="${s.fl.h}" data-id="${esc(s.fl.id)}">
         <div class="tno"><div class="n">${esc(s.fl.id)}</div><div class="cls">${esc(classLine(s.fl))}</div>
@@ -4090,7 +4092,7 @@ type HistState = {
   reg: string;
   shown: number;
   open: string | null;
-  days: Record<string, { loading?: boolean; error?: boolean; html?: string; summary?: string }>;
+  days: Record<string, { loading?: boolean; error?: boolean; html?: string; summary?: string; starts?: number[] }>;
   zone?: string;
   showAll: Record<string, boolean>;
   firstRecorded: number | null;
@@ -4190,7 +4192,7 @@ async function loadHistoryDays(start: string, count: number, tries = 0) {
         if (possibleCount > 5 && !state.showAll[day.day]) html += `<button type="button" class="histmore" data-all="${esc(day.day)}">Show all</button>`;
       }
       const zones = Array.isArray(day.zones) && day.zones.length ? esc(day.zones.join(", ")) : "";
-      state.days[day.day] = { html, summary: [daySummary(day), zones, dayFires(items)].filter(Boolean).join(" · ") };
+      state.days[day.day] = { html, starts: items.filter((i: { kind?: string }) => i.kind === "leg" || i.kind === "ground").map((i: { start?: number; t: number }) => i.start || i.t), summary: [daySummary(day), zones, dayFires(items)].filter(Boolean).join(" · ") };
     }
   } catch {
     for (const key of recentDayKeys(state.shown)) {
@@ -4221,7 +4223,9 @@ function paintHistory() {
       else body = day.html || "";
     }
     const label = day?.summary ? `${dayLabel(key)} · ${day.summary}` : day ? dayLabel(key) : dayLabel(key);
-    rows += `<button type="button" class="histdaybtn" data-day="${key}">${label}</button>${open ? `<div class="histdaybody">${body}</div>` : ""}`;
+    const starts = day?.starts || [];
+    const dl = starts.length ? downloader.html({ key: `day:${state.hex}:${key}`, label: "Download day", load: () => gatherLegs("day", key, state.hex, state.id, starts) }) : "";
+    rows += `<div class="histdayrow"><button type="button" class="histdaybtn" data-day="${key}">${label}</button>${dl}</div>${open ? `<div class="histdaybody">${body}</div>` : ""}`;
   }
   const more = `<button type="button" class="histmore">Show earlier days</button>`;
   const links =
@@ -4240,7 +4244,7 @@ function paintHistory() {
     <div class="bname">${esc(state.id)} · ${esc(state.reg)} · history</div>
     ${rows}${more}
     <div class="hint">From ADS-B. Missing signal can hide movement.</div>
-    ${state.hex ? links : ""}</div>`;
+    ${state.hex ? links : ""}${loaderHTML()}</div>`;
   el.querySelector(".histclose")?.addEventListener("click", () => {
     histState = null;
     el.replaceChildren();
@@ -4284,7 +4288,7 @@ async function showHistory(hex: string, id = "") {
     const el = $("histPanel");
     el.innerHTML = `<div class="card"><button class="histclose" type="button">Close</button>
       <div class="bname">${esc(fl.id)} · ${esc(fl.r)} · history</div>
-      <div class="hint">Can't be tracked: no hex code</div></div>`;
+      <div class="hint">Can't be tracked: no hex code</div>${loaderHTML()}</div>`;
     el.querySelector(".histclose")?.addEventListener("click", () => el.replaceChildren());
     return;
   }
@@ -4330,7 +4334,114 @@ function setTrackStatus(text: string, retry = false) {
   }
 }
 
-function clearTrack() {
+const downloader = createDownloader();
+let loadedFile: SavedFile | null = null;
+let loadError = "";
+
+async function gatherLegs(scope: SavedFile["scope"], dayKey: string, hex: string, id: string, starts: number[]) {
+  const fl = F.find((f) => f.h === hex);
+  const bodies: Record<string, unknown>[] = [];
+  for (const start of starts) {
+    const r = await readTrack(`/api/leg-track?hex=${hex}&start=${start}`).catch(() => null);
+    if (!r?.body || r.body.ok !== true) throw new Error("The track couldn't be loaded. Try again.");
+    bodies.push(r.body);
+  }
+  const file = makeFile(scope, dayKey || String(bodies[0].day), { id, reg: fl?.r || "", type: fl?.t || "" }, bodies);
+  return { file, fireChecking: bodies.some((b) => b.fire === "checking") };
+}
+
+function loaderHTML() {
+  return `<div class="legdrop"><button type="button" class="histretry" data-legload>Load a saved leg</button><span class="hint">Choose a Tanker TV .kml file or drop it here. It stays in this browser.</span><div class="ederr" id="legLoadErr" role="alert">${esc(loadError)}</div></div>`;
+}
+
+function showLoadError(msg: string) {
+  loadError = msg;
+  const el = document.getElementById("legLoadErr");
+  if (el) el.textContent = msg;
+}
+
+async function openLegFile(chosen: File | undefined) {
+  if (!chosen) return;
+  if (chosen.size > MAX_FILE_BYTES) return showLoadError("That file is over 10 MB.");
+  let source = "";
+  try {
+    source = await chosen.text();
+  } catch {
+    return showLoadError("That file couldn't be read.");
+  }
+  const got = readKml(source);
+  if ("error" in got) return showLoadError(got.error);
+  showLoadError("");
+  clearTrack();
+  loadedFile = got.file;
+  showLoadedLeg(0);
+}
+
+function showLoadedLeg(i: number) {
+  const f = loadedFile;
+  if (!f) return;
+  const leg = f.legs[i];
+  clearTrack(true);
+  trackSession.begin("file:" + i);
+  trackOwner = { hex: "", id: f.aircraft.id, title: trackTitle(f.aircraft.id, leg) };
+  trackMeta = { ...leg, file: true };
+  trackPoints = leg.points;
+  trackSession.setMarker(takeoffIndex(trackPoints));
+  const bar = $("fileBar");
+  const picks = f.scope === "day" ? `<div class="filepicks">${f.legs.map((l, n) => `<button type="button" class="histpick histleg${n === i ? " on" : ""}" data-filepick="${n}">${esc(legName(l))}${fireLineHTML(l.fire)}</button>`).join("")}</div>` : "";
+  bar.innerHTML = `<div class="filehead"><b>${esc(loadedBar(f))}</b><button type="button" data-fileclose>Close</button></div>${picks}`;
+  bar.hidden = false;
+  drawChart(trackPoints);
+  drawTrack(trackPoints, true);
+  if (histState) paintHistory();
+  if (window.innerWidth < 700) $("mapCard").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function bindLegFiles() {
+  const input = $("legFileInput") as HTMLInputElement;
+  const panel = $("histPanel");
+  // Some phones grey out .kml files when a type filter is set. The contents are checked anyway.
+  if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) input.removeAttribute("accept");
+  input.onchange = () => {
+    const chosen = input.files?.[0];
+    input.value = "";
+    void openLegFile(chosen);
+  };
+  panel.addEventListener("click", (e) => {
+    if ((e.target as HTMLElement).closest("[data-legload]")) input.click();
+  });
+  panel.addEventListener("dragover", (e) => {
+    if (!panel.querySelector(".legdrop")) return;
+    e.preventDefault();
+    panel.classList.add("dragging");
+  });
+  panel.addEventListener("dragleave", () => panel.classList.remove("dragging"));
+  panel.addEventListener("drop", (e) => {
+    e.preventDefault();
+    panel.classList.remove("dragging");
+    void openLegFile(e.dataTransfer?.files[0]);
+  });
+  $("fileBar").addEventListener("click", (e) => {
+    const t = e.target as HTMLElement;
+    if (t.closest("[data-fileclose]")) clearTrack();
+    const pick = t.closest<HTMLElement>("[data-filepick]");
+    if (pick) showLoadedLeg(Number(pick.dataset.filepick));
+  });
+}
+
+function trackDownloadHTML(): string {
+  if (!trackMeta || !trackOwner || trackMeta.file || (trackMeta.kind !== "leg" && trackMeta.kind !== "ground")) return "";
+  const { hex, id } = trackOwner;
+  const start = Number(trackMeta.start);
+  return downloader.html({ key: `leg:${hex}:${start}`, label: "Download", load: () => gatherLegs("leg", "", hex, id, [start]) });
+}
+
+function clearTrack(keepFile = false) {
+  if (!keepFile && loadedFile) {
+    loadedFile = null;
+    $("fileBar").hidden = true;
+    $("fileBar").replaceChildren();
+  }
   trackSession.clear();
   trackPoints = [];
   trackMeta = null;
@@ -4548,11 +4659,11 @@ function drawChartNow(points: TrackPoint[]) {
   }
   chart.hidden = false;
   const title = trackOwner?.title || trackMeta.title || "";
-  const unavailable = trackMeta.heightsUnavailable && trackMeta.kind !== "ground" ? `<div class="hint">Ground height unavailable right now <button type="button" id="trackRetry">Try again</button></div>` : "";
+  const unavailable = trackMeta.file ? (trackMeta.heightsUnavailable && trackMeta.kind !== "ground" ? `<div class="hint">Some heights are unknown in this file.</div>` : "") : trackMeta.heightsUnavailable && trackMeta.kind !== "ground" ? `<div class="hint">Ground height unavailable right now <button type="button" id="trackRetry">Try again</button></div>` : "";
   const keepMarker = trackSession.refreshKeeps().marker;
   const focusId = document.activeElement instanceof HTMLElement && chart.contains(document.activeElement) ? document.activeElement.id : "";
   const groundOnly = trackMeta.kind === "ground";
-  chart.innerHTML = `<div class="charthead"><div class="bname">${esc(String(title))}</div><button type="button" id="trackClose">Close</button></div>${fireBoxHTML(trackMeta.fire as LegFire, String(trackMeta.zone || "UTC"))}${unavailable}${factsHtml(points)}${groundOnly ? "" : `<svg role="img" aria-label="Height above ground"></svg>`}${sliderHtml(points, !groundOnly)}${groundOnly ? "" : `<div class="hint">Height above ground, approx.</div>`}<div class="hint">${TRACK_CREDIT}</div>`;
+  chart.innerHTML = `<div class="charthead"><div class="bname">${esc(String(title))}</div>${trackDownloadHTML()}<button type="button" id="trackClose">Close</button></div>${fireBoxHTML(trackMeta.fire as LegFire, String(trackMeta.zone || "UTC"))}${unavailable}${factsHtml(points)}${groundOnly ? "" : `<svg role="img" aria-label="Height above ground"></svg>`}${sliderHtml(points, !groundOnly)}${groundOnly ? "" : `<div class="hint">Height above ground, approx.</div>`}<div class="hint">${TRACK_CREDIT}</div>`;
   chart.querySelector("#trackClose")?.addEventListener("click", () => clearTrack());
   chart.querySelector("#trackRetry")?.addEventListener("click", () => retryTrack());
   bindSlider(points);
@@ -4742,9 +4853,7 @@ async function pickHistItem(kind: string, start: number, again = false) {
   trackMeta = body;
   trackPoints = body.points as TrackPoint[];
   if (trackOwner) {
-    trackOwner.title = body.kind === "leg"
-      ? `${trackOwner.id} · ${body.startClock} to ${body.endClock} ${body.zoneShort} · ${body.from} to ${body.to}`
-      : body.zone === "UTC" ? `${trackOwner.id} · ground move · ${body.startClock} to ${body.endClock} UTC · ${body.from}` : `${trackOwner.id} · ground move`;
+    trackOwner.title = trackTitle(trackOwner.id, body);
   }
   if (markerTime != null) {
     const index = trackPoints.findIndex((point) => point.t === markerTime);
@@ -5214,6 +5323,7 @@ function paintClassButtons() {
 }
 
 function bind() {
+  bindLegFiles();
   mountImport({
     box: $("impBox"),
     button: $("edImport"),
