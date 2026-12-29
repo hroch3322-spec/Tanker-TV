@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PNG } from "pngjs";
 import { afterEach, describe, expect, it } from "vitest";
 import { pacificDay } from "./recorder.mjs";
 
@@ -22,21 +23,37 @@ describe("leg track api", () => {
     elev = null;
   });
 
-  async function fakeElevation(handler) {
+  function tilePng(meters) {
+    const png = new PNG({ width: 256, height: 256 });
+    const encoded = meters + 32768;
+    const r = Math.floor(encoded / 256);
+    const g = Math.floor(encoded - r * 256);
+    const b = Math.round((encoded - r * 256 - g) * 256);
+    for (let i = 0; i < png.data.length; i += 4) {
+      png.data[i] = r;
+      png.data[i + 1] = g;
+      png.data[i + 2] = b;
+      png.data[i + 3] = 255;
+    }
+    return PNG.sync.write(png);
+  }
+
+  async function fakeTerrain(handler) {
     const hits = { n: 0 };
     elev = createServer((req, res) => {
       hits.n += 1;
-      let body = "";
-      req.on("data", (chunk) => {
-        body += chunk;
-      });
-      req.on("end", () => handler(body, res, hits));
+      handler(req, res, hits);
     });
     const port = await new Promise((resolve) => elev.listen(0, "127.0.0.1", () => resolve(elev.address().port)));
-    return { hits, url: `http://127.0.0.1:${port}/elev` };
+    return { hits, url: `http://127.0.0.1:${port}/terrarium/12` };
   }
 
-  async function boot(dataDir, elevUrl) {
+  function goodTile(_req, res) {
+    res.writeHead(200, { "Content-Type": "image/png" });
+    res.end(tilePng(1800));
+  }
+
+  async function boot(dataDir, terrainUrl) {
     const port = 47000 + Math.floor(Math.random() * 1000);
     child = spawn(process.execPath, ["server/index.mjs"], {
       cwd: ROOT,
@@ -45,7 +62,7 @@ describe("leg track api", () => {
         ATV_PROD: "1",
         ATV_RECORDER: "0",
         ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
-        ATV_ELEVATION_URL: elevUrl,
+        ATV_TERRAIN_URL: terrainUrl,
         PORT: String(port),
         ATV_DATA_DIR: dataDir,
       },
@@ -94,10 +111,7 @@ describe("leg track api", () => {
     const day = pacificDay(Date.now() - 2 * 86400000);
     const t = Date.now() - 2 * 86400000;
     const start = writeLeg(dataDir, day, t);
-    const fake = await fakeElevation((_body, res) => {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ samples: [{ locationId: 0, value: 1800 }] }));
-    });
+    const fake = await fakeTerrain(goodTile);
     const port = await boot(dataDir, fake.url);
     const signedOut = await fetch(`http://127.0.0.1:${port}/api/leg-track?hex=${HEX}&start=${start}`);
     expect(signedOut.status).toBe(401);
@@ -133,10 +147,7 @@ describe("leg track api", () => {
         line(t + 360000, 38.8137, -104.7117, 6200, 6280, 0),
       ].join("\n") + "\n",
     );
-    const fake = await fakeElevation((_body, res) => {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ samples: [{ locationId: 0, value: 1800 }] }));
-    });
+    const fake = await fakeTerrain(goodTile);
     const port = await boot(dataDir, fake.url);
     const cookie = await signIn(port);
     const legs = await fetch(`http://127.0.0.1:${port}/api/legs?hex=${HEX}&days=3&start=${day}`, { headers: { Cookie: cookie } }).then((r) => r.json());
@@ -166,10 +177,7 @@ describe("leg track api", () => {
         line(t + 10 * 60000, 35.04, -106.61, "ground", "", 0),
       ].join("\n") + "\n",
     );
-    const fake = await fakeElevation((_body, res) => {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ samples: [{ locationId: 0, value: 1800 }] }));
-    });
+    const fake = await fakeTerrain(goodTile);
     const port = await boot(dataDir, fake.url);
     const cookie = await signIn(port);
     const legs = await fetch(`http://127.0.0.1:${port}/api/legs?hex=${HEX}&days=3&start=${day}`, { headers: { Cookie: cookie } }).then((r) => r.json());
@@ -178,7 +186,7 @@ describe("leg track api", () => {
     expect(track.points.some((point) => point.t === hold && point.ground)).toBe(true);
   }, 20000);
 
-  it("returns a long track within the elevation time limit and saves heights that arrived", async () => {
+  it("returns a long track within the tile time limit and saves tiles that arrived", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "atv-track-"));
     const day = pacificDay(Date.now() - 2 * 86400000);
     const t = Date.now() - 2 * 86400000;
@@ -189,13 +197,14 @@ describe("leg track api", () => {
     rows.push(line(t + 20000 + 523 * 1000, 35.04, -106.61, "ground", "", 0));
     writeFileSync(join(dataDir, "points", HEX, day + ".pts"), rows.join("\n") + "\n");
     let calls = 0;
-    const fake = await fakeElevation((body, res) => {
+    const fake = await fakeTerrain((req, res) => {
       calls += 1;
-      const geom = JSON.parse(new URLSearchParams(body).get("geometry"));
-      if (calls > 1) return;
-      const samples = geom.points.map((_, index) => ({ locationId: index, value: 1600 }));
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ samples }));
+      if (calls > 2) {
+        res.writeHead(500);
+        res.end("no");
+        return;
+      }
+      goodTile(req, res);
     });
     const port = await boot(dataDir, fake.url);
     const cookie = await signIn(port);
@@ -207,23 +216,18 @@ describe("leg track api", () => {
     expect(track.ok).toBe(true);
     expect(track.points.length).toBeGreaterThan(500);
     expect(track.heightsUnavailable).toBe(true);
-    expect(calls).toBe(2);
-    const saved = JSON.parse(readFileSync(join(dataDir, "elevations", HEX, leg.start + ".json"), "utf8"));
-    expect(Object.keys(saved.points).length).toBeGreaterThan(0);
+    expect(track.points.some((point) => point.groundFt != null)).toBe(true);
+    const saved = readdirSync(join(dataDir, "terrain", "12"), { recursive: true }).filter((name) => String(name).endsWith(".png"));
+    expect(saved.length).toBeGreaterThan(0);
   }, 25000);
 
-  it("looks up elevation once, shares work, and rebuilds a damaged file", async () => {
+  it("downloads a tile once, shares work, and rebuilds a damaged tile", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "atv-track-"));
     const day = pacificDay(Date.now() - 2 * 86400000);
     const t = Date.now() - 2 * 86400000;
     writeLeg(dataDir, day, t);
-    const fake = await fakeElevation((body, res) => {
-      const geom = JSON.parse(new URLSearchParams(body).get("geometry"));
-      const samples = geom.points.map((_, index) => ({ locationId: geom.points.length - 1 - index, value: 1500 + index })).reverse();
-      setTimeout(() => {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ samples }));
-      }, 200);
+    const fake = await fakeTerrain((req, res) => {
+      setTimeout(() => goodTile(req, res), 200);
     });
     const port = await boot(dataDir, fake.url);
     const cookie = await signIn(port);
@@ -235,54 +239,62 @@ describe("leg track api", () => {
       fetch(url, { headers: { Cookie: cookie } }).then((r) => r.json()),
     ]);
     expect(a.ok && b.ok).toBe(true);
-    expect(fake.hits.n).toBe(1);
+    expect(a.points.some((point) => point.heightFt != null)).toBe(true);
+    const firstHits = fake.hits.n;
+    expect(firstHits).toBeGreaterThan(0);
     const again = await fetch(url, { headers: { Cookie: cookie } }).then((r) => r.json());
     expect(again.ok).toBe(true);
-    expect(fake.hits.n).toBe(1);
-    const cache = join(dataDir, "elevations", HEX, leg.start + ".json");
-    writeFileSync(cache, "{bad");
-    const rebuilt = await fetch(url, { headers: { Cookie: cookie } }).then((r) => r.json());
+    expect(fake.hits.n).toBe(firstHits);
+    const tileRoot = join(dataDir, "terrain", "12");
+    const tileFile = readdirSync(tileRoot, { recursive: true }).map((name) => join(tileRoot, String(name))).find((file) => file.endsWith(".png"));
+    writeFileSync(tileFile, "damaged");
+    child.kill("SIGTERM");
+    await new Promise((resolve) => child.once("exit", resolve));
+    child = null;
+    const port2 = await boot(dataDir, fake.url);
+    const cookie2 = await signIn(port2);
+    const rebuilt = await fetch(`http://127.0.0.1:${port2}/api/leg-track?hex=${HEX}&start=${leg.start}`, { headers: { Cookie: cookie2 } }).then((r) => r.json());
     expect(rebuilt.ok).toBe(true);
-    expect(fake.hits.n).toBe(2);
-    expect(JSON.parse(readFileSync(cache, "utf8")).points).toBeTruthy();
+    expect(fake.hits.n).toBe(firstHits + 1);
+    expect(rebuilt.points.some((point) => point.heightFt != null)).toBe(true);
   }, 20000);
 
-  it("still returns the track when elevation is missing, failed, or slow, and does not save the failure", async () => {
+  it("still returns the track when tiles are missing, failed, or slow, and does not save the failure", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "atv-track-"));
     const day = pacificDay(Date.now() - 2 * 86400000);
     const t = Date.now() - 2 * 86400000;
     writeLeg(dataDir, day, t);
-    let mode = "nodata";
-    const fake = await fakeElevation((_body, res) => {
+    let mode = "bad";
+    const fake = await fakeTerrain((req, res) => {
       if (mode === "error") {
         res.writeHead(500);
         res.end("no");
         return;
       }
       if (mode === "slow") {
-        setTimeout(() => {
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ samples: [] }));
-        }, 16000);
+        setTimeout(() => goodTile(req, res), 12000);
         return;
       }
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ samples: [{ locationId: 1, value: "NoData" }, { locationId: 0, value: 1600 }] }));
+      res.writeHead(200, { "Content-Type": "image/png" });
+      res.end("not a png");
     });
     const port = await boot(dataDir, fake.url);
     const cookie = await signIn(port);
     const legs = await fetch(`http://127.0.0.1:${port}/api/legs?hex=${HEX}&days=3&start=${day}`, { headers: { Cookie: cookie } }).then((r) => r.json());
     const leg = legs.days.flatMap((row) => row.items).find((item) => item.kind === "leg");
     const url = `http://127.0.0.1:${port}/api/leg-track?hex=${HEX}&start=${leg.start}`;
-    const nodata = await fetch(url, { headers: { Cookie: cookie } }).then((r) => r.json());
-    expect(nodata.ok).toBe(true);
-    expect(nodata.heightsUnavailable).toBe(true);
+    const bad = await fetch(url, { headers: { Cookie: cookie } }).then((r) => r.json());
+    expect(bad.ok).toBe(true);
+    expect(bad.heightsUnavailable).toBe(true);
+    expect(existsSync(join(dataDir, "terrain"))).toBe(false);
     mode = "error";
     const failed = await fetch(url, { headers: { Cookie: cookie } }).then((r) => r.json());
     expect(failed.ok).toBe(true);
     expect(failed.points.length).toBeGreaterThan(0);
     mode = "slow";
+    const started = Date.now();
     const slow = await fetch(url, { headers: { Cookie: cookie } }).then((r) => r.json());
+    expect(Date.now() - started).toBeLessThan(15000);
     expect(slow.ok).toBe(true);
     expect(slow.heightsUnavailable).toBe(true);
   }, 25000);

@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "egm96-universal": "1.2.1",
-    "leaflet": "^1.9.4"
+    "leaflet": "^1.9.4",
+    "pngjs": "7.0.0"
   }
 }

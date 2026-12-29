@@ -1,6 +1,6 @@
 import { buildDayItems, groundFlags } from "./legs.mjs";
 import { fillAltitudes, heightAboveGround, round50 } from "./heights.mjs";
-import { groundElevations } from "./elevation.mjs";
+import { groundElevations } from "./terrain.mjs";
 
 function hasSpeed(point, settings) {
   return typeof point.gs === "number" && point.gs >= settings.moveSpeedKt;
@@ -71,7 +71,7 @@ function pointIsGround(points, flags, point, allGround) {
 async function decorate(dataDir, hex, key, sliced, windowPoints, settings) {
   const points = sliced.points;
   const alts = fillAltitudes(points);
-  const elev = await groundElevations(dataDir, hex, key, points, true);
+  const elev = await groundElevations(dataDir, points);
   const out = points.map((point, index) => {
     const ground = sliced.groundByPoint ? sliced.groundByPoint[index] : pointIsGround(windowPoints, sliced.flags, point, sliced.allGround);
     const alt = ground ? null : alts[index];
