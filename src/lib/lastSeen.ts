@@ -119,8 +119,15 @@ export function createLastSeenLoader(opts: {
   let pending = false;
   let forced = false;
 
+  let retry: ReturnType<typeof setTimeout> | undefined;
+
   function flush() {
-    if (!pending || !drawn || opts.busy()) return;
+    clearTimeout(retry);
+    if (!pending || !drawn) return;
+    if (opts.busy()) {
+      retry = setTimeout(flush, 1000);
+      return;
+    }
     pending = false;
     opts.redraw();
   }
