@@ -56,6 +56,12 @@ export type Tail = {
   mp?: [string, string][];
   /** Scheduled days off (DO), YYYY-MM-DD. A date may fall outside the MAP. */
   do?: string[];
+  /** Weekday days off. 0 is Sunday. A later row starts on its from date. */
+  wk?: { days: number[]; from?: string }[];
+  /** Single days off that do not follow the weekday. */
+  wkAdd?: string[];
+  /** Weekday days that are not off. */
+  wkSkip?: string[];
   /** True only when someone chose 7 day staffing. Missing means days off were not entered. */
   staff7?: boolean;
   /** False leaves this lead out of Lead/ASM matching. Missing means it may be matched. */

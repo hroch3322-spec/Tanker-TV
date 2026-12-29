@@ -74,7 +74,7 @@ describe("data integrity", () => {
     expect(onMap(mcc, sep20, "America/Los_Angeles")).toBeNull();
     expect(baseHouseColor(true)).toBe("#2E7D4F");
     expect(baseHouseColor(false)).toBe("#C4281C");
-    expect(baseHouseColor(null)).toBe("#C4281C");
+    expect(baseHouseColor(null)).toBe("#8A8478");
   });
 
   it("puts 2026 MAP dates and days off on airtankers from the daily report", () => {
@@ -567,6 +567,7 @@ describe("tactical report", () => {
     expect(report.openCount).toBe(1);
     expect(report.closedCount).toBe(0);
     expect(report.unmarkedCount).toBe(1);
+    expect(report.notLoadedCount).toBe(0);
     expect(report.groups.map((g) => g.gacc)).toEqual(["RMCC"]);
     expect(report.groups[0].bases.map((row) => row.base.code)).toEqual(["COS", "DEN"]);
     expect(report.groups[0].aircraft).toBe(2);
@@ -582,6 +583,7 @@ describe("tactical report", () => {
     expect(text).toContain("Colorado Springs\tCOS\tJan 12 – Oct 15, 2026\tOPEN\t1 VLAT · 1 LAT · 0 Scooper · 0 Air Attack · 0 Lead/ASM");
     expect(text).toContain("\tT-101\tOn MAP");
     expect(text).toContain("\tT-910\tDay off");
+    expect(text).toContain("Bases open 1 · closed 0 · not loaded 0 · no MAP 1");
     expect(text).toContain("Denver\tDEN\t\tNO MAP\t0 VLAT · 0 LAT · 0 Scooper · 0 Air Attack · 0 Lead/ASM");
     expect(text).not.toContain("Billings");
     expect(text).not.toContain("T-01");

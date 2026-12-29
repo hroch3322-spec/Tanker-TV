@@ -64,6 +64,7 @@ describe("who can be matched", () => {
     expect(missingMap.canGreen).toBe(false);
     expect(missingDays.canGreen).toBe(false);
     expect(leadDuty(sight(), when, null)).toBe("unknown");
+    expect(leadDuty(sight({ do: undefined, wk: [{ days: [3] }] }), when, "America/Denver")).toBe("off");
   });
 
   it("does not use an airborne position over 10 minutes old", () => {

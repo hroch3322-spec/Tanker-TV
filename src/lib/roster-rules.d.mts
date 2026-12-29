@@ -3,3 +3,4 @@ export function baseError(b: { n?: string; c?: string; g?: string; la?: number; 
 export function cleanTail(raw: unknown): { tail: Record<string, unknown> } | { error: string };
 export function cleanBase(raw: unknown): { base: Record<string, unknown> } | { error: string };
 export function cleanName(value: unknown): { name: string } | { error: string };
+export function daysOffLogText(before: { do?: unknown; wk?: unknown } | null | undefined, after: { do?: unknown; wk?: unknown } | null | undefined): string;

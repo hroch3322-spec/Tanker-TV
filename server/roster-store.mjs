@@ -1,6 +1,6 @@
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
-import { baseError, cleanBase, cleanName, cleanTail, tailError } from "../src/lib/roster-rules.mjs";
+import { baseError, cleanBase, cleanName, cleanTail, daysOffLogText, tailError } from "../src/lib/roster-rules.mjs";
 
 const DAY_MS = 86400000;
 
@@ -206,6 +206,9 @@ export function createRosterStore(opts) {
     delay: "delay",
     mp: "MAP dates",
     do: "days off",
+    wk: "days off",
+    wkAdd: "added days off",
+    wkSkip: "skipped days off",
     staff7: "7 day staffing",
     leadMatch: "Lead/ASM matching",
     sil: "silhouette",
@@ -249,12 +252,10 @@ export function createRosterStore(opts) {
       const left = before?.[key];
       const right = after?.[key];
       if (sameWhenOff(key, left, right)) continue;
-      if (key === "do") {
-        const oldDays = Array.isArray(left) ? left : [];
-        const newDays = Array.isArray(right) ? right : [];
-        const added = newDays.filter((day) => !oldDays.includes(day));
-        const removed = oldDays.filter((day) => !newDays.includes(day));
-        if (added.length || removed.length) fields.push(`days off · added ${added.join(", ") || "none"} · removed ${removed.join(", ") || "none"}`);
+      if (key === "wk" || key === "do") {
+        if (fields.some((field) => field.startsWith("days off ·"))) continue;
+        const text = daysOffLogText(before, after);
+        if (text) fields.push(text);
         continue;
       }
       if (plainValue(left) !== plainValue(right) && JSON.stringify(left ?? null) !== JSON.stringify(right ?? null)) {
