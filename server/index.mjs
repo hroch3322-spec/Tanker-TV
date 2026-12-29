@@ -885,7 +885,7 @@ const recorder = createRecorder({
     FIRE_BASE + "WFIGS_Interagency_Perimeters_Current/FeatureServer/0/query",
 });
 
-const savedElevation = savedElevations(dataDir());
+const savedElevation = savedElevations(dataDir(), 50);
 
 function lastSeenNow(fleetRows = rosterStore.snapshot().fleet, bases = rosterStore.snapshot().bases) {
   return lastSeenRows(fleetRows, bases, recorder.lastPoints(), recorder.settings, nowMs(), {

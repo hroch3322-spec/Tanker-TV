@@ -190,6 +190,15 @@ describe("likely landed at an airport", () => {
     expect(row).toMatchObject({ status: "likely landed", code: "HMT", base: false });
   });
 
+  it("reads heights past the time cap in the background", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-seen-cap-"));
+    saveTile(dataDir, HMT.la, HMT.lo, 1512);
+    const elevationAt = savedElevations(dataDir, 0);
+    expect(elevationAt(HMT.la, HMT.lo)).toBe(null);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(elevationAt(HMT.la, HMT.lo)).toBeCloseTo(1512, -1);
+  });
+
   it("stays lost in the air near HMT with no tile or a broken one", () => {
     const dataDir = mkdtempSync(join(tmpdir(), "atv-seen-notile-"));
     expect(classifyLastPoint(approach, bases, rules, now, { elevationAt: savedElevations(dataDir) })).toMatchObject({ status: "lost in the air", code: "HMT" });
