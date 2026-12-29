@@ -344,6 +344,60 @@ describe("shared roster", () => {
     expect(app).toContain("reallyEdited(\"fleet\", edKey)");
   });
 
+  it("keeps a weekday, refuses a bad weekday record, and lets the second save choose", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-roster-"));
+    const store = createRosterStore({ dataDir, fleet, bases });
+    const ship = fleet.find((row) => row.id === "T-40");
+    const badDay = await store.save({ kind: "fleet", key: ship.id, version: 0, record: { ...ship, wk: [{ days: [7] }] }, name: "Ann" });
+    expect(badDay.status).toBe(400);
+    const badDate = await store.save({ kind: "fleet", key: ship.id, version: 0, record: { ...ship, wk: [{ days: [3] }], wkAdd: ["2027-02-30"] }, name: "Ann" });
+    expect(badDate.status).toBe(400);
+    const outOfOrder = await store.save({ kind: "fleet", key: ship.id, version: 0, record: { ...ship, wk: [{ days: [3] }], wkSkip: ["2027-09-10", "2027-09-09"] }, name: "Ann" });
+    expect(outOfOrder.status).toBe(400);
+    const tooManyRows = await store.save({
+      kind: "fleet",
+      key: ship.id,
+      version: 0,
+      record: { ...ship, wk: Array.from({ length: 11 }, (_, i) => (i ? { from: `2027-01-${String(i).padStart(2, "0")}`, days: [1] } : { days: [3] })) },
+      name: "Ann",
+    });
+    expect(tooManyRows.status).toBe(400);
+    const tooManyDates = await store.save({
+      kind: "fleet",
+      key: ship.id,
+      version: 0,
+      record: { ...ship, wk: [{ days: [3] }], wkAdd: Array.from({ length: 401 }, (_, i) => {
+        const day = new Date(Date.UTC(2027, 0, 1 + i)).toISOString().slice(0, 10);
+        return day;
+      }) },
+      name: "Ann",
+    });
+    expect(tooManyDates.status).toBe(400);
+    const ann = await store.save({
+      kind: "fleet",
+      key: ship.id,
+      version: 0,
+      record: { ...ship, do: ["2026-06-03"], wk: [{ days: [3] }, { from: "2027-09-09", days: [1] }], wkAdd: ["2027-09-10"], wkSkip: ["2027-09-14"] },
+      name: "Ann",
+    });
+    expect(ann.status).toBe(200);
+    const saved = store.snapshot().fleet.find((row) => row.id === ship.id);
+    expect(saved.wk).toEqual([{ days: [3] }, { from: "2027-09-09", days: [1] }]);
+    expect(saved.do).toBeUndefined();
+    expect(saved.wkAdd).toEqual(["2027-09-10"]);
+    expect(store.logPage(0, 10).rows[0].summary).toMatch(/days off · none to Wednesday/);
+    const bob = await store.save({ kind: "fleet", key: ship.id, version: 0, record: { ...ship, wk: [{ days: [4] }] }, name: "Bob" });
+    expect(bob.status).toBe(409);
+    expect(bob.body.current.wk).toEqual([{ days: [3] }, { from: "2027-09-09", days: [1] }]);
+    const kept = await store.save({ kind: "fleet", key: ship.id, version: store.snapshot().versions.fleet[ship.id], record: { ...saved, wk: [{ days: [4] }] }, name: "Bob" });
+    expect(kept.status).toBe(200);
+    expect(store.snapshot().fleet.find((row) => row.id === ship.id).wk).toEqual([{ days: [4] }]);
+    expect(store.logPage(0, 10).rows[0].summary).toMatch(/days off · Wednesday to Thursday/);
+    const undo = await store.undo({ id: store.logPage(0, 10).rows[0].id, name: "Ann", version: store.snapshot().versions.fleet[ship.id] });
+    expect(undo.status).toBe(200);
+    expect(store.snapshot().fleet.find((row) => row.id === ship.id).wk).toEqual([{ days: [3] }, { from: "2027-09-09", days: [1] }]);
+  });
+
   it("shows plain field names in the browser list and drops sent rows", () => {
     const app = readFileSync(new URL("../src/app.ts", import.meta.url), "utf8");
     expect(app).toContain("o: \"owner\"");

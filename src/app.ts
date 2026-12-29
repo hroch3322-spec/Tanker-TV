@@ -89,8 +89,8 @@ import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
 import { daySummary as historyDaySummary, histItemLine } from "./lib/historyView";
 import { chartHeightLabels, chartViewBox, createTrackSession, feetLabel, joinTrackLines, markerFacts, segmentStyle, shouldRefreshLeg, takeoffIndex, trackColor, type TrackPoint } from "./lib/trackView";
-import { HOUSE_CLOSED, HOUSE_MISSING, HOUSE_OPEN, baseHouseColor, datesNotLoaded, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, mapStatus, missingThisYear, onMap, tankerMapNote, weekdaysIn, yearInZone } from "./lib/mapdates";
-import { cleanDaysOff, daysOffOutsideMap, daysOffToSave, likelyOldDaysOffDamage, patternDaysOff, sameDaysOff } from "./lib/daysOff";
+import { HOUSE_CLOSED, HOUSE_MISSING, HOUSE_OPEN, baseHouseColor, datesNotLoaded, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, mapStatus, missingThisYear, onMap, tankerMapNote, weekdayOffLabel, weekdayWords, yearInZone, type WeekRow } from "./lib/mapdates";
+import { cleanDaysOff, daysOffOutsideMap, daysOffToSave, patternDaysOff } from "./lib/daysOff";
 import { cruiseTas, typicalCruiseKt } from "./lib/cruise";
 import { registryFill } from "./lib/registry";
 import { keyFor, shapeChoices, shapeKey, svg } from "./lib/silhouettes";
@@ -1177,14 +1177,15 @@ function houseLegend(color: string): string {
   return `<svg class="houseleg" viewBox="0 0 18 18" width="12" height="12" aria-hidden="true"><path d="M9 1.2 L16.2 8.2 V16.6 H11.2 V10.4 H6.8 V16.6 H1.8 V8.2 Z" fill="${color}"/></svg>`;
 }
 
-function baseHouseIcon(open: boolean, selected: boolean, faded: boolean, missing = false) {
+function baseHouseIcon(open: boolean | null, selected: boolean, faded: boolean, missing = false) {
   const fill = baseHouseColor(open, missing);
   const size = 18;
+  const label = missing ? "Dates not loaded" : open === true ? "Open base" : open === false ? "Closed base" : "No MAP dates";
   return L.divIcon({
     className: "basehouse",
     iconSize: [size, size],
     iconAnchor: [size / 2, size - 1],
-    html: `<svg viewBox="0 0 18 18" width="${size}" height="${size}" style="opacity:${faded ? 0.4 : 1}" aria-label="${missing ? "Dates not loaded" : open ? "Open base" : "Closed base"}"><path d="M9 1.2 L16.2 8.2 V16.6 H11.2 V10.4 H6.8 V16.6 H1.8 V8.2 Z" fill="${fill}" stroke="${selected ? "#16232E" : "#fff"}" stroke-width="${selected ? 1.8 : 1.1}" stroke-linejoin="round"/></svg>`,
+    html: `<svg viewBox="0 0 18 18" width="${size}" height="${size}" style="opacity:${faded ? 0.4 : 1}" aria-label="${label}"><path d="M9 1.2 L16.2 8.2 V16.6 H11.2 V10.4 H6.8 V16.6 H1.8 V8.2 Z" fill="${fill}" stroke="${selected ? "#16232E" : "#fff"}" stroke-width="${selected ? 1.8 : 1.1}" stroke-linejoin="round"/></svg>`,
   });
 }
 
@@ -1507,12 +1508,12 @@ function drawMap(_finderResults: RankedBase[] | null) {
     const missing = status === "missing";
     const missingText = missing ? datesNotLoaded(new Date(), zone(b.la, b.lo)) : "";
     const inScope = mode !== "tac" || tacScope === "national" || b.g === tacScope;
-    const mapWord = missing ? missingText : open === true ? "OPEN" : open === false ? "CLOSED" : "no MAP";
+    const mapWord = missing ? missingText : open === true ? "OPEN" : open === false ? "CLOSED" : "No MAP dates";
     const tacNote =
       mode === "tac"
-        ? `<br>${missing ? esc(missingText) : open === true ? "OPEN on MAP" : open === false ? "CLOSED on MAP" : "no MAP on the daily report"}`
+        ? `<br>${missing ? esc(missingText) : open === true ? "OPEN on MAP" : open === false ? "CLOSED on MAP" : "No MAP dates"}`
         : "";
-    const m = L.marker([b.la, b.lo], { icon: baseHouseIcon(open === true, selBase === b.c, !inScope, missing) })
+    const m = L.marker([b.la, b.lo], { icon: baseHouseIcon(open, selBase === b.c, !inScope, missing) })
       .bindTooltip(
         `${esc(b.n)} (${esc(b.c)}) — ${b.v ? "VLAT" : "LAT"}${b.hl ? " · hot load" : ""} · ${esc(mapWord)}${tacNote}${mb.dates ? "<br>MAP " + esc(mb.dates) : ""}<br><span style="font-size:10px;color:#B2360F">🎃 ${clockAt(bst.pumpkin, b.la, b.lo)}${untilStr(bst.pumpkin) ? " (" + untilStr(bst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SR ${clockAt(bst.sunrise, b.la, b.lo)} · SS ${clockAt(bst.sunset, b.la, b.lo)}</span>`,
       )
@@ -1590,10 +1591,10 @@ function drawMap(_finderResults: RankedBase[] | null) {
   }
   $("mapnote").innerHTML =
     mode === "finder"
-      ? `aircraft shape is the model (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;${houseLegend(HOUSE_OPEN)} open base &nbsp;${houseLegend(HOUSE_CLOSED)} closed base &nbsp;${houseLegend(HOUSE_MISSING)} ${esc(datesNotLoaded())} &nbsp;✕ <span style="color:var(--fire);font-weight:700">fire position</span> — tap the map to set it; tap a base for its ramp.`
+      ? `aircraft shape is the model (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;${houseLegend(HOUSE_OPEN)} open base &nbsp;${houseLegend(HOUSE_CLOSED)} closed base &nbsp;${houseLegend(HOUSE_MISSING)} ${esc(datesNotLoaded())} &nbsp;${houseLegend(HOUSE_MISSING)} No MAP dates &nbsp;✕ <span style="color:var(--fire);font-weight:700">fire position</span> — tap the map to set it; tap a base for its ramp.`
       : mode === "tac"
-        ? `${houseLegend(HOUSE_OPEN)} open on MAP &nbsp;${houseLegend(HOUSE_CLOSED)} closed on MAP &nbsp;${houseLegend(HOUSE_MISSING)} ${esc(datesNotLoaded())}. Zoom in and the base code is on the house. A tanker on a ramp is its number. The aircraft shape is airborne, working a fire, or days off. Bases outside this report are faded.`
-        : `aircraft shape is the model (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;${houseLegend(HOUSE_OPEN)} open base &nbsp;${houseLegend(HOUSE_CLOSED)} closed base &nbsp;${houseLegend(HOUSE_MISSING)} ${esc(datesNotLoaded())} &nbsp;· all current wildfires (sized by acreage). Tap a base, aircraft, or fire. Use LAT / VLAT / Scooper / Leads / Air Attacks or Custom to hide the rest.`;
+        ? `${houseLegend(HOUSE_OPEN)} open on MAP &nbsp;${houseLegend(HOUSE_CLOSED)} closed on MAP &nbsp;${houseLegend(HOUSE_MISSING)} ${esc(datesNotLoaded())} &nbsp;${houseLegend(HOUSE_MISSING)} No MAP dates. Zoom in and the base code is on the house. A tanker on a ramp is its number. The aircraft shape is airborne, working a fire, or days off. Bases outside this report are faded.`
+        : `aircraft shape is the model (<span style="color:var(--fire);font-weight:700">working fire</span> / <span style="color:var(--blue);font-weight:700">at base</span> / <span style="color:var(--amber);font-weight:700">airborne</span> / gray no-signal) &nbsp;${houseLegend(HOUSE_OPEN)} open base &nbsp;${houseLegend(HOUSE_CLOSED)} closed base &nbsp;${houseLegend(HOUSE_MISSING)} ${esc(datesNotLoaded())} &nbsp;${houseLegend(HOUSE_MISSING)} No MAP dates &nbsp;· all current wildfires (sized by acreage). Tap a base, aircraft, or fire. Use LAT / VLAT / Scooper / Leads / Air Attacks or Custom to hide the rest.`;
   $("mapnote").innerHTML += ` Fire names show when ${FIRE_LABEL_MAX} or fewer fires are in view.`;
   appendBoundsNote();
   updateFireLabels();
@@ -2092,6 +2093,9 @@ function leadFixes(): LeadFix[] {
         h: st.fl.h,
         mp: st.fl.mp,
         do: st.fl.do,
+        wk: st.fl.wk,
+        wkAdd: st.fl.wkAdd,
+        wkSkip: st.fl.wkSkip,
         staff7: st.fl.staff7,
         lat,
         lon,
@@ -2145,6 +2149,9 @@ function leadMatchNotes(): string[] {
         h: st.fl.h,
         mp: st.fl.mp,
         do: st.fl.do,
+        wk: st.fl.wk,
+        wkAdd: st.fl.wkAdd,
+        wkSkip: st.fl.wkSkip,
         staff7: st.fl.staff7,
         lat,
         lon,
@@ -2567,7 +2574,7 @@ function renderTac() {
   const asOf = lastUpdate ? new Date(lastUpdate).toLocaleTimeString() : null;
   $("stat").innerHTML = "";
   $("list").innerHTML = "";
-  $("tacStat").innerHTML = `<b>${built.openCount}</b> open · <b>${built.closedCount}</b> closed · <b>${built.unmarkedCount}</b> no MAP · <b>${built.daysOffCount}</b> day off · <b>${built.shipCount}</b> aircraft${asOf ? " · positions " + esc(asOf) : " · no ADS-B snapshot yet"}`;
+  $("tacStat").innerHTML = `<b>${built.openCount}</b> open · <b>${built.closedCount}</b> closed · <b>${built.notLoadedCount}</b> not loaded · <b>${built.unmarkedCount}</b> no MAP · <b>${built.daysOffCount}</b> day off · <b>${built.shipCount}</b> aircraft${asOf ? " · positions " + esc(asOf) : " · no ADS-B snapshot yet"}`;
   const regions: string[] = [];
   for (const g of built.groups) {
     const bases = g.bases.map((row) => {
@@ -2852,10 +2859,33 @@ function readTail(keepEmpty = false): { tail: Tail } | { error: string } {
     tail.leadMatch = fieldOn("leadMatch");
   }
   if (maps.ranges.length) tail.mp = maps.ranges;
-  const days = daysOffToSave([...edOffDates], staff7);
-  if (days.do) tail.do = days.do;
-  if (days.staff7) tail.staff7 = true;
+  writeDaysOff(tail, staff7);
   return { tail };
+}
+
+function writeDaysOff(tail: Tail, staff7: boolean) {
+  delete tail.do;
+  delete tail.wk;
+  delete tail.wkAdd;
+  delete tail.wkSkip;
+  delete tail.staff7;
+  if (staff7) {
+    tail.staff7 = true;
+    return;
+  }
+  if (edLegacyDates && !edWeekChosen) {
+    if (edLegacyDates.length) tail.do = [...edLegacyDates];
+    return;
+  }
+  if (edPatternDates) {
+    const days = daysOffToSave(edPatternDates, false);
+    if (days.do) tail.do = days.do;
+    return;
+  }
+  if (!edWeekChosen) return;
+  tail.wk = edWeekRows.map((row) => ({ days: [...row.days].sort((a, b) => a - b), ...(row.from ? { from: row.from } : {}) }));
+  if (edWkAdd.size) tail.wkAdd = [...edWkAdd].sort();
+  if (edWkSkip.size) tail.wkSkip = [...edWkSkip].sort();
 }
 
 function readBase(keepEmpty = false): { base: Base } | { error: string } {
@@ -2890,32 +2920,30 @@ function readBase(keepEmpty = false): { base: Base } | { error: string } {
 
 let edOffDates = new Set<string>();
 let edStaff7 = false;
+let edWeekRows: WeekRow[] = [{ days: [] }];
+let edWkAdd = new Set<string>();
+let edWkSkip = new Set<string>();
+let edLegacyDates: string[] | null = null;
+let edWeekChosen = false;
+let edPatternDates: string[] | null = null;
 let edCalMonth = ymdNowMonth();
 let edMissingOnly = false;
-const DAYS_OFF_KEPT_KEY = "atv_days_off_kept";
-const daysOffChoiceKept = new Set<string>(readDaysOffKept());
-let daysOffReviewOpen = false;
-let daysOffUndo: { id: string; do?: string[]; staff7?: boolean } | null = null;
-
-function readDaysOffKept(): string[] {
-  try {
-    const raw = JSON.parse(localStorage.getItem(DAYS_OFF_KEPT_KEY) || "[]") as unknown;
-    return Array.isArray(raw) ? raw.filter((id) => typeof id === "string") : [];
-  } catch {
-    return [];
+function savedNowLabel(dates: string[]): string {
+  const year = dates[0]?.slice(0, 4) || "";
+  const days = new Set(dates.map((day) => new Date(day + "T12:00:00Z").getUTCDay()));
+  if (days.size === 1 && dates.length > 1) {
+    const name = weekdayWords([...days]);
+    return `Saved now: ${name}s in ${year}`;
   }
+  return `Saved now: ${dates.length} single dates in ${year}`;
 }
 
-function rememberDaysOffKept() {
-  localStorage.setItem(DAYS_OFF_KEPT_KEY, JSON.stringify([...daysOffChoiceKept]));
-}
-
-function damagedDaysOff() {
-  return F.filter((tail) => {
-    const bundled = BUNDLED_F.find((item) => item.id === tail.id);
-    if (!bundled || daysOffChoiceKept.has(tail.id)) return false;
-    return likelyOldDaysOffDamage(tail, bundled, daysOffFromWeekdays, weekdaysIn);
-  });
+function weekWordsNow(): string {
+  if (edStaff7) return "7 day staffing";
+  if (edLegacyDates && !edWeekChosen) return savedNowLabel(edLegacyDates);
+  if (edPatternDates) return "Plain dates from the pattern. The weekday is off.";
+  if (!edWeekChosen) return "Days off not entered";
+  return weekdayOffLabel({ wk: edWeekRows, mp: (edDraft as Tail | null)?.mp }) || "Days off not entered";
 }
 
 function paintDaysOffWarn() {
@@ -2930,54 +2958,6 @@ function paintDaysOffWarn() {
       : edOffDates.size
         ? edOffDates.size + " days off"
         : "Days off not entered";
-}
-
-function daysOffReviewHTML(): string {
-  if (mode !== "editor") return "";
-  const damaged = damagedDaysOff();
-  const undo = daysOffUndo
-    ? `<div class="stalewarn">Main roster days off were applied to ${esc(daysOffUndo.id)}. <button type="button" data-days-undo>Undo</button></div>`
-    : "";
-  if (!damaged.length) return undo;
-  const line = `<div class="stalewarn"><button type="button" data-days-review>${damaged.length} aircraft may have damaged days off. Review.</button></div>`;
-  if (!daysOffReviewOpen) return undo + line;
-  const list = damaged
-    .map((tail) => {
-      const bundled = BUNDLED_F.find((item) => item.id === tail.id);
-      const savedLabel = cleanDaysOff(tail.do).join(", ") || "Days off not entered";
-      const mainLabel = bundled?.staff7 ? "7 day staffing" : cleanDaysOff(bundled?.do).join(", ") || "Days off not entered";
-      return `<div class="stalewarn">${esc(tail.id)}
-        <button type="button" data-days-id="${esc(tail.id)}" data-days-choice="saved">Keep saved</button>
-        <button type="button" data-days-id="${esc(tail.id)}" data-days-choice="main">Use main roster</button>
-        <div class="ednote">Saved: ${esc(savedLabel)}</div>
-        <div class="ednote">Main roster: ${esc(mainLabel)}</div>
-      </div>`;
-    })
-    .join("");
-  return undo + line + list;
-}
-
-function applyDaysOffChoice(id: string, choice: string) {
-  const tail = F.find((item) => item.id === id);
-  const bundled = BUNDLED_F.find((item) => item.id === id);
-  if (!tail || !bundled) return;
-  if (choice === "saved") {
-    daysOffChoiceKept.add(id);
-    rememberDaysOffKept();
-  }
-  if (choice === "main") {
-    const lost = cleanDaysOff(tail.do).filter((day) => !cleanDaysOff(bundled.do).includes(day));
-    const lostText = lost.length ? lost.join(", ") : "the saved days-off choice";
-    if (!window.confirm(`Use the main roster for ${id}? This replaces the saved days off. Lost: ${lostText}`)) return;
-    daysOffUndo = { id, do: tail.do ? [...tail.do] : undefined, staff7: tail.staff7 };
-    if (bundled.do) tail.do = [...bundled.do];
-    else delete tail.do;
-    if (bundled.staff7) tail.staff7 = true;
-    else delete tail.staff7;
-    void saveTailRecord(tail);
-  }
-  if (edDraft && (edDraft as Tail).id === id) refreshOpenDaysOff(tail);
-  paintDaysOffReview();
 }
 
 async function saveTailRecord(tail: Tail) {
@@ -3003,31 +2983,18 @@ async function saveTailRecord(tail: Tail) {
   void paintRosterLog(true);
 }
 
-function undoDaysOffChoice() {
-  if (!daysOffUndo) return;
-  const tail = F.find((item) => item.id === daysOffUndo?.id);
-  if (!tail) return;
-  if (daysOffUndo.do) tail.do = [...daysOffUndo.do];
-  else delete tail.do;
-  if (daysOffUndo.staff7) tail.staff7 = true;
-  else delete tail.staff7;
-  daysOffUndo = null;
-  void saveTailRecord(tail);
-  if (edDraft && (edDraft as Tail).id === tail.id) refreshOpenDaysOff(tail);
-  paintDaysOffReview();
-}
-
-function paintDaysOffReview() {
-  const review = document.getElementById("daysOffReview");
-  if (review) review.innerHTML = daysOffReviewHTML();
-}
-
 /** Update only the open aircraft's days off. Leave the other typed fields alone. */
 function refreshOpenDaysOff(tail: Tail) {
   loadDaysOffEditor(tail);
   const draft = edDraft as Tail;
   if (tail.do) draft.do = [...tail.do];
   else delete draft.do;
+  if (tail.wk) draft.wk = tail.wk.map((row) => ({ days: [...row.days], ...(row.from ? { from: row.from } : {}) }));
+  else delete draft.wk;
+  if (tail.wkAdd) draft.wkAdd = [...tail.wkAdd];
+  else delete draft.wkAdd;
+  if (tail.wkSkip) draft.wkSkip = [...tail.wkSkip];
+  else delete draft.wkSkip;
   if (tail.staff7) draft.staff7 = true;
   else delete draft.staff7;
   const cal = document.getElementById("edCal");
@@ -3045,9 +3012,22 @@ function refreshOpenDaysOff(tail: Tail) {
 function loadDaysOffEditor(t: Tail) {
   edOffDates = new Set(cleanDaysOff(t.do));
   edStaff7 = !!t.staff7;
+  edWkAdd = new Set(t.wkAdd || []);
+  edWkSkip = new Set(t.wkSkip || []);
+  edWeekChosen = !!t.wk;
+  edPatternDates = null;
+  edLegacyDates = !t.wk && !t.staff7 && t.do?.length ? [...t.do] : null;
+  edWeekRows = t.wk?.length ? t.wk.map((row) => ({ days: [...row.days], ...(row.from ? { from: row.from } : {}) })) : [{ days: [] }];
   const nowMonth = ymdNowMonth();
   const mapMonth = (t.mp || []).map((range) => range[0].slice(0, 7)).sort()[0] || "";
   edCalMonth = mapMonth && mapMonth > nowMonth ? mapMonth : nowMonth;
+}
+
+function weekButtons(row: number, days: number[]): string {
+  return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((name, day) => {
+    const on = days.includes(day);
+    return `<button type="button" class="weekday${on ? " on" : ""}" data-wk="${row}" data-wkday="${day}" aria-pressed="${on}">${name}</button>`;
+  }).join("");
 }
 
 function ymdNowMonth(): string {
@@ -3063,24 +3043,39 @@ function calMonthLabel(month: string): string {
 }
 
 function daysOffEditorHTML(t: Tail): string {
-  const outside = daysOffOutsideMap([...edOffDates], t.mp);
-  return `<div class="ednote">Click each day off. A day outside the MAP is allowed and is marked. 7 day staffing is saved only when you choose it.</div>
-    <div class="sharebar">
-      <button type="button" data-cal="-1">Previous month</button>
-      <b id="edCalLabel">${esc(calMonthLabel(edCalMonth))}</b>
-      <button type="button" data-cal="1">Next month</button>
-      <button type="button" class="chip${edStaff7 ? " on" : ""}" data-staff7 aria-pressed="${edStaff7}">7 day staffing</button>
-    </div>
-    <div class="cal" id="edCal">${monthCalendarHTML()}</div>
-    <div class="ednote" id="edOffWarn">${outside.length ? "Outside the MAP: " + outside.join(", ") : edStaff7 ? "7 day staffing" : edOffDates.size ? edOffDates.size + " days off" : "Days off not entered"}</div>
-    <div class="edgrid" style="margin-top:8px">
-      <label>Pattern start<br><input id="edPatStart" type="date" value="${esc(edCalMonth)}-01"></label>
-      <label>Pattern end<br><input id="edPatEnd" type="date" value="${esc(edCalMonth)}-28"></label>
-      <label>Days on<br><input id="edPatOn" inputmode="numeric" value="12"></label>
-      <label>Days off<br><input id="edPatOff" inputmode="numeric" value="2"></label>
-    </div>
-    <div class="sharebar"><button type="button" id="edPatPreview">Show pattern dates</button><button type="button" id="edPatApply">Use these dates</button></div>
-    <div class="ednote" id="edPatOut">A repeating pattern is optional. Show the dates before saving.</div>`;
+  const extra = edWeekRows.slice(1).map((row, index) => `<div class="weekchange">
+      <label>Starts<br><input type="date" data-wkfrom="${index + 1}" value="${esc(row.from || "")}"></label>
+      <div class="weekdays">${weekButtons(index + 1, row.days)}</div>
+      <button type="button" data-wkremove="${index + 1}">Remove</button>
+    </div>`).join("");
+  return `<div class="weekdays">${weekButtons(0, edStaff7 ? [] : edWeekRows[0]?.days || [])}<button type="button" class="weekday${edStaff7 ? " on" : ""}" data-staff7 aria-pressed="${edStaff7}">7 day staffing</button></div>
+    <div class="ednote" id="edWeekWords">${esc(weekWordsNow())}</div>
+    ${extra}
+    <button type="button" class="linkish" data-wkaddrow>Changes partway through the season</button>
+    <details class="otherdates">
+      <summary>Other dates</summary>
+      <div class="sharebar">
+        <button type="button" data-cal="-1">Previous month</button>
+        <b id="edCalLabel">${esc(calMonthLabel(edCalMonth))}</b>
+        <button type="button" data-cal="1">Next month</button>
+      </div>
+      <div class="cal" id="edCal">${monthCalendarHTML()}</div>
+      <div class="edgrid" style="margin-top:8px">
+        <label>Pattern start<br><input id="edPatStart" type="date" value="${esc(edCalMonth)}-01"></label>
+        <label>Pattern end<br><input id="edPatEnd" type="date" value="${esc(edCalMonth)}-28"></label>
+        <label>Days on<br><input id="edPatOn" inputmode="numeric" value="12"></label>
+        <label>Days off<br><input id="edPatOff" inputmode="numeric" value="2"></label>
+      </div>
+      <div class="sharebar"><button type="button" id="edPatPreview">Show pattern dates</button><button type="button" id="edPatApply">Use these dates</button></div>
+      <div class="ednote" id="edPatOut">The pattern saves plain dates and turns the weekday off.</div>
+    </details>`;
+}
+
+function calendarDayOn(iso: string): boolean {
+  if (edStaff7) return false;
+  if (edLegacyDates && !edWeekChosen && !edPatternDates) return edOffDates.has(iso);
+  if (edPatternDates) return edPatternDates.includes(iso);
+  return isDayOff({ mp: (edDraft as Tail | null)?.mp, wk: edWeekRows, wkAdd: [...edWkAdd], wkSkip: [...edWkSkip] }, new Date(iso + "T12:00:00Z"));
 }
 
 function monthCalendarHTML(): string {
@@ -3092,7 +3087,7 @@ function monthCalendarHTML(): string {
   for (let i = 0; i < startPad; i++) cells.push("<span></span>");
   for (let d = 1; d <= last; d++) {
     const iso = `${edCalMonth}-${String(d).padStart(2, "0")}`;
-    const on = edOffDates.has(iso);
+    const on = calendarDayOn(iso);
     cells.push(`<button type="button" class="calday${on ? " on" : ""}" data-day="${iso}" aria-pressed="${on}">${d}</button>`);
   }
   return cells.join("");
@@ -3404,6 +3399,10 @@ async function saveEditor(forcedVersion?: number) {
       showEdErr(err);
       return;
     }
+    if (edLegacyDates && edWeekChosen) {
+      const today = new Date().toLocaleDateString("en-CA");
+      if (edLegacyDates.some((day) => day >= today) && !window.confirm("Replace the saved days off? Some of those dates are today or later.")) return;
+    }
     saveBusy = true;
     setSaveButtons(true);
     edToast("Saving...");
@@ -3430,7 +3429,9 @@ async function saveEditor(forcedVersion?: number) {
     editorDirty = false;
     rosterConflict = "";
     edKey = read.tail.id;
-    edDraft = structuredClone(read.tail);
+    const savedTail = F.find((row) => row.id === edKey) || read.tail;
+    edDraft = structuredClone(savedTail);
+    loadDaysOffEditor(savedTail);
     openVersion = recordVersion("fleet", edKey);
   } else {
     const read = readBase();
@@ -3527,6 +3528,9 @@ const FIELD_WORDS: Record<string, string> = {
   delay: "delay",
   mp: "MAP dates",
   do: "days off",
+  wk: "days off",
+  wkAdd: "added days off",
+  wkSkip: "skipped days off",
   staff7: "7 day staffing",
   leadMatch: "Lead/ASM matching",
   sil: "silhouette",
@@ -3573,6 +3577,14 @@ function fieldDiffs(live: Record<string, unknown> | undefined, mine: Record<stri
   const bits: string[] = [];
   for (const key of keys) {
     if (sameFlag(key, live?.[key], mine[key])) continue;
+    if (key === "wk") {
+      const words = (rows: unknown) => {
+        const days = Array.isArray(rows) && rows[0] && Array.isArray((rows[0] as { days?: number[] }).days) ? (rows[0] as { days: number[] }).days : [];
+        return weekdayWords(days) || "none";
+      };
+      if (stableValue(live?.wk) !== stableValue(mine.wk)) bits.push(`${label} · days off · ${words(live?.wk)} to ${words(mine.wk)}`);
+      continue;
+    }
     if (key === "do") {
       const change = daysOffChange(live?.do, mine.do);
       if (change) bits.push(`${label} · ${change}`);
@@ -3657,6 +3669,13 @@ function conflictHTML() {
   const keys = [...new Set([...Object.keys(mine), ...Object.keys(theirs)])].filter((key) => !sameFlag(key, mine[key], theirs[key]) && (key === "do" ? !!daysOffChange(theirs[key], mine[key]) : stableValue(mine[key]) !== stableValue(theirs[key])));
   const conflictLine = (key: string, left: unknown, right: unknown, leftLabel: string, rightLabel: string) => {
     if (key === "do") return `<div>${esc(daysOffChange(left, right))}</div>`;
+    if (key === "wk") {
+      const words = (rows: unknown) => {
+        const days = Array.isArray(rows) && rows[0] && Array.isArray((rows[0] as { days?: number[] }).days) ? (rows[0] as { days: number[] }).days : [];
+        return weekdayWords(days) || "none";
+      };
+      return `<div>days off: ${leftLabel} ${esc(words(left))}, ${rightLabel} ${esc(words(right))}</div>`;
+    }
     return `<div>${esc(FIELD_WORDS[key] || key)}: ${leftLabel} ${esc(plainField(left))}, ${rightLabel} ${esc(plainField(right))}</div>`;
   };
   const rows = keys.map((key) => conflictLine(key, theirs[key], mine[key], "theirs", "yours")).join("");
@@ -3670,8 +3689,6 @@ function conflictHTML() {
 
 function render() {
   fleetStateCache = null;
-  const review = document.getElementById("daysOffReview");
-  if (review) review.innerHTML = daysOffReviewHTML();
   const notes = document.getElementById("rosterNotes");
   if (notes && mode === "editor") {
     const nameBox = document.getElementById("edName") as HTMLInputElement | null;
@@ -4563,12 +4580,7 @@ function keepEditorTyping() {
   const maps = readMapRanges(true);
   if (!("error" in maps)) (edDraft as Tail | Base).mp = maps.ranges;
   if (edDraft && "g" in edDraft) {
-    const days = daysOffToSave([...edOffDates], edStaff7);
-    const tail = edDraft as Tail;
-    if (days.do) tail.do = days.do;
-    else delete tail.do;
-    if (days.staff7) tail.staff7 = true;
-    else delete tail.staff7;
+    writeDaysOff(edDraft as Tail, edStaff7);
   }
 }
 
@@ -5090,20 +5102,6 @@ function bind() {
     edDraft = null;
     render();
   };
-  $("daysOffReview").addEventListener("click", (e) => {
-    const target = e.target as HTMLElement;
-    if (target.closest("[data-days-review]")) {
-      daysOffReviewOpen = !daysOffReviewOpen;
-      paintDaysOffReview();
-      return;
-    }
-    if (target.closest("[data-days-undo]")) {
-      undoDaysOffChoice();
-      return;
-    }
-    const choice = target.closest("[data-days-choice]") as HTMLElement | null;
-    if (choice?.dataset.daysId && choice.dataset.daysChoice) applyDaysOffChoice(choice.dataset.daysId, choice.dataset.daysChoice);
-  });
   $("edQ").addEventListener("input", () => {
     edQuery = ($("edQ") as HTMLInputElement).value;
     render();
@@ -5164,6 +5162,12 @@ function bind() {
     if (t instanceof HTMLInputElement && t.dataset.f === "t") paintSilPreview();
     if (t instanceof HTMLInputElement && (t.hasAttribute("data-mpfrom") || t.hasAttribute("data-mpto"))) paintDaysOffWarn();
   });
+  $("editorUI").addEventListener("change", (e) => {
+    const t = e.target as HTMLElement;
+    if (!(t instanceof HTMLInputElement) || t.dataset.wkfrom == null) return;
+    const row = Number(t.dataset.wkfrom);
+    if (edWeekRows[row]) edWeekRows[row].from = t.value;
+  });
   $("editorUI").addEventListener("keydown", (e) => {
     if (!(e instanceof KeyboardEvent) || e.key !== "Enter") return;
     const el = e.target;
@@ -5187,39 +5191,73 @@ function bind() {
       if (label) label.textContent = calMonthLabel(edCalMonth);
       return;
     }
+    const weekBtn = t.closest("[data-wkday]") as HTMLElement | null;
+    if (weekBtn?.dataset.wkday) {
+      const row = Number(weekBtn.dataset.wk || "0");
+      const day = Number(weekBtn.dataset.wkday);
+      edStaff7 = false;
+      edPatternDates = null;
+      edWeekChosen = true;
+      if (!edWeekRows[row]) edWeekRows[row] = { days: [] };
+      const days = edWeekRows[row].days;
+      edWeekRows[row].days = days.includes(day) ? days.filter((item) => item !== day) : [...days, day];
+      editorDirty = false;
+      render();
+      editorDirty = true;
+      return;
+    }
+    if (t.closest("[data-wkaddrow]")) {
+      edWeekChosen = true;
+      edWeekRows.push({ days: [], from: "" });
+      editorDirty = false;
+      render();
+      editorDirty = true;
+      return;
+    }
+    const removeRow = t.closest("[data-wkremove]") as HTMLElement | null;
+    if (removeRow?.dataset.wkremove) {
+      edWeekRows.splice(Number(removeRow.dataset.wkremove), 1);
+      editorDirty = false;
+      render();
+      editorDirty = true;
+      return;
+    }
     const dayBtn = t.closest("[data-day]") as HTMLElement | null;
     if (dayBtn?.dataset.day) {
       const day = dayBtn.dataset.day;
-      if (edOffDates.has(day)) edOffDates.delete(day);
-      else edOffDates.add(day);
       edStaff7 = false;
-      dayBtn.classList.toggle("on", edOffDates.has(day));
-      dayBtn.setAttribute("aria-pressed", String(edOffDates.has(day)));
-      const seven = document.querySelector<HTMLElement>("#edForm [data-staff7]");
-      if (seven) {
-        seven.classList.remove("on");
-        seven.setAttribute("aria-pressed", "false");
+      if (edLegacyDates && !edWeekChosen && !edPatternDates) {
+        if (edOffDates.has(day)) edOffDates.delete(day);
+        else edOffDates.add(day);
+        edLegacyDates = [...edOffDates];
+      } else if (edPatternDates) {
+        edPatternDates = edPatternDates.includes(day) ? edPatternDates.filter((item) => item !== day) : [...edPatternDates, day];
+      } else {
+        edWeekChosen = true;
+        const on = calendarDayOn(day);
+        if (on) {
+          edWkAdd.delete(day);
+          edWkSkip.add(day);
+        } else {
+          edWkSkip.delete(day);
+          edWkAdd.add(day);
+        }
       }
-      paintDaysOffWarn();
+      const cal = document.getElementById("edCal");
+      if (cal) cal.innerHTML = monthCalendarHTML();
       return;
     }
     const sevenBtn = t.closest("[data-staff7]") as HTMLElement | null;
     if (sevenBtn) {
+      edStaff7 = !edStaff7;
       if (edStaff7) {
-        edStaff7 = false;
-        sevenBtn.classList.remove("on");
-        sevenBtn.setAttribute("aria-pressed", "false");
-        paintDaysOffWarn();
-        return;
+        edWeekChosen = true;
+        edPatternDates = null;
+        edWeekRows = [{ days: [] }];
       }
-      if (edOffDates.size && !window.confirm("Clear every day off and use 7 day staffing?")) return;
-      edStaff7 = true;
-      edOffDates.clear();
-      sevenBtn.classList.add("on");
-      sevenBtn.setAttribute("aria-pressed", "true");
-      const cal = document.getElementById("edCal");
-      if (cal) cal.innerHTML = monthCalendarHTML();
-      paintDaysOffWarn();
+      editorDirty = false;
+      render();
+      editorDirty = true;
       return;
     }
     if (t.closest("#edPatPreview") || t.closest("#edPatApply")) {
@@ -5232,10 +5270,15 @@ function bind() {
       if (out) out.textContent = dates.length ? dates.join(", ") : "No pattern dates. Check the start, end, and day counts.";
       if (t.closest("#edPatApply") && dates.length) {
         edStaff7 = false;
-        for (const day of dates) edOffDates.add(day);
-        const cal = document.getElementById("edCal");
-        if (cal) cal.innerHTML = monthCalendarHTML();
-        paintDaysOffWarn();
+        edWeekChosen = false;
+        edLegacyDates = null;
+        edWeekRows = [{ days: [] }];
+        edWkAdd.clear();
+        edWkSkip.clear();
+        edPatternDates = dates;
+        editorDirty = false;
+        render();
+        editorDirty = true;
       }
       return;
     }

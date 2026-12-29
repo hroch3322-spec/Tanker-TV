@@ -1,9 +1,14 @@
 export type MapRange = [string, string];
 
 /** Base or tail calendar from the Fixed Wing Daily Report. */
+export type WeekRow = { days: number[]; from?: string };
+
 export type MapCal = {
   mp?: MapRange[];
   do?: string[];
+  wk?: WeekRow[];
+  wkAdd?: string[];
+  wkSkip?: string[];
   staff7?: boolean;
 };
 
@@ -108,15 +113,64 @@ export const HOUSE_OPEN = "#2E7D4F";
 export const HOUSE_CLOSED = "#C4281C";
 export const HOUSE_MISSING = "#8A8478";
 
-/** Green when open, red when closed, gray when this year's dates are not loaded. */
+/** Green when open. Gray when this year's dates are not loaded or the base never had MAP dates. */
 export function baseHouseColor(open: boolean | null, missing = false): string {
-  if (missing) return HOUSE_MISSING;
+  if (missing || open == null) return HOUSE_MISSING;
   return open === true ? HOUSE_OPEN : HOUSE_CLOSED;
 }
 
+function weekdayOf(iso: string): number {
+  const p = ymdParts(iso);
+  if (!p) return -1;
+  return new Date(Date.UTC(p.y, p.m - 1, p.d, 12)).getUTCDay();
+}
+
+function weekRowOn(rows: WeekRow[], day: string): WeekRow | null {
+  let current: WeekRow | null = null;
+  for (const row of rows) {
+    if (!row.from || row.from <= day) current = row;
+  }
+  return current;
+}
+
+function insideMap(h: MapCal, day: string): boolean {
+  return !!h.mp?.some(([a, c]) => day >= a && day <= c);
+}
+
+/** One shared day-off answer for every board. Records with only do dates keep the old date list. */
 export function isDayOff(h: MapCal, when: Date = new Date(), tz?: string): boolean {
+  if (h.staff7) return false;
+  const day = ymdInZone(when, tz);
+  if (h.wk) {
+    if (h.wkSkip?.includes(day)) return false;
+    const added = !!h.wkAdd?.includes(day);
+    const row = weekRowOn(h.wk, day);
+    const weekdayHit = !!row?.days.includes(weekdayOf(day));
+    if (!added && !weekdayHit) return false;
+    if (h.mp == null) return true;
+    if (mapStatus(h, when, tz) === "missing") return false;
+    if (!h.mp.length) return false;
+    return insideMap(h, day);
+  }
   if (!h.do?.length) return false;
-  return h.do.includes(ymdInZone(when, tz));
+  return h.do.includes(day);
+}
+
+export function weekdayWords(days: number[]): string {
+  const names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  return [...new Set(days)].filter((day) => day >= 0 && day <= 6).sort((a, b) => a - b).map((day) => names[day]).join(", ");
+}
+
+export function weekdayOffLabel(h: MapCal): string | null {
+  if (h.staff7) return "7 day staffing";
+  if (!h.wk?.length) return null;
+  const days = h.wk[0]?.days || [];
+  if (!days.length && h.wk.length === 1) return "no days off listed";
+  const words = weekdayWords(days);
+  if (!words) return "no days off listed";
+  const every = words.split(", ").map((name) => name).join(" and ");
+  if (h.mp == null) return `Off every ${every}`;
+  return `Off every ${every} while on MAP`;
 }
 
 function rangeLabel(ranges: MapRange[]): string {
@@ -155,6 +209,7 @@ export function mapDatesLabel(h: MapCal, when: Date = new Date(), tz?: string): 
 /** Board label. Empty dates are not 7 day staffing unless that choice was saved. */
 export function daysOffLabel(h: MapCal, when: Date = new Date(), tz?: string): string | null {
   if (h.staff7) return "7 day staffing";
+  if (h.wk) return weekdayOffLabel(h);
   if (h.do == null) return "Days off not entered";
   if (!h.do.length) return "no days off listed";
   const year = yearInZone(when, tz);

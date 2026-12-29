@@ -69,6 +69,7 @@ export type TacBuilt = {
   openCount: number;
   closedCount: number;
   unmarkedCount: number;
+  notLoadedCount: number;
   daysOffCount: number;
   shipCount: number;
   groups: TacGroup[];
@@ -145,6 +146,7 @@ export function buildTacReport(scope: string, bases: TacBaseRow[], ships: TacShi
     openCount: inBases.filter((b) => b.status === "open").length,
     closedCount: inBases.filter((b) => b.status === "closed").length,
     unmarkedCount: inBases.filter((b) => b.status == null).length,
+    notLoadedCount: inBases.filter((b) => b.status === "missing").length,
     daysOffCount: inShips.filter((s) => s.daysOff).length,
     shipCount: inShips.length,
     groups,
@@ -170,7 +172,7 @@ export function formatTacReport(report: TacBuilt, generatedAt = new Date(), adsb
     `TANKER TV TACTICAL REPORT — ${report.scopeLabel.toUpperCase()}`,
     `Generated ${generatedAt.toLocaleString("en-US")}`,
     adsbAsOf ? `Aircraft positions as of ${adsbAsOf}` : "Aircraft positions: no ADS-B snapshot yet",
-    `Bases open ${report.openCount} · closed ${report.closedCount} · no MAP ${report.unmarkedCount}`,
+    `Bases open ${report.openCount} · closed ${report.closedCount} · not loaded ${report.notLoadedCount} · no MAP ${report.unmarkedCount}`,
     `Aircraft in report ${report.shipCount} · days off ${report.daysOffCount}`,
     "",
   ];

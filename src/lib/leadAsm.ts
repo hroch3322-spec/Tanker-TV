@@ -101,14 +101,14 @@ export type LeadDuty = "on" | "off" | "unknown";
 
 /** Duty uses the lead's own time zone. Missing MAP, missing days off, or a missing time zone stay unknown. */
 export function leadDuty(
-  fl: Pick<Tail, "mp" | "do" | "staff7">,
+  fl: Pick<Tail, "mp" | "do" | "wk" | "wkAdd" | "wkSkip" | "staff7">,
   when: Date,
   tz: string | null | undefined,
 ): LeadDuty {
   if (!tz) return "unknown";
   if (fl.mp == null) return "unknown";
   if (mapStatus(fl, when, tz) === "missing") return "unknown";
-  if (!fl.staff7 && fl.do == null) return "unknown";
+  if (!fl.staff7 && fl.do == null && fl.wk == null) return "unknown";
   if (isDayOff(fl, when, tz)) return "off";
   if (onMap(fl, when, tz) === false) return "off";
   return "on";
@@ -133,7 +133,7 @@ const DUTY_ZONES = [
  * With no time zone, hide the tanker if any US zone used by this tool would call it off.
  */
 export function tankerAvailableForEte(
-  fl: Pick<Tail, "mp" | "do" | "staff7">,
+  fl: Pick<Tail, "mp" | "do" | "wk" | "wkAdd" | "wkSkip" | "staff7">,
   when: Date,
   tz: string | null | undefined,
 ): boolean {
@@ -152,6 +152,9 @@ export type LeadSight = {
   h: string;
   mp?: [string, string][];
   do?: string[];
+  wk?: { days: number[]; from?: string }[];
+  wkAdd?: string[];
+  wkSkip?: string[];
   staff7?: boolean;
   lat: number | null;
   lon: number | null;

@@ -362,6 +362,13 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
 .calh{font-size:11px;font-weight:800;text-align:center;color:var(--muted)}
 .calday{min-height:40px;border:1.5px solid var(--line);border-radius:8px;background:#fff;font-weight:700;font-size:14px}
 .calday.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.weekdays{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.weekday{min-height:44px;min-width:44px;flex:1 1 44px;border:1.5px solid var(--line);border-radius:8px;background:#fff;font-weight:800;font-size:13px;color:var(--ink)}
+.weekday.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.weekchange{margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+.linkish{margin-top:8px;border:none;background:none;color:var(--blue);font-weight:800;padding:8px 0;min-height:44px}
+.otherdates{margin-top:10px}
+.otherdates summary{min-height:44px;font-weight:800;cursor:pointer}
 @media(max-width:520px){.posrow{flex-direction:column}.go{padding:11px 18px}.edgrid{grid-template-columns:1fr}}
 @media(min-width:1100px){
   body{max-width:none;padding:18px 20px 48px}

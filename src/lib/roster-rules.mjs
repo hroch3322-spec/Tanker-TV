@@ -1,6 +1,6 @@
 const KINDS = ["lat", "vlat", "scooper", "lead", "aa"];
 const GACCS = new Set(["AKCC", "NWCC", "NOCC", "SOCC", "NRCC", "GBCC", "SWCC", "RMCC", "EACC", "SACC"]);
-const TAIL_FIELDS = ["id", "r", "h", "sil", "t", "o", "g", "v", "k", "nia", "aktp", "mf", "role", "spd", "su", "delay", "mp", "do", "staff7", "leadMatch"];
+const TAIL_FIELDS = ["id", "r", "h", "sil", "t", "o", "g", "v", "k", "nia", "aktp", "mf", "role", "spd", "su", "delay", "mp", "do", "wk", "wkAdd", "wkSkip", "staff7", "leadMatch"];
 const BASE_FIELDS = ["n", "c", "g", "la", "lo", "el", "v", "l", "m", "p", "pk", "ls", "oc", "hl", "fl", "hr", "rt", "rf", "d", "hz", "bf", "mp"];
 const TEXT_MAX = 500;
 
@@ -130,7 +130,64 @@ export function cleanTail(raw) {
     if (tail.do.length > 400) return { error: "At most 400 days off." };
     tail.do = tail.do.map((day) => String(day));
   }
+  const week = cleanWeekOff(tail);
+  if (week.error) return week;
   return { tail };
+}
+
+function realDate(value) {
+  const text = String(value || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
+  const when = new Date(text + "T00:00:00Z");
+  return !Number.isNaN(when.getTime()) && when.toISOString().slice(0, 10) === text;
+}
+
+function cleanDateList(value, label) {
+  if (value == null) return null;
+  if (!Array.isArray(value)) return { error: label + " must be a list." };
+  if (value.length > 400) return { error: "At most 400 days off." };
+  const days = value.map((day) => String(day));
+  if (days.some((day) => !realDate(day))) return { error: label + " needs real dates." };
+  for (let i = 1; i < days.length; i++) if (days[i] < days[i - 1]) return { error: label + " dates must be in order." };
+  return days;
+}
+
+function cleanWeekOff(tail) {
+  if (tail.wk != null) {
+    if (!Array.isArray(tail.wk)) return { error: "Weekday days off must be a list." };
+    if (tail.wk.length > 10) return { error: "At most 10 weekday rows." };
+    const rows = [];
+    let lastFrom = "";
+    for (const row of tail.wk) {
+      if (!row || typeof row !== "object" || Array.isArray(row)) return { error: "Each weekday row needs days." };
+      if (!Array.isArray(row.days)) return { error: "Each weekday row needs days." };
+      const days = [];
+      for (const day of row.days) {
+        if (!Number.isInteger(day) || day < 0 || day > 6) return { error: "Weekdays must be whole numbers from 0 to 6." };
+        if (!days.includes(day)) days.push(day);
+      }
+      days.sort((a, b) => a - b);
+      const next = { days };
+      if (row.from != null && row.from !== "") {
+        if (!realDate(row.from)) return { error: "A weekday change needs a real date." };
+        if (lastFrom && row.from <= lastFrom) return { error: "Weekday change dates must be in order." };
+        next.from = String(row.from);
+        lastFrom = next.from;
+      } else if (rows.length) return { error: "Only the first weekday row can omit its start date." };
+      rows.push(next);
+    }
+    tail.wk = rows;
+    delete tail.do;
+  }
+  const add = cleanDateList(tail.wkAdd, "Added days off");
+  if (add && add.error) return add;
+  if (add) tail.wkAdd = add;
+  else delete tail.wkAdd;
+  const skip = cleanDateList(tail.wkSkip, "Skipped days off");
+  if (skip && skip.error) return skip;
+  if (skip) tail.wkSkip = skip;
+  else delete tail.wkSkip;
+  return {};
 }
 
 export function cleanBase(raw) {

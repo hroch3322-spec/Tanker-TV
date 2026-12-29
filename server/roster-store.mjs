@@ -206,6 +206,9 @@ export function createRosterStore(opts) {
     delay: "delay",
     mp: "MAP dates",
     do: "days off",
+    wk: "days off",
+    wkAdd: "added days off",
+    wkSkip: "skipped days off",
     staff7: "7 day staffing",
     leadMatch: "Lead/ASM matching",
     sil: "silhouette",
@@ -249,6 +252,15 @@ export function createRosterStore(opts) {
       const left = before?.[key];
       const right = after?.[key];
       if (sameWhenOff(key, left, right)) continue;
+      if (key === "wk") {
+        const words = (rows) => {
+          const days = Array.isArray(rows) && rows[0] && Array.isArray(rows[0].days) ? rows[0].days : [];
+          const names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+          return days.map((day) => names[day] || String(day)).join(", ") || "none";
+        };
+        if (JSON.stringify(left ?? null) !== JSON.stringify(right ?? null)) fields.push(`days off · ${words(left)} to ${words(right)}`);
+        continue;
+      }
       if (key === "do") {
         const oldDays = Array.isArray(left) ? left : [];
         const newDays = Array.isArray(right) ? right : [];
