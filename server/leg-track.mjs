@@ -1,13 +1,13 @@
-import { buildDayItems } from "./legs.mjs";
+import { buildDayItems, groundFlags } from "./legs.mjs";
 import { fillAltitudes, heightAboveGround, round50 } from "./heights.mjs";
 import { groundElevations } from "./elevation.mjs";
 
-function onGround(point) {
-  return point.alt_baro === "ground";
-}
-
 function hasSpeed(point, settings) {
   return typeof point.gs === "number" && point.gs >= settings.moveSpeedKt;
+}
+
+function groundMask(points, settings) {
+  return groundFlags(points, settings);
 }
 
 function denverDay(ms) {
@@ -23,43 +23,57 @@ function windowPoints(recorder, hex, day) {
   return points.filter((point) => point && Number.isFinite(point.t)).sort((a, b) => a.t - b.t);
 }
 
-function taxiBefore(points, startT, settings) {
+function taxiBefore(points, flags, startT, settings) {
   const startIdx = points.findIndex((point) => point.t === startT);
   if (startIdx <= 0) return [];
-  const out = [];
-  for (let k = startIdx - 1; k >= 0 && onGround(points[k]); k--) {
+  const idx = [];
+  for (let k = startIdx - 1; k >= 0 && flags[k]; k--) {
     if (points[k + 1].t - points[k].t >= settings.taxiSitMs) break;
-    if (hasSpeed(points[k], settings)) out.push(points[k]);
+    idx.push(k);
   }
-  return out.reverse();
+  idx.reverse();
+  const firstSpeed = idx.findIndex((k) => hasSpeed(points[k], settings));
+  if (firstSpeed < 0) return [];
+  return idx.slice(firstSpeed).map((k) => points[k]);
 }
 
-function taxiAfter(points, endT, settings) {
+function taxiAfter(points, flags, endT, settings) {
   const endIdx = points.findIndex((point) => point.t === endT);
   if (endIdx < 0) return [];
-  const out = [];
-  for (let k = endIdx + 1; k < points.length && onGround(points[k]); k++) {
+  const idx = [];
+  for (let k = endIdx + 1; k < points.length && flags[k]; k++) {
     if (points[k].t - points[k - 1].t >= settings.taxiSitMs) break;
-    if (hasSpeed(points[k], settings)) out.push(points[k]);
+    idx.push(k);
   }
-  return out;
+  let lastSpeed = -1;
+  for (let i = 0; i < idx.length; i++) if (hasSpeed(points[idx[i]], settings)) lastSpeed = i;
+  if (lastSpeed < 0) return [];
+  return idx.slice(0, lastSpeed + 1).map((k) => points[k]);
 }
 
 function sliceItem(points, item, settings) {
+  const flags = groundMask(points, settings);
   if (item.kind === "leg") {
     const core = points.filter((point) => point.t >= item.start && point.t <= item.end);
-    return [...taxiBefore(points, item.start, settings), ...core, ...taxiAfter(points, item.end, settings)];
+    return { points: [...taxiBefore(points, flags, item.start, settings), ...core, ...taxiAfter(points, flags, item.end, settings)], flags, allGround: false };
   }
   const start = item.start || item.t;
   const end = item.end || item.t;
-  return points.filter((point) => point.t >= start && point.t <= end);
+  return { points: points.filter((point) => point.t >= start && point.t <= end), flags, allGround: true };
 }
 
-async function decorate(dataDir, hex, key, points, settings) {
+function pointIsGround(points, flags, point, allGround) {
+  if (allGround) return true;
+  const index = points.findIndex((row) => row.t === point.t && row.lat === point.lat && row.lon === point.lon);
+  return index >= 0 ? flags[index] : point.alt_baro === "ground";
+}
+
+async function decorate(dataDir, hex, key, sliced, windowPoints, settings) {
+  const points = sliced.points;
   const alts = fillAltitudes(points);
   const elev = await groundElevations(dataDir, hex, key, points, true);
   const out = points.map((point, index) => {
-    const ground = onGround(point);
+    const ground = sliced.groundByPoint ? sliced.groundByPoint[index] : pointIsGround(windowPoints, sliced.flags, point, sliced.allGround);
     const alt = ground ? null : alts[index];
     const groundFt = elev.feet[index];
     const height = heightAboveGround(alt, groundFt, ground);
@@ -93,9 +107,15 @@ export async function legTrack(opts) {
   if (today) {
     const todays = items.filter((item) => item.day === day && (item.kind === "leg" || item.kind === "ground"));
     if (!todays.length) return { status: 404, body: { ok: false, error: "Nothing recorded today." } };
-    const chunks = [];
-    for (const item of todays) chunks.push(...sliceItem(points, item, settings));
-    const decorated = await decorate(dataDir, hex, "today-" + day, chunks, settings);
+    const chunks = { points: [], flags: groundMask(points, settings), allGround: false, groundByPoint: [] };
+    for (const item of todays) {
+      const sliced = sliceItem(points, item, settings);
+      for (const point of sliced.points) {
+        chunks.points.push(point);
+        chunks.groundByPoint.push(pointIsGround(points, sliced.flags, point, sliced.allGround));
+      }
+    }
+    const decorated = await decorate(dataDir, hex, "today-" + day, chunks, points, settings);
     return {
       status: 200,
       body: {
@@ -113,8 +133,8 @@ export async function legTrack(opts) {
   if (!item) return { status: 404, body: { ok: false, error: "No such leg or ground move." } };
   if (item.kind !== "leg" && item.kind !== "ground") return { status: 400, body: { ok: false, error: "That item has no track." } };
   const trackPoints = sliceItem(points, item, settings);
-  if (!trackPoints.length) return { status: 404, body: { ok: false, error: "No such leg or ground move." } };
-  const decorated = await decorate(dataDir, hex, String(item.start || item.t), trackPoints, settings);
+  if (!trackPoints.points.length) return { status: 404, body: { ok: false, error: "No such leg or ground move." } };
+  const decorated = await decorate(dataDir, hex, String(item.start || item.t), trackPoints, points, settings);
   return {
     status: 200,
     body: {

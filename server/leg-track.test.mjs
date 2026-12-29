@@ -117,6 +117,67 @@ describe("leg track api", () => {
     expect(track.points.filter((point) => point.ground).every((point) => point.heightFt == null)).toBe(true);
   }, 20000);
 
+  it("marks slow field points and every ground-move point as on the ground, and keeps a taxi hold", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-track-"));
+    const day = pacificDay(Date.now() - 2 * 86400000);
+    const t = Date.now() - 2 * 86400000;
+    mkdirSync(join(dataDir, "points", HEX), { recursive: true });
+    const line = (at, lat, lon, alt, geom, gs) => `${at},${lat},${lon},${alt},${geom},${gs},90,,,,10,10,`;
+    writeFileSync(
+      join(dataDir, "points", HEX, day + ".pts"),
+      [
+        line(t, 38.8133, -104.7117, 6200, 6280, 5),
+        line(t + 60000, 38.8135, -104.7117, 6200, 6280, 6),
+        line(t + 120000, 38.8137, -104.7117, 6200, 6280, 6),
+        line(t + 180000, 38.8137, -104.7117, 6200, 6280, 0),
+        line(t + 360000, 38.8137, -104.7117, 6200, 6280, 0),
+      ].join("\n") + "\n",
+    );
+    const fake = await fakeElevation((_body, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ samples: [{ locationId: 0, value: 1800 }] }));
+    });
+    const port = await boot(dataDir, fake.url);
+    const cookie = await signIn(port);
+    const legs = await fetch(`http://127.0.0.1:${port}/api/legs?hex=${HEX}&days=3&start=${day}`, { headers: { Cookie: cookie } }).then((r) => r.json());
+    const items = legs.days.flatMap((row) => row.items);
+    const move = items.find((item) => item.kind === "ground");
+    expect(move).toBeTruthy();
+    const moveTrack = await fetch(`http://127.0.0.1:${port}/api/leg-track?hex=${HEX}&start=${move.start}`, { headers: { Cookie: cookie } }).then((r) => r.json());
+    expect(moveTrack.points.length).toBeGreaterThan(0);
+    expect(moveTrack.points.every((point) => point.ground)).toBe(true);
+  }, 20000);
+
+  it("keeps a stopped point in the middle of a taxi", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-track-"));
+    const day = pacificDay(Date.now() - 2 * 86400000);
+    const t = Date.now() - 2 * 86400000;
+    mkdirSync(join(dataDir, "points", HEX), { recursive: true });
+    const line = (at, lat, lon, alt, geom, gs) => `${at},${lat},${lon},${alt},${geom},${gs},90,,,,10,10,`;
+    const hold = t + 40000;
+    writeFileSync(
+      join(dataDir, "points", HEX, day + ".pts"),
+      [
+        line(t, 38.8133, -104.7117, "ground", "", 0),
+        line(t + 20000, 38.814, -104.7117, "ground", "", 12),
+        line(hold, 38.8142, -104.7117, "ground", "", 0),
+        line(t + 100000, 38.8144, -104.7117, "ground", "", 10),
+        line(t + 120000, 38.8133, -104.7117, 7000, 7100, 140),
+        line(t + 10 * 60000, 35.04, -106.61, "ground", "", 0),
+      ].join("\n") + "\n",
+    );
+    const fake = await fakeElevation((_body, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ samples: [{ locationId: 0, value: 1800 }] }));
+    });
+    const port = await boot(dataDir, fake.url);
+    const cookie = await signIn(port);
+    const legs = await fetch(`http://127.0.0.1:${port}/api/legs?hex=${HEX}&days=3&start=${day}`, { headers: { Cookie: cookie } }).then((r) => r.json());
+    const leg = legs.days.flatMap((row) => row.items).find((item) => item.kind === "leg");
+    const track = await fetch(`http://127.0.0.1:${port}/api/leg-track?hex=${HEX}&start=${leg.start}`, { headers: { Cookie: cookie } }).then((r) => r.json());
+    expect(track.points.some((point) => point.t === hold && point.ground)).toBe(true);
+  }, 20000);
+
   it("looks up elevation once, shares work, and rebuilds a damaged file", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "atv-track-"));
     const day = pacificDay(Date.now() - 2 * 86400000);

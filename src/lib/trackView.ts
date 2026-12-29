@@ -23,6 +23,18 @@ export function segmentStyle(a: TrackPoint, b: TrackPoint) {
   return { color: trackColor(a), dashed: false, weight: 4 };
 }
 
+export function joinTrackLines(points: TrackPoint[]) {
+  const lines: { style: ReturnType<typeof segmentStyle>; points: TrackPoint[] }[] = [];
+  for (let i = 1; i < points.length; i++) {
+    const style = segmentStyle(points[i - 1], points[i]);
+    const last = lines[lines.length - 1];
+    const same = last && last.style.color === style.color && last.style.dashed === style.dashed && last.style.weight === style.weight;
+    if (same) last.points.push(points[i]);
+    else lines.push({ style, points: [points[i - 1], points[i]] });
+  }
+  return lines;
+}
+
 export function createTrackSession() {
   let seq = 0;
   let picked: string | null = null;
@@ -46,6 +58,9 @@ export function createTrackSession() {
     },
     refreshKeeps() {
       return { picked, marker, zoomed };
+    },
+    refresh() {
+      return seq;
     },
     setMarker(index: number) {
       marker = index;

@@ -88,7 +88,7 @@ import { selfTest } from "./lib/selftest";
 import { fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
 import { daySummary as historyDaySummary, histItemLine } from "./lib/historyView";
-import { createTrackSession, segmentStyle, type TrackPoint } from "./lib/trackView";
+import { createTrackSession, joinTrackLines, segmentStyle, type TrackPoint } from "./lib/trackView";
 import { HOUSE_CLOSED, HOUSE_OPEN, baseHouseColor, daysOffFromWeekdays, daysOffLabel, isDayOff, mapClosedNote, mapDatesLabel, onMap, tankerMapNote, weekdaysIn } from "./lib/mapdates";
 import { cleanDaysOff, daysOffOutsideMap, daysOffToSave, likelyOldDaysOffDamage, patternDaysOff, sameDaysOff } from "./lib/daysOff";
 import { cruiseTas, typicalCruiseKt } from "./lib/cruise";
@@ -853,6 +853,7 @@ let trackMarker: L.CircleMarker | null = null;
 let trackPoints: TrackPoint[] = [];
 let trackMeta: Record<string, unknown> | null = null;
 let trackTimer: ReturnType<typeof setInterval> | null = null;
+let trackOwner: { hex: string; id: string; title: string } | null = null;
 
 type BoundKind = "gacc" | "dispatch";
 const BOUND_STYLE: Record<BoundKind, L.PathOptions> = {
@@ -1557,7 +1558,8 @@ function drawMap(_finderResults: RankedBase[] | null) {
         selHex = selHex === st.fl.h ? null : st.fl.h;
         selBase = null;
         render();
-        if (st.fl.h) void showTodayTrack(st.fl.h, st.fl.id);
+        if (!selHex) clearTrack();
+        else if (st.fl.h) void showTodayTrack(st.fl.h, st.fl.id);
       });
     }
   }
@@ -3561,10 +3563,32 @@ async function showHistory(hex: string, id = "") {
   await loadHistoryDays(today, 7);
 }
 
+function fitMapToTrack() {
+  map?.invalidateSize();
+}
+
+function setTrackStatus(text: string, retry = false) {
+  const status = document.getElementById("trackStatus");
+  if (!status) return;
+  status.hidden = !text;
+  status.replaceChildren();
+  if (!text) return;
+  status.append(text);
+  if (retry) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = "trackRetry";
+    btn.textContent = "Try again";
+    btn.onclick = () => retryTrack();
+    status.append(" ", btn);
+  }
+}
+
 function clearTrack() {
   trackSession.clear();
   trackPoints = [];
   trackMeta = null;
+  trackOwner = null;
   trackMarker = null;
   if (trackTimer) clearInterval(trackTimer);
   trackTimer = null;
@@ -3579,30 +3603,35 @@ function clearTrack() {
     chart.hidden = true;
     chart.replaceChildren();
   }
+  setTrackStatus("");
+  fitMapToTrack();
 }
 
 function drawTrack(points: TrackPoint[], fit: boolean) {
   if (!map || !gHist) return;
   gHist.clearLayers();
   const bounds: L.LatLngExpression[] = [];
-  for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1];
-    const b = points[i];
-    const style = segmentStyle(a, b);
-    const line: L.LatLngExpression[] = [
-      [a.lat, a.lon],
-      [b.lat, b.lon],
-    ];
-    bounds.push(line[0], line[1]);
-    if (!style.dashed) L.polyline(line, { color: "#ffffff", weight: style.weight + 3, opacity: 0.9 }).addTo(gHist);
-    L.polyline(line, { color: style.color, weight: style.weight, dashArray: style.dashed ? "4 6" : undefined }).addTo(gHist);
+  const lines = joinTrackLines(points);
+  for (const line of lines) {
+    const latlngs = line.points.map((point) => [point.lat, point.lon] as L.LatLngExpression);
+    for (const point of latlngs) bounds.push(point);
+    if (!line.style.dashed) L.polyline(latlngs, { color: "#ffffff", weight: line.style.weight + 3, opacity: 0.9 }).addTo(gHist);
+  }
+  for (const line of lines) {
+    const latlngs = line.points.map((point) => [point.lat, point.lon] as L.LatLngExpression);
+    L.polyline(latlngs, { color: line.style.color, weight: line.style.weight, dashArray: line.style.dashed ? "4 6" : undefined }).addTo(gHist);
   }
   if (points.length) {
     const start = points[0];
     const end = points[points.length - 1];
-    L.marker([start.lat, start.lon], { icon: L.divIcon({ className: "tracklab", html: esc(String(trackMeta?.startLabel || "Start")) }) }).addTo(gHist);
-    L.marker([end.lat, end.lon], { icon: L.divIcon({ className: "tracklab", html: esc(String(trackMeta?.endLabel || "End")) }) }).addTo(gHist);
-    trackMarker = L.circleMarker([start.lat, start.lon], { radius: 5, color: "#111", fillColor: "#fff", fillOpacity: 1 }).addTo(gHist);
+    const startLabel = String(trackMeta?.startLabel || "Start");
+    const endLabel = String(trackMeta?.endLabel || "End");
+    const samePlace = startLabel === endLabel && startLabel !== "Start" && startLabel !== "Signal lost";
+    L.marker([start.lat, start.lon], { icon: L.divIcon({ className: "tracklab", html: esc(samePlace ? startLabel : "Start " + startLabel) }) }).addTo(gHist);
+    if (!samePlace) L.marker([end.lat, end.lon], { icon: L.divIcon({ className: "tracklab", html: esc("End " + endLabel) }) }).addTo(gHist);
+    const markerIndex = Math.max(0, Math.min(points.length - 1, trackSession.refreshKeeps().marker));
+    const markerPoint = points[markerIndex] || start;
+    trackMarker = L.circleMarker([markerPoint.lat, markerPoint.lon], { radius: 5, color: "#111", fillColor: "#fff", fillOpacity: 1 }).addTo(gHist);
   }
   if (fit && trackSession.shouldZoom() && bounds.length) {
     map.fitBounds(L.latLngBounds(bounds), { padding: [24, 24] });
@@ -3612,8 +3641,9 @@ function drawTrack(points: TrackPoint[], fit: boolean) {
   if (key) {
     key.hidden = false;
     key.innerHTML =
-      '<span style="--c:#000">On the ground</span><span style="--c:#E6007A">Under 500 ft</span><span style="--c:#E69F00">500 to 1,500 ft</span><span style="--c:#0072B2">Above 1,500 ft</span><span style="--c:#888">Height unknown</span><span style="--c:#888">Not seen</span>';
+      '<span style="--c:#000">On the ground</span><span style="--c:#E6007A">Under 500 ft</span><span style="--c:#E69F00">500 to 1,500 ft</span><span style="--c:#0072B2">Above 1,500 ft</span><span style="--c:#888">Height unknown</span><span class="dash" style="--c:#888">Not seen</span>';
   }
+  fitMapToTrack();
 }
 
 function showMarker(index: number) {
@@ -3639,22 +3669,35 @@ function drawChart(points: TrackPoint[]) {
     return;
   }
   chart.hidden = false;
-  const title = trackMeta.kind === "today" ? `${histState?.id || ""} · today` : `${histState?.id || ""} · ${trackMeta.startClock} to ${trackMeta.endClock} ${trackMeta.zoneShort} · ${trackMeta.from} to ${trackMeta.to}`;
+  const title = trackOwner?.title || trackMeta.title || "";
   const unavailable = trackMeta.heightsUnavailable ? `<div class="hint">Ground height unavailable right now <button type="button" id="trackRetry">Try again</button></div>` : "";
+  const keepMarker = trackSession.refreshKeeps().marker;
+  const focusChart = document.activeElement instanceof SVGElement && chart.contains(document.activeElement);
   chart.innerHTML = `<div class="bname">${esc(String(title))}</div><button type="button" id="trackClose">Close</button>${unavailable}<div id="trackReadout" class="hint"></div><svg viewBox="0 0 640 150" role="img" aria-label="Height above ground"></svg><div class="hint">Height above ground, approx.</div><div class="hint">Approximate. From ADS-B and USGS ground elevation. Trees, towers and buildings aren't included. Not for navigation.</div>`;
   chart.querySelector("#trackClose")?.addEventListener("click", () => clearTrack());
-  chart.querySelector("#trackRetry")?.addEventListener("click", () => {
-    const picked = trackSession.picked();
-    if (picked?.startsWith("today:")) void showTodayTrack(picked.slice(6), histState?.id || "");
-    else if (picked) void pickHistItem(picked.split(":")[0], Number(picked.split(":")[1]), true);
-  });
+  chart.querySelector("#trackRetry")?.addEventListener("click", () => retryTrack());
   const svg = chart.querySelector("svg");
   if (!svg || points.length < 2) return;
   const t0 = points[0].t;
   const t1 = points[points.length - 1].t || t0 + 1;
   const maxH = Math.max(1600, ...points.map((point) => point.heightFt || 0));
-  const x = (t: number) => 20 + ((t - t0) / (t1 - t0)) * 600;
-  const y = (h: number) => 130 - (h / maxH) * 110;
+  const x = (t: number) => 42 + ((t - t0) / (t1 - t0)) * 580;
+  const y = (h: number) => 122 - (h / maxH) * 100;
+  const label = (text: string, lx: number, ly: number, anchor: string) => {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", "text");
+    node.setAttribute("x", String(lx));
+    node.setAttribute("y", String(ly));
+    node.setAttribute("text-anchor", anchor);
+    node.setAttribute("font-size", "10");
+    node.setAttribute("fill", "#68737D");
+    node.textContent = text;
+    svg.appendChild(node);
+  };
+  for (const mark of [0, 500, 1500, maxH]) label(String(Math.round(mark)), 38, y(mark) + 3, "end");
+  const zone = String(trackMeta.zone || "America/Denver");
+  const clock = (ms: number) => new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(new Date(ms));
+  label(clock(t0), 42, 146, "start");
+  label(clock(t1), 622, 146, "end");
   for (const mark of [500, 1500]) {
     const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
     line.setAttribute("x1", "20");
@@ -3702,7 +3745,36 @@ function drawChart(points: TrackPoint[]) {
     const next = Math.max(0, Math.min(points.length - 1, trackSession.refreshKeeps().marker + (event.key === "ArrowRight" ? 1 : -1)));
     showMarker(next);
   });
-  showMarker(0);
+  const markerTime = points[keepMarker]?.t;
+  const nextIndex = markerTime == null ? 0 : Math.max(0, points.findIndex((point) => point.t === markerTime));
+  showMarker(nextIndex < 0 ? 0 : nextIndex);
+  if (focusChart) svg.focus();
+  fitMapToTrack();
+}
+
+async function readTrack(url: string) {
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), 20000);
+  try {
+    const r = await apiFetch(url, { cache: "no-store", signal: ctrl.signal });
+    const text = await r.text();
+    let body: Record<string, unknown> | null = null;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = null;
+    }
+    return { status: r.status, body };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+function retryTrack() {
+  const picked = trackSession.picked();
+  if (!trackOwner || !picked) return;
+  if (picked.startsWith("today:")) void showTodayTrack(trackOwner.hex, trackOwner.id, true);
+  else void pickHistItem(picked.split(":")[0], Number(picked.split(":")[1]), true);
 }
 
 async function pickHistItem(kind: string, start: number, again = false) {
@@ -3713,36 +3785,78 @@ async function pickHistItem(kind: string, start: number, again = false) {
     paintHistory();
     return;
   }
-  const id = trackSession.begin(key);
-  const r = await apiFetch(`/api/leg-track?hex=${histState.hex}&start=${start}`, { cache: "no-store" });
-  const body = await r.json();
-  if (!trackSession.accept(id) || !body?.ok) return;
+  const markerTime = again ? trackPoints[trackSession.refreshKeeps().marker]?.t : null;
+  if (!again) {
+    clearTrack();
+    trackSession.begin(key);
+    trackOwner = { hex: histState.hex, id: histState.id, title: `${histState.id}` };
+    paintHistory();
+    setTrackStatus("Loading track...");
+  }
+  const id = trackSession.refresh();
+  let result: { status: number; body: Record<string, unknown> | null };
+  try {
+    result = await readTrack(`/api/leg-track?hex=${trackOwner?.hex || histState.hex}&start=${start}`);
+  } catch {
+    if (trackSession.accept(id)) setTrackStatus("Track unavailable right now", true);
+    return;
+  }
+  if (!trackSession.accept(id)) return;
+  const body = result.body;
+  if (!body || body.ok !== true || !Array.isArray(body.points)) {
+    setTrackStatus("Track unavailable right now", true);
+    return;
+  }
+  setTrackStatus("");
   trackMeta = body;
-  trackPoints = body.points || [];
-  drawTrack(trackPoints, true);
+  trackPoints = body.points as TrackPoint[];
+  if (trackOwner) {
+    trackOwner.title = body.kind === "leg"
+      ? `${trackOwner.id} · ${body.startClock} to ${body.endClock} ${body.zoneShort} · ${body.from} to ${body.to}`
+      : `${trackOwner.id} · ground move`;
+  }
+  if (markerTime != null) {
+    const index = trackPoints.findIndex((point) => point.t === markerTime);
+    if (index >= 0) trackSession.setMarker(index);
+  }
+  drawTrack(trackPoints, !again);
   drawChart(trackPoints);
   paintHistory();
-  if (window.innerWidth < 700) document.getElementById("mapCard")?.scrollIntoView({ behavior: "smooth", block: "start" });
-  if (body.open) {
+  if (!again && window.innerWidth < 700) document.getElementById("mapCard")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (body.open || again) {
     if (trackTimer) clearInterval(trackTimer);
     trackTimer = setInterval(() => void pickHistItem(kind, start, true), 30000);
   }
 }
 
-async function showTodayTrack(hex: string, idLabel: string) {
-  const id = trackSession.begin("today:" + hex);
+async function showTodayTrack(hex: string, idLabel: string, again = false) {
+  if (!again) {
+    clearTrack();
+    trackSession.begin("today:" + hex);
+    trackOwner = { hex, id: idLabel, title: `${idLabel} · today` };
+    setTrackStatus("Loading track...");
+  }
+  const id = trackSession.refresh();
   try {
-    const r = await apiFetch(`/api/leg-track?hex=${hex}&today=1`, { cache: "no-store" });
-    if (r.status === 404) return;
-    const body = await r.json();
-    if (!trackSession.accept(id) || !body?.ok) return;
-    trackMeta = { ...body, kind: "today", startLabel: "Start", endLabel: "End" };
-    trackPoints = body.points || [];
-    if (histState) histState.id = idLabel;
+    const result = await readTrack(`/api/leg-track?hex=${hex}&today=1`);
+    if (!trackSession.accept(id)) return;
+    if (result.status === 404) {
+      clearTrack();
+      return;
+    }
+    if (!result.body || result.body.ok !== true || !Array.isArray(result.body.points)) {
+      setTrackStatus("Track unavailable right now", true);
+      return;
+    }
+    setTrackStatus("");
+    trackMeta = { ...result.body, kind: "today", startLabel: "Start", endLabel: "End" };
+    trackPoints = result.body.points as TrackPoint[];
     drawTrack(trackPoints, false);
     drawChart(trackPoints);
+    if (trackTimer) clearInterval(trackTimer);
+    trackTimer = setInterval(() => void showTodayTrack(hex, idLabel, true), 30000);
   } catch {
-    // No track today is not an error on the card.
+    if (trackSession.accept(id)) setTrackStatus("Track unavailable right now", true);
   }
 }
 
