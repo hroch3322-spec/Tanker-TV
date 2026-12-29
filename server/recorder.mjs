@@ -1587,6 +1587,15 @@ export function createRecorder(opts) {
     health,
     readHistory,
     lastPointBefore,
+    lastPoints() {
+      const out = new Map();
+      for (const [hex, point] of mem.lastByHex) out.set(hex, point);
+      for (const [hex, point] of mem.lastObserved) {
+        const prev = out.get(hex);
+        if (!prev || point.t >= prev.t) out.set(hex, point);
+      }
+      return out;
+    },
     firstRecorded,
     activeAt,
     archiveOpens() {

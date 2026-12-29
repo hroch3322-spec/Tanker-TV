@@ -41,6 +41,11 @@ export type TacShip = {
   area: string | null;
   kind: TacKind;
   fleet: FleetKind;
+  /** Not seen in 30 days, or never recorded. Shown in the closed list. */
+  quiet?: boolean;
+  /** Place-local last seen stamp, when this ship is not live. */
+  seen?: string | null;
+  live?: boolean;
 };
 
 export type TacBaseRow = {
@@ -76,6 +81,8 @@ export type TacBuilt = {
   offRamp: TacShip[];
   /** Off-ramp ships with no region. */
   unassigned: TacShip[];
+  /** Not seen in 30 days, or never recorded. */
+  quiet: TacShip[];
 };
 
 const KIND_RANK: Record<TacKind, number> = { fire: 0, air: 1, gndoff: 2, base: 3, nosig: 4 };
@@ -106,7 +113,8 @@ export function buildTacReport(scope: string, bases: TacBaseRow[], ships: TacShi
   const scopeCode = national ? NATIONAL : scope;
   const inBases = national ? bases : bases.filter((b) => b.gacc === scopeCode);
   const baseByCode = new Map(inBases.map((b) => [b.code, b]));
-  const inShips = ships.filter((s) => national || s.area === scopeCode);
+  const quiet = ships.filter((s) => s.quiet && (national || !s.area || s.area === scopeCode));
+  const inShips = ships.filter((s) => !s.quiet && (national || s.area === scopeCode));
 
   const at = new Map<string, TacShip[]>();
   const off: TacShip[] = [];
@@ -152,6 +160,7 @@ export function buildTacReport(scope: string, bases: TacBaseRow[], ships: TacShi
     groups,
     offRamp: off,
     unassigned,
+    quiet,
   };
 }
 
@@ -180,17 +189,31 @@ export function formatTacReport(report: TacBuilt, generatedAt = new Date(), adsb
     lines.push(`${g.name} — ${g.aircraft} aircraft`);
     for (const row of g.bases) {
       lines.push(sheetLine([row.base.name, row.base.code, row.base.map ?? "", statusWord(row.base.status, row.base.statusText), typeCountText(row.ships)]));
-      for (const s of row.ships) lines.push(sheetLine(["", s.id, s.duty]));
+      for (const s of row.ships) {
+        const cells = ["", s.id, s.duty];
+        if (s.seen) cells.push("last seen " + s.seen);
+        if (s.where.includes("landing not seen")) cells.push("landing not seen");
+        lines.push(sheetLine(cells));
+      }
     }
     if (g.loose.length) {
       lines.push("Not at a base");
-      for (const s of g.loose) lines.push(sheetLine(["", s.id, s.near ?? ""]));
+      for (const s of g.loose) {
+        if (s.seen && !s.where.includes("last seen")) lines.push(sheetLine(["", s.id, s.where, "last seen " + s.seen]));
+        else if (s.seen) lines.push(sheetLine(["", s.id, s.where]));
+        else lines.push(sheetLine(["", s.id, s.near ?? ""]));
+      }
     }
     lines.push("");
   }
   if (report.unassigned.length) {
     lines.push("Not in a region");
     for (const s of report.unassigned) lines.push(sheetLine(["", s.id, s.near ?? "", s.duty]));
+    lines.push("");
+  }
+  if (report.quiet.length) {
+    lines.push(`Not seen in 30 days or never recorded (${report.quiet.length})`);
+    for (const s of report.quiet) lines.push(sheetLine(["", s.id, s.where]));
     lines.push("");
   }
   lines.push("");

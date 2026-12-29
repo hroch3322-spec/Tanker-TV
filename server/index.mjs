@@ -36,6 +36,7 @@ import {
 } from "./airplanes-live.mjs";
 import { isSettingsRequest, listenHost, viteFsDeny } from "./settings-guard.mjs";
 import { createRecorder } from "./recorder.mjs";
+import { lastSeenRows } from "./last-seen.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
@@ -1403,6 +1404,16 @@ async function handleApi(req, res) {
     json(res, 200, body);
     return true;
   }
+  if (path === "/api/last-seen") {
+    if (!appSignedIn(req)) {
+      json(res, 401, { ok: false, error: "Sign in required" });
+      return true;
+    }
+    const snap = rosterStore.snapshot();
+    const rows = lastSeenRows(snap.fleet, snap.bases, recorder.lastPoints(), loadRecorderSettings(), nowMs());
+    json(res, 200, { ok: true, rows });
+    return true;
+  }
   if (path === "/api/legs") {
     if (!appSignedIn(req)) {
       json(res, 401, { ok: false, error: "Sign in required" });
@@ -1563,6 +1574,7 @@ async function start() {
 
   prepareTerrain(dataDir());
   applyRosterRuntime(false);
+  recorder.openStorage();
   const host = listenHost(PROD);
   server.listen(PORT, host, () => {
     console.log(`ATV listening on ${host}:${PORT} (${PROD ? "prod" : "dev"})`);
