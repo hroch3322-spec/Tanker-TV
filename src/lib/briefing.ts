@@ -6,7 +6,7 @@ import { mapClosedNote, mapDatesLabel, mapStatus } from "./mapdates";
 import { tzFor } from "./tz";
 import { isGacc } from "./tac";
 
-export type ShareMode = "finder" | "fleet" | "tac" | "editor";
+export type ShareMode = "finder" | "fleet" | "tac" | "editor" | "morning";
 
 export function rankingBriefing(opts: {
   fire: [number, number];
@@ -126,7 +126,7 @@ export function parseShareQuery(search: string): {
   const hasFleetFilter = q.has("ff") || q.has("ids");
   const ids = parseIds(q.get("ids"));
   const rawMode = q.get("mode");
-  const mode: ShareMode = rawMode === "fleet" || rawMode === "tac" || rawMode === "editor" ? rawMode : "finder";
+  const mode: ShareMode = rawMode === "fleet" || rawMode === "tac" || rawMode === "editor" || rawMode === "morning" ? rawMode : "finder";
   const rawGacc = (q.get("gacc") || "").toUpperCase();
   return {
     mode,

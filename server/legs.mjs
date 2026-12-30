@@ -6,16 +6,28 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tzFor as sharedTz } from "../src/lib/tz-shared.mjs";
 import { baseTakes, farPlace, inHawaii, isFar, NEAR_NM } from "../src/lib/place-rules.mjs";
+import { callSignOnDay } from "../src/lib/crews.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let BASES = JSON.parse(readFileSync(join(ROOT, "src/data/bases.json"), "utf8"));
 
 let FLEET = new Map();
+let ASSIGNS = [];
 export function setLegBases(bases) {
   if (Array.isArray(bases)) BASES = bases;
 }
 export function setLegFleet(fleet) {
   if (Array.isArray(fleet)) FLEET = new Map(fleet.filter((f) => f.h).map((f) => [String(f.h).toLowerCase(), f]));
+}
+export function setLegAssigns(assigns) {
+  ASSIGNS = Array.isArray(assigns) ? assigns : [];
+}
+function shipOnDay(hex, when) {
+  const ship = FLEET.get(String(hex || "").toLowerCase()) || null;
+  if (!ship) return null;
+  const day = when ? new Date(when).toISOString().slice(0, 10) : "";
+  const cs = day ? callSignOnDay(ASSIGNS, hex, day, ship.id) : ship.id;
+  return cs && cs !== ship.id ? { ...ship, id: cs } : ship;
 }
 const AIRPORTS = JSON.parse(readFileSync(join(ROOT, "src/data/airports.json"), "utf8"));
 
@@ -208,7 +220,7 @@ function stillFor(points, i, ms, settings) {
 
 export function buildDayItems(points, settings, hex, onLeg) {
   const pts = points.filter((p) => p && Number.isFinite(p.t) && p.lat != null && p.lon != null).slice().sort((a, b) => a.t - b.t || a.lat - b.lat);
-  const ship = FLEET.get(String(hex || pts[0]?.hex || "").toLowerCase()) || null;
+  const ship = shipOnDay(hex || pts[0]?.hex, pts[0]?.t) || null;
   const reloadBases = BASES.filter((b) => baseTakes(b, ship));
   const ground = groundFlags(pts, settings);
   const legs = [];

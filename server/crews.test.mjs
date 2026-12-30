@@ -1,0 +1,114 @@
+import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import fleet from "../src/data/fleet.json" with { type: "json" };
+import bases from "../src/data/bases.json" with { type: "json" };
+import { createRosterStore } from "./roster-store.mjs";
+import { startTestServer } from "./test-server.mjs";
+import { appLogin, withCookie } from "./test-login.mjs";
+
+const ROOT = new URL("..", import.meta.url).pathname;
+
+describe("crew store", () => {
+  it("moves leads over and still has the same tails, MAP dates, and speeds after a restart", () => {
+    const dir = mkdtempSync(join(tmpdir(), "atv-crew-"));
+    const first = createRosterStore({ dataDir: dir, fleet, bases });
+    const snap = first.snapshot();
+    const lead = snap.fleet.find((row) => row.id === "L-12");
+    const bundled = fleet.find((row) => row.id === "L-12");
+    expect(lead.r).toBe(bundled.r);
+    expect(lead.h).toBe(bundled.h);
+    expect(lead.mp).toEqual(bundled.mp);
+    expect(lead.spd).toBe(bundled.spd);
+    const second = createRosterStore({ dataDir: dir, fleet, bases });
+    const again = second.snapshot().fleet.find((row) => row.id === "L-12");
+    expect(again.r).toBe(bundled.r);
+    expect(again.h).toBe(bundled.h);
+    expect(again.mp).toEqual(bundled.mp);
+  });
+
+  it("trades tails and remembers the call sign for each day", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "atv-crew-"));
+    const store = createRosterStore({ dataDir: dir, fleet, bases, nowMs: () => Date.parse("2026-09-20T18:00:00Z") });
+    const a = store.snapshot().fleet.find((row) => row.id === "L-12");
+    const b = store.snapshot().fleet.find((row) => row.id === "L-79");
+    const moved = await store.save({ kind: "fleet", key: "L-79", version: 0, name: "Z", moveTail: true, record: { ...b, r: a.r, h: a.h } });
+    expect(moved.status).toBe(200);
+    const back = await store.save({ kind: "fleet", key: "L-12", version: store.snapshot().versions.fleet["L-12"] || 0, name: "Z", record: { ...a, r: b.r, h: b.h } });
+    expect(back.status).toBe(200);
+    expect(store.callSignOn(a.h, "2026-09-19", "")).toBe("L-12");
+    expect(store.callSignOn(a.h, "2026-09-20", "")).toBe("L-79");
+  });
+
+  it("lets thirty different morning rows save in the same minute", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "atv-crew-"));
+    const store = createRosterStore({ dataDir: dir, fleet, bases });
+    const ids = store.snapshot().fleet.slice(0, 30).map((row) => row.id);
+    const results = await Promise.all(ids.map((id) => store.saveMorning({ key: id, version: 0, name: "Z", record: { status: "av" } })));
+    expect(results.every((row) => row.status === 200)).toBe(true);
+    const rows = store.morningRows({});
+    expect(ids.every((id) => rows.find((row) => row.id === id)?.saved?.status === "av")).toBe(true);
+  });
+
+  it("shows the first save before the second person replaces the same row", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "atv-crew-"));
+    const store = createRosterStore({ dataDir: dir, fleet, bases });
+    expect((await store.saveMorning({ key: "L-12", version: 0, name: "Z", record: { status: "do" } })).status).toBe(200);
+    const second = await store.saveMorning({ key: "L-12", version: 0, name: "Y", record: { status: "av" } });
+    expect(second.status).toBe(409);
+    expect(second.body.current.status).toBe("do");
+  });
+});
+
+describe("crew privacy", () => {
+  let child = null;
+  afterEach(async () => {
+    if (child && child.exitCode == null) {
+      child.kill("SIGTERM");
+      await new Promise((resolve) => child.once("exit", resolve));
+    }
+    child = null;
+  });
+
+  it("gives an unsigned request no crew data", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "atv-crew-"));
+    let port;
+    ({ child, port } = await startTestServer({
+      cwd: ROOT,
+      env: { ...process.env, ATV_PROD: "1", ATV_RECORDER: "0", ATV_APP_PASSWORD: "fake-app-pass-do-not-use", EDITOR_PASS: "fake-editor-pass-do-not-use", ATV_DATA_DIR: dir, ATV_TERRAIN_URL: "http://127.0.0.1:9/terrarium/12" },
+    }));
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      try {
+        if ((await fetch(`http://127.0.0.1:${port}/api/health`)).ok) break;
+      } catch {}
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    for (const path of ["/api/roster", "/api/crews", "/api/morning"]) {
+      const res = await fetch(`http://127.0.0.1:${port}${path}`);
+      expect(res.status).toBe(401);
+      const text = await res.text();
+      expect(text).not.toMatch(/"onboard"/);
+      expect(text).not.toMatch(/"aits"/);
+    }
+    const login = await appLogin(port);
+    const signed = await fetch(`http://127.0.0.1:${port}/api/crews`, { headers: withCookie(login.cookie) });
+    expect(signed.status).toBe(200);
+  });
+
+  it("keeps crew initials out of the built files", () => {
+    const dist = join(ROOT, "dist");
+    let files = [];
+    try {
+      files = readdirSync(dist, { recursive: true }).map(String);
+    } catch {
+      return;
+    }
+    for (const name of files) {
+      if (!/\.(js|css|html|map)$/.test(name)) continue;
+      const text = readFileSync(join(dist, name), "utf8");
+      expect(text.includes("tanker-tv-crew-import")).toBe(false);
+    }
+  });
+});

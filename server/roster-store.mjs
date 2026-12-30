@@ -1,6 +1,27 @@
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
-import { contractLogText, baseError, baseValueText, cleanBase, cleanName, cleanTail, daysOffLogText, importKind, jettisonFarError, kindWord, planImport, tailError } from "../src/lib/roster-rules.mjs";
+import { contractLogText, baseError, baseValueText, cleanBase, cleanName, cleanTail, daysOffLogText, hexForNNumber, importKind, jettisonFarError, kindWord, planImport, tailError } from "../src/lib/roster-rules.mjs";
+import {
+  ASSIGN_START,
+  applyOverlaySplit,
+  autoStatus,
+  callSignOnDay,
+  cleanOnboard,
+  cleanQuals,
+  crewOnDay,
+  currentAssign,
+  emptyQuals,
+  mapDaysFromEnd,
+  mapEndFromDays,
+  migrateSplit,
+  parseCrewImport,
+  planCrewImport,
+  resolveFleet,
+  shipKey,
+  splitsTail,
+  tailHolder,
+  todayRole,
+} from "../src/lib/crews.mjs";
 
 const refuse = (status, error, extra = {}) => ({ error: { status, body: { ok: false, error, ...extra } } });
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -48,7 +69,7 @@ export function createRosterStore(opts) {
   const dailyDir = join(root, "daily");
   const savingOffFile = join(root, "saving-off");
 
-  let overlay = { rev: 0, fleet: {}, bases: {} };
+  let overlay = { rev: 0, fleet: {}, bases: {}, ships: {}, crews: {}, assigns: [], onboard: {}, morning: {} };
   let log = [];
   let saving = true;
   let warning = "";
@@ -65,10 +86,67 @@ export function createRosterStore(opts) {
       if (!row || (row.record == null && !row.follow)) bases.delete(code);
       else if (!row.follow) bases.set(row.record.c || code, clone(row.record));
     }
-    const versions = { fleet: {}, bases: {} };
+    const versions = { fleet: {}, bases: {}, crews: {}, morning: {}, onboard: {} };
     for (const [id, row] of Object.entries(overlay.fleet)) versions.fleet[id] = row.v || 0;
     for (const [code, row] of Object.entries(overlay.bases)) versions.bases[code] = row.v || 0;
-    return { rev: overlay.rev, fleet: [...fleet.values()], bases: [...bases.values()], versions };
+    for (const [id, row] of Object.entries(overlay.crews || {})) versions.crews[id] = row.v || 0;
+    for (const [id, row] of Object.entries(overlay.morning || {})) versions.morning[id] = row.v || 0;
+    for (const [id, row] of Object.entries(overlay.onboard || {})) versions.onboard[id] = row.v || 0;
+    const rawFleet = [...fleet.values()];
+    const split = overlay.crewSplit
+      ? { ships: overlay.ships || {}, crews: overlay.crews || {}, assigns: overlay.assigns || [] }
+      : applyOverlaySplit(bundledFleet, rawFleet.filter((row) => splitsTail(row.k)));
+    const day = denverDay(nowMs());
+    const resolvedFleet = resolveFleet(rawFleet, split).map((row) => {
+      const hist = overlay.onboard && overlay.onboard[row.id] && overlay.onboard[row.id].history;
+      const current = crewOnDay(hist, day);
+      const morning = overlay.morning && overlay.morning[row.id] && overlay.morning[row.id].record;
+      const next = { ...row };
+      if (current && current.positions) next.onboard = current.positions;
+      if (current) next.crewEntered = current.enteredDay;
+      if (morning && morning.status) next.ms = morning.status;
+      if (next.k === "lead") {
+        const role = todayRole(next);
+        if (role === "asm" || role === "leadplane") next.role = role;
+        else if (next.role !== "hlco") delete next.role;
+      }
+      return next;
+    });
+    return {
+      rev: overlay.rev,
+      fleet: resolvedFleet,
+      bases: [...bases.values()],
+      versions,
+      assigns: clone(split.assigns || []),
+      ships: clone(split.ships || {}),
+    };
+  }
+
+  function rawFleetNow() {
+    const fleet = new Map(bundledFleet.map((row) => [row.id, clone(row)]));
+    for (const [id, row] of Object.entries(overlay.fleet)) {
+      if (!row || (row.record == null && !row.follow)) fleet.delete(id);
+      else if (!row.follow) fleet.set(row.record.id || id, clone(row.record));
+    }
+    return [...fleet.values()];
+  }
+
+  function ensureSplit(target) {
+    if (target.crewSplit && Array.isArray(target.assigns) && target.crews && target.ships) return;
+    const raw = [];
+    const fleet = new Map(bundledFleet.map((row) => [row.id, clone(row)]));
+    for (const [id, row] of Object.entries(target.fleet || {})) {
+      if (!row || (row.record == null && !row.follow)) fleet.delete(id);
+      else if (!row.follow) fleet.set(row.record.id || id, clone(row.record));
+    }
+    for (const row of fleet.values()) raw.push(row);
+    const split = applyOverlaySplit(bundledFleet, raw);
+    target.ships = split.ships;
+    target.crews = split.crews;
+    target.assigns = split.assigns;
+    target.onboard = target.onboard || {};
+    target.morning = target.morning || {};
+    target.crewSplit = true;
   }
 
   function persist(nextOverlay, nextLog) {
@@ -146,12 +224,26 @@ export function createRosterStore(opts) {
         warning = warning || "The change log was damaged and was set aside.";
       }
     }
-    if (!existsSync(currentFile)) return;
+    if (!existsSync(currentFile)) {
+      ensureSplit(overlay);
+      return;
+    }
     try {
       const saved = readJson(currentFile);
       if (!validOverlay(saved)) throw new Error("damaged");
-      overlay = { rev: saved.rev, fleet: saved.fleet, bases: saved.bases };
+      overlay = {
+        rev: saved.rev,
+        fleet: saved.fleet,
+        bases: saved.bases,
+        ships: saved.ships || {},
+        crews: saved.crews || {},
+        assigns: saved.assigns,
+        onboard: saved.onboard || {},
+        morning: saved.morning || {},
+        crewSplit: saved.crewSplit === true,
+      };
       if (Array.isArray(saved.log)) log = saved.log;
+      ensureSplit(overlay);
     } catch {
       const aside = currentFile + ".bad-" + nowMs();
       try {
@@ -169,7 +261,7 @@ export function createRosterStore(opts) {
         holdSavingOff("The saved roster was damaged, and the daily copy could not be saved. Saving is off.");
         }
       } else {
-        overlay = { rev: 0, fleet: {}, bases: {} };
+        overlay = { rev: 0, fleet: {}, bases: {}, ships: {}, crews: {}, assigns: [], onboard: {}, morning: {} };
         holdSavingOff("The saved roster was damaged and no good copy was found. Saving is off. The original roster is in use.");
       }
     }
@@ -182,8 +274,59 @@ export function createRosterStore(opts) {
   }
 
   function currentVersion(kind, key) {
+    if (kind === "morning") return overlay.morning?.[key]?.v || 0;
+    if (kind === "onboard") return overlay.onboard?.[key]?.v || 0;
+    if (kind === "crew") return overlay.crews?.[key]?.v || 0;
     const bag = kind === "base" ? overlay.bases : overlay.fleet;
     return bag[key]?.v || 0;
+  }
+
+  function applyCrewSave(nextOverlay, record, input, day) {
+    ensureSplit(nextOverlay);
+    const crew = nextOverlay.crews[record.id] || { cs: record.id, kind: record.k, q: emptyQuals() };
+    crew.kind = record.k;
+    for (const key of ["mp", "sc", "do", "wk", "wkAdd", "wkSkip", "staff7", "leadMatch", "hb", "src"]) {
+      if (record[key] != null) crew[key] = record[key];
+      else delete crew[key];
+    }
+    if (input.q) {
+      const cleaned = cleanQuals(input.q);
+      if (!cleaned.error) crew.q = cleaned.q;
+    } else if (record.q) crew.q = { ...emptyQuals(), ...record.q };
+    if (record.role === "hlco") crew.role = "hlco";
+    nextOverlay.crews[record.id] = crew;
+    const hex = String(record.h || "").trim().toLowerCase();
+    const reg = String(record.r || "").trim().toUpperCase();
+    const key = shipKey(record);
+    if (key) {
+      nextOverlay.ships[key] = {
+        h: hex,
+        r: reg,
+        t: record.t || "",
+        sil: record.sil || "",
+        o: record.o || "",
+        g: record.g || 0,
+        spd: record.spd,
+        su: record.su,
+        delay: record.delay,
+        k: record.k,
+      };
+    }
+    const when = input.day && /^\d{4}-\d{2}-\d{2}$/.test(input.day) ? input.day : day;
+    const open = currentAssign(nextOverlay.assigns, record.id);
+    const holder = hex ? tailHolder(nextOverlay.assigns, hex, record.id) : null;
+    if (holder) {
+      const other = currentAssign(nextOverlay.assigns, holder);
+      if (other) other.to = when;
+    }
+    if (!key) {
+      if (open) open.to = when;
+      return;
+    }
+    if (!open || open.h !== hex || open.r !== reg) {
+      if (open) open.to = when;
+      nextOverlay.assigns.push({ cs: record.id, h: hex, r: reg, from: when, to: null });
+    }
   }
 
   function recordOf(kind, key) {
@@ -327,18 +470,228 @@ export function createRosterStore(opts) {
     const after = resolved();
     return {
       status: 200,
-      body: { ok: true, rev: overlay.rev, fleet: after.fleet, bases: after.bases, versions: after.versions },
+      body: { ok: true, rev: overlay.rev, fleet: after.fleet, bases: after.bases, versions: after.versions, assigns: after.assigns },
       history: basesChangedForHistory(before.bases, after.bases),
       tracking: true,
     };
   }
 
   load();
+  ensureSplit(overlay);
 
   return {
     snapshot() {
       return { ...resolved(), warning, saving };
     },
+    callSignOn(hex, day, fallback) {
+      return callSignOnDay(overlay.assigns || [], hex, day, fallback);
+    },
+    saveOnboard(input) {
+      return enqueue(() => commit((nextOverlay, nextLog, before) => {
+        const named = cleanName(input.name);
+        if (named.error) return refuse(400, named.error);
+        const key = String(input.key || "").trim();
+        const live = before.fleet.find((row) => row.id === key);
+        if (!live) return refuse(404, "That aircraft is not on the roster.");
+        const version = Number(input.version || 0);
+        if (version !== currentVersion("onboard", key)) {
+          return refuse(409, "Someone else changed this crew first.", { conflict: true, current: nextOverlay.onboard[key] || null, version: currentVersion("onboard", key), key, kind: "onboard" });
+        }
+        const day = input.starts && /^\d{4}-\d{2}-\d{2}$/.test(input.starts) ? input.starts : denverDay(nowMs());
+        const cleaned = input.clear ? { positions: {} } : cleanOnboard(live.k === "vlat" ? "vlat" : live.k, input.positions || {});
+        if (cleaned.error) return refuse(400, cleaned.error);
+        const prev = nextOverlay.onboard[key] || { v: 0, history: [] };
+        const history = clone(prev.history || []);
+        const enteredDay = denverDay(nowMs());
+        history.push({ starts: day, entered: nowMs(), enteredDay, positions: cleaned.positions });
+        nextOverlay.rev += 1;
+        nextOverlay.onboard[key] = { v: nextOverlay.rev, history };
+        nextLog.push({
+          id: String(nextOverlay.rev), at: nowMs(), name: named.name, kind: "onboard", key, action: "save",
+          before: prev, after: nextOverlay.onboard[key], summary: `${key} · crew saved`, version: nextOverlay.rev,
+        });
+        return {};
+      }));
+    },
+    saveMorning(input) {
+      return enqueue(() => commit((nextOverlay, nextLog) => {
+        const named = cleanName(input.name);
+        if (named.error) return refuse(400, named.error);
+        const key = String(input.key || "").trim();
+        if (!key) return refuse(400, "Pick a row.");
+        const version = Number(input.version || 0);
+        const liveVersion = currentVersion("morning", key);
+        if (version !== liveVersion) {
+          return refuse(409, "Someone else saved this row first.", { conflict: true, current: overlay.morning[key]?.record || null, version: liveVersion, key, kind: "morning" });
+        }
+        const prev = nextOverlay.morning[key]?.record || null;
+        const record = { ...(prev || {}), ...(input.record || {}), key };
+        if (record.status && !["av", "a", "do", "tvl", "mech", "ana", "c", "ua", "nr"].includes(record.status)) return refuse(400, "Pick a status.");
+        if (record.until && !/^\d{4}-\d{2}-\d{2}$/.test(record.until)) return refuse(400, "Until needs a real date.");
+        if (record.aheadDay && !/^\d{4}-\d{2}-\d{2}$/.test(record.aheadDay)) return refuse(400, "The ahead date needs YYYY-MM-DD.");
+        record.confirmedAt = nowMs();
+        record.confirmedBy = named.name.slice(0, 1).toUpperCase();
+        record.confirmedDay = input.day && /^\d{4}-\d{2}-\d{2}$/.test(input.day) ? input.day : denverDay(nowMs());
+        record.carried = false;
+        nextOverlay.rev += 1;
+        nextOverlay.morning[key] = { v: nextOverlay.rev, record };
+        nextLog.push({
+          id: String(nextOverlay.rev), at: nowMs(), name: named.name, kind: "morning", key, action: "save",
+          before: prev, after: record, summary: `${key} · morning update`, version: nextOverlay.rev,
+        });
+        return {};
+      }));
+    },
+    startMap(input) {
+      return enqueue(() => commit((nextOverlay, nextLog, before) => {
+        const named = cleanName(input.name);
+        if (named.error) return refuse(400, named.error);
+        const key = String(input.key || "").trim();
+        const live = before.fleet.find((row) => row.id === key);
+        if (!live) return refuse(404, "That aircraft is not on the roster.");
+        const start = String(input.start || "");
+        let end = String(input.end || "");
+        if (input.days != null && input.days !== "") end = mapEndFromDays(start, Number(input.days));
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) return refuse(400, "Enter a start date and the number of days or an end date.");
+        if (end < start) return refuse(400, "The MAP ends before it starts.");
+        const windows = [...(live.mp || [])];
+        const nextRange = [start, end];
+        const overlap = windows.some((range) => range[0] <= end && start <= range[1]);
+        if (overlap && input.overlapOk !== true) return refuse(409, "This MAP overlaps one already saved.", { overlap: true });
+        windows.push(nextRange);
+        windows.sort((a, b) => a[0].localeCompare(b[0]));
+        const record = { ...live, mp: windows };
+        if (input.staff7) {
+          record.staff7 = true;
+          delete record.do;
+          delete record.wk;
+        } else if (Array.isArray(input.weekdays)) {
+          record.wk = [{ days: input.weekdays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6) }];
+          delete record.staff7;
+          delete record.do;
+        }
+        nextOverlay.rev += 1;
+        nextOverlay.fleet[key] = { v: nextOverlay.rev, record };
+        if (splitsTail(record.k)) applyCrewSave(nextOverlay, record, {}, start);
+        nextLog.push({
+          id: String(nextOverlay.rev), at: nowMs(), name: named.name, kind: "fleet", key, action: "save",
+          before: live, after: record, summary: `${key} · MAP ${start} to ${end} (${mapDaysFromEnd(start, end)} days)`, version: nextOverlay.rev,
+        });
+        return {};
+      }));
+    },
+    previewCrews(input) {
+      const parsed = parseCrewImport(typeof input.file === "string" ? input.file : JSON.stringify(input.file || input));
+      if (parsed.error) return { status: 400, body: { ok: false, error: parsed.error } };
+      const now = resolved();
+      const current = {};
+      for (const row of now.fleet) current[row.id] = row;
+      const plan = planCrewImport(parsed.file, current);
+      if (plan.error) return { status: 400, body: { ok: false, error: plan.error } };
+      return { status: 200, body: { ok: true, plan } };
+    },
+    importCrews(input) {
+      return enqueue(() => commit((nextOverlay, nextLog, before) => {
+        const named = cleanName(input.name);
+        if (named.error) return refuse(400, named.error);
+        const parsed = parseCrewImport(typeof input.file === "string" ? input.file : JSON.stringify(input.file || {}));
+        if (parsed.error) return refuse(400, parsed.error);
+        const current = {};
+        for (const row of before.fleet) current[row.id] = row;
+        const plan = planCrewImport(parsed.file, current);
+        if (plan.error) return refuse(400, plan.error);
+        const picks = Array.isArray(input.picks) ? input.picks : plan.added.concat(plan.changed).map((row) => row.index);
+        const asOf = parsed.file.asOf || denverDay(nowMs());
+        ensureSplit(nextOverlay);
+        const group = [];
+        for (const index of picks) {
+          const raw = parsed.file.crews[index];
+          const checked = plan.added.concat(plan.changed).find((row) => row.index === index);
+          if (!checked) continue;
+          const rec = checked.record;
+          let live = before.fleet.find((row) => row.id === rec.cs);
+          if (!live) {
+            live = { id: rec.cs, r: rec.tail || "", h: rec.hex || "", t: rec.kind === "lead" ? "Leadplane" : rec.kind === "aa" ? "Air Attack" : "", o: "", g: 0, v: rec.kind === "vlat", k: rec.kind === "maffs" ? "lat" : rec.kind };
+            nextOverlay.fleet[rec.cs] = { v: (nextOverlay.rev || 0) + 1, record: live };
+          }
+          if (splitsTail(live.k) || rec.kind === "lead" || rec.kind === "aa") {
+            const crew = nextOverlay.crews[rec.cs] || { cs: rec.cs, kind: rec.kind === "aa" ? "aa" : "lead", q: emptyQuals() };
+            crew.q = rec.q;
+            crew.kind = rec.kind === "aa" ? "aa" : crew.kind || "lead";
+            nextOverlay.crews[rec.cs] = crew;
+            if (rec.tail) {
+              const hex = rec.hex || hexForNNumber(rec.tail);
+              const key = hex || rec.tail;
+              if (!nextOverlay.ships[key]) nextOverlay.ships[key] = { h: hex, r: rec.tail, t: live.t || "", o: live.o || "", g: 0, k: live.k };
+              const holder = hex ? tailHolder(nextOverlay.assigns, hex, rec.cs) : null;
+              if (!holder) {
+                const open = currentAssign(nextOverlay.assigns, rec.cs);
+                if (!open || open.h !== hex) {
+                  if (open) open.to = asOf;
+                  nextOverlay.assigns.push({ cs: rec.cs, h: hex, r: rec.tail, from: asOf, to: null });
+                }
+              }
+            }
+          }
+          const positions = {};
+          if (rec.names.pilot) positions.pic = rec.names.pilot;
+          if (rec.names.instructor) positions.instructor = rec.names.instructor;
+          if (rec.names.aits) positions.aits = rec.names.aits;
+          if (rec.names.aitsTrainee) positions.aitsTrainee = rec.names.aitsTrainee;
+          if (rec.names.manager) positions.manager = rec.names.manager;
+          if (rec.names.managerTrainee) positions.managerTrainee = rec.names.managerTrainee;
+          if (Object.keys(positions).length) {
+            const prev = nextOverlay.onboard[rec.cs] || { history: [] };
+            const history = clone(prev.history || []);
+            history.push({ starts: asOf, entered: nowMs(), enteredDay: asOf, positions });
+            nextOverlay.onboard[rec.cs] = { v: (nextOverlay.rev || 0) + 1, history };
+          }
+          nextOverlay.morning[rec.cs] = {
+            v: (nextOverlay.rev || 0) + 1,
+            record: { key: rec.cs, carried: true, carriedFrom: asOf, importBase: rec.base || "", status: "" },
+          };
+          group.push({ key: rec.cs, text: `${rec.cs} · imported` });
+        }
+        if (!group.length) return refuse(400, "Those crews already match.");
+        nextOverlay.rev += 1;
+        nextLog.push({
+          id: String(nextOverlay.rev), at: nowMs(), name: named.name, kind: "crew", key: "", action: "import",
+          before: null, after: null, group, summary: `Imported ${group.length} crew${group.length === 1 ? "" : "s"}`, version: nextOverlay.rev,
+        });
+        return {};
+      }));
+    },
+    morningRows(extra) {
+      const now = resolved();
+      const day = extra && extra.day ? extra.day : denverDay(nowMs());
+      return now.fleet.map((fl) => {
+        const saved = overlay.morning[fl.id]?.record || null;
+        const seen = extra && extra.seen && extra.seen[fl.h];
+        const flying = !!(seen && seen.flying);
+        const auto = autoStatus(fl, day, flying);
+        let status = saved && saved.status && !saved.carried ? saved.status : auto;
+        if (saved && saved.until && saved.until < day && saved.status) status = auto;
+        if (saved && saved.aheadDay === day && saved.aheadStatus) status = saved.aheadStatus;
+        return {
+          id: fl.id,
+          kind: fl.k,
+          r: fl.r,
+          h: fl.h,
+          gacc: (seen && seen.gacc) || "",
+          location: seen && seen.location ? seen.location : "",
+          status,
+          auto,
+          saved,
+          version: overlay.morning[fl.id]?.v || 0,
+          onboardVersion: overlay.onboard[fl.id]?.v || 0,
+          q: fl.q,
+          onboard: fl.onboard,
+          crewEntered: fl.crewEntered,
+          mp: fl.mp,
+        };
+      });
+    },
+    autoStatus,
     warning() {
       return warning;
     },
@@ -425,6 +778,12 @@ export function createRosterStore(opts) {
         const named = cleanName(input.name);
         if (named.error) return { error: { status: 400, body: { ok: false, error: named.error } } };
         const kind = input.kind === "base" ? "base" : "fleet";
+        if (kind !== "base" && input.record && input.record.q && !input.q) input.q = input.record.q;
+        if (input.q) {
+          const quals = cleanQuals(input.q);
+          if (quals.error) return { error: { status: 400, body: { ok: false, error: quals.error } } };
+          input.q = quals.q;
+        }
         const cleaned = kind === "base" ? cleanBase(input.record) : cleanTail(input.record);
         if (cleaned.error) return { error: { status: 400, body: { ok: false, error: cleaned.error } } };
         const record = kind === "base" ? cleaned.base : cleaned.tail;
@@ -434,7 +793,11 @@ export function createRosterStore(opts) {
         if (version !== liveVersion) {
           return { error: { status: 409, body: { ok: false, conflict: true, current: recordOf(kind, key), version: liveVersion, key, kind } } };
         }
-        const othersFleet = before.fleet.filter((row) => row.id !== key);
+        let othersFleet = before.fleet.filter((row) => row.id !== key);
+        if (kind === "fleet" && splitsTail(record.k) && record.h) {
+          const holder = tailHolder((overlay.assigns || []), record.h, record.id);
+          if (holder) othersFleet = othersFleet.filter((row) => row.id !== holder && String(row.h || "").toLowerCase() !== String(record.h).toLowerCase());
+        }
         const othersBases = before.bases.filter((row) => row.c !== key);
         const problem = kind === "base" ? baseError(record, othersBases) : tailError(record, othersFleet);
         if (problem) return { error: { status: 400, body: { ok: false, error: problem } } };
@@ -446,13 +809,22 @@ export function createRosterStore(opts) {
         if (nextCount > 400) return { error: { status: 400, body: { ok: false, error: "The roster can have at most 400 aircraft." } } };
         const bag = kind === "base" ? nextOverlay.bases : nextOverlay.fleet;
         const beforeRecord = recordOf(kind, key);
-        if (beforeRecord && changedFields(beforeRecord, record).length === 0 && (kind === "base" ? beforeRecord.c === record.c : beforeRecord.id === record.id)) {
-          return { error: { status: 200, body: { ok: true, rev: overlay.rev, fleet: before.fleet, bases: before.bases, versions: before.versions }, history: false } };
+        if (kind === "fleet" && splitsTail(record.k)) {
+          ensureSplit(nextOverlay);
+          const hex = String(record.h || "").toLowerCase();
+          const holder = hex ? tailHolder(nextOverlay.assigns, hex, record.id) : null;
+          if (holder && input.moveTail !== true) {
+            return { error: { status: 409, body: { ok: false, moveTail: true, from: holder, to: record.id, error: `Move it from ${holder} to ${record.id}?` } } };
+          }
+        }
+        if (beforeRecord && changedFields(beforeRecord, record).length === 0 && (kind === "base" ? beforeRecord.c === record.c : beforeRecord.id === record.id) && !(kind === "fleet" && input.q)) {
+          return { error: { status: 200, body: { ok: true, rev: overlay.rev, fleet: before.fleet, bases: before.bases, versions: before.versions, assigns: before.assigns }, history: false } };
         }
         const newKey = kind === "base" ? record.c : record.id;
         nextOverlay.rev += 1;
         if (newKey !== key) bag[key] = { v: nextOverlay.rev, record: null };
         bag[newKey] = { v: nextOverlay.rev, record };
+        if (kind === "fleet" && splitsTail(record.k)) applyCrewSave(nextOverlay, record, input, denverDay(nowMs()));
         nextLog.push({
           id: String(nextOverlay.rev),
           at: nowMs(),
@@ -523,6 +895,16 @@ export function createRosterStore(opts) {
             before: null, after: null, group,
             summary: "Undo · " + entry.summary + (stale.length ? ` (left ${stale.join(", ")} alone)` : ""),
             version: nextOverlay.rev,
+          });
+          return {};
+        }
+        if (entry.kind === "morning" || entry.kind === "onboard") {
+          const bag = entry.kind === "morning" ? nextOverlay.morning : nextOverlay.onboard;
+          nextOverlay.rev += 1;
+          bag[entry.key] = { v: nextOverlay.rev, ...(entry.kind === "onboard" ? { history: entry.before?.history || [] } : { record: entry.before }) };
+          nextLog.push({
+            id: String(nextOverlay.rev), at: nowMs(), name: named.name, kind: entry.kind, key: entry.key, action: "undo",
+            before: entry.after, after: entry.before, summary: "Undo · " + entry.summary, version: nextOverlay.rev,
           });
           return {};
         }

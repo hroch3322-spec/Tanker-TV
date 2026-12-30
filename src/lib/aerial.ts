@@ -1,5 +1,6 @@
 import type { Tail } from "../types";
 import { distNM } from "./geo";
+import { todayRole } from "./crews.mjs";
 
 /** Air Attack, Lead, ASM, and HLCO. A LAT or VLAT is not one of these. */
 export type SupervisionKind = "Air Attack" | "Lead" | "ASM" | "HLCO";
@@ -13,7 +14,12 @@ export function supervisionKind(fl: Pick<Tail, "k" | "role" | "t" | "id">): Supe
   if (fl.k === "recon" || fl.k === "seat") return null;
   if (fl.role === "hlco" || /hlco/i.test(fl.t || "") || /hlco/i.test(fl.id || "")) return "HLCO";
   if (fl.k === "aa") return "Air Attack";
-  if (fl.k === "lead") return fl.role === "asm" ? "ASM" : "Lead";
+  if (fl.k === "lead") {
+    const role = todayRole(fl);
+    if (role === "asm") return "ASM";
+    if (role === "leadplane" || role === "training") return "Lead";
+    return "Lead";
+  }
   return null;
 }
 

@@ -1,4 +1,5 @@
 import type { FleetFilter, FleetKind, Tail } from "../types";
+import { todayRole } from "./crews.mjs";
 
 export const FLEET_FILTERS: { id: FleetFilter; label: string }[] = [
   { id: "all", label: "All" },
@@ -117,7 +118,13 @@ export function classLine(fl: Tail): string {
   if (k === "lat" || k === "vlat" || k === "seat" || k === "scooper") {
     return KIND_LABEL[k] + (fl.mf ? " · MAFFS" : "") + (fl.g ? " · " + fl.g.toLocaleString() : "");
   }
-  if (k === "lead") return fl.role === "asm" ? "ASM" : "Leadplane";
+  if (k === "lead") {
+    const role = todayRole(fl);
+    if (role === "asm") return "ASM";
+    if (role === "training") return "In training";
+    if (role === "leadplane") return "Leadplane";
+    return "Lead or ASM not confirmed";
+  }
   return KIND_LABEL[k];
 }
 

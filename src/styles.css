@@ -24,6 +24,11 @@ body{background:var(--paper);color:var(--ink);font:15px/1.45 -apple-system,'Sego
 .ednoteitem{border-top:1px solid var(--line);padding:8px 0;font-size:13px}
 .ednoteitem b{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 body[data-mode="editor"] .modeseg{display:none}
+.morningrow{border-top:1px solid var(--line);padding:10px 0}
+.morningrow button,.morningtabs button{min-height:44px}
+.morningno{font-size:20px;min-height:48px;width:100%;font-weight:800}
+.morningconflict{background:#FDE8E4;border:1px solid #C4281C;border-radius:8px;padding:8px;margin:6px 0}
+@media(max-width:420px){.morningrow{overflow-x:hidden}}
 @media(max-width:640px){.topbar{flex-wrap:wrap}}
 h1{margin:0}
 h1 .logo{display:block;height:128px;width:auto;margin:0 0 6px}

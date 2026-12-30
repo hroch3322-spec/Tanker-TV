@@ -4,7 +4,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import { buildDayItems, rulesVersion, setLegBases, setLegFleet } from "./legs.mjs";
+import { buildDayItems, rulesVersion, setLegBases, setLegFleet, setLegAssigns } from "./legs.mjs";
 import { createRosterStore } from "./roster-store.mjs";
 import { legTrack } from "./leg-track.mjs";
 import { fetchGroups, groupLimit } from "./feed-groups.mjs";
@@ -938,6 +938,7 @@ function applyRosterRuntime(history) {
   recorder.setRosterHexes(HEXES);
   setLegBases(snap.bases);
   setLegFleet(snap.fleet);
+  setLegAssigns(snap.assigns);
   if (history) {
     const root = join(dataDir(), "legs");
     if (existsSync(root)) rmSync(root, { recursive: true, force: true });
@@ -1311,7 +1312,7 @@ async function handleApi(req, res) {
       json(res, 200, { ok: true, unchanged: true, rev: snap.rev, warning: snap.warning || undefined, saving: snap.saving });
       return true;
     }
-    json(res, 200, { ok: true, rev: snap.rev, fleet: snap.fleet, bases: snap.bases, versions: snap.versions, warning: snap.warning || undefined, saving: snap.saving });
+    json(res, 200, { ok: true, rev: snap.rev, fleet: snap.fleet, bases: snap.bases, versions: snap.versions, assigns: snap.assigns, warning: snap.warning || undefined, saving: snap.saving });
     return true;
   }
   if (path === "/api/roster/log" && req.method === "GET") {
@@ -1323,8 +1324,43 @@ async function handleApi(req, res) {
     json(res, 200, { ok: true, ...page });
     return true;
   }
-  if ((path === "/api/roster/save" || path === "/api/roster/import" || path === "/api/roster/import-preview" || path === "/api/roster/remove" || path === "/api/roster/undo" || path === "/api/roster/restore") && req.method === "POST") {
-    if (!sessionApproved(req)) {
+  if (path === "/api/morning" && req.method === "GET") {
+    const seen = {};
+    try {
+      for (const row of lastSeenNow()) {
+        const hex = String(row.hex || row.h || "").toLowerCase();
+        if (!hex) continue;
+        const clock = row.t ? new Intl.DateTimeFormat("en-US", { timeZone: row.zone || "America/Denver", hour: "numeric", minute: "2-digit" }).format(new Date(row.t)) : "";
+        seen[hex] = {
+          location: row.code ? `${row.code}, seen ${clock}` : row.place || "",
+          gacc: row.region || "",
+          flying: row.place === "lost in the air" || (row.alt != null && row.alt !== "ground" && row.place !== "parked"),
+          seenAt: row.t || null,
+          code: row.code || "",
+        };
+      }
+    } catch {
+      // Morning rows still open if last-seen is not ready.
+    }
+    json(res, 200, { ok: true, rev: rosterStore.snapshot().rev, rows: rosterStore.morningRows({ seen }), bases: rosterStore.snapshot().bases });
+    return true;
+  }
+  if (path === "/api/crews" && req.method === "GET") {
+    const snap = rosterStore.snapshot();
+    json(res, 200, { ok: true, rev: snap.rev, fleet: snap.fleet.map((row) => ({ id: row.id, q: row.q, onboard: row.onboard, crewEntered: row.crewEntered, ms: row.ms })), assigns: snap.assigns });
+    return true;
+  }
+  if ((path === "/api/roster/save" || path === "/api/roster/import" || path === "/api/roster/import-preview" || path === "/api/roster/remove" || path === "/api/roster/undo" || path === "/api/roster/restore" || path === "/api/roster/onboard" || path === "/api/roster/morning" || path === "/api/roster/start-map" || path === "/api/roster/import-crews" || path === "/api/roster/import-crews-preview") && req.method === "POST") {
+    const looking = path.endsWith("/import-crews-preview");
+    if (!looking && !sessionApproved(req) && path !== "/api/roster/morning" && path !== "/api/roster/onboard") {
+      json(res, 401, { ok: false, error: "Editor locked, sign in again" });
+      return true;
+    }
+    if ((path === "/api/roster/morning" || path === "/api/roster/onboard" || path === "/api/roster/start-map") && !sessionApproved(req)) {
+      json(res, 401, { ok: false, error: "Editor locked, sign in again" });
+      return true;
+    }
+    if (looking && !sessionApproved(req)) {
       json(res, 401, { ok: false, error: "Editor locked, sign in again" });
       return true;
     }
@@ -1344,7 +1380,27 @@ async function handleApi(req, res) {
       return true;
     }
     if (!body || typeof body !== "object") body = {};
-    const result = path.endsWith("/import-preview") ? rosterStore.previewImport(body) : path.endsWith("/import") ? await rosterStore.importBases(body) : path.endsWith("/undo") ? await rosterStore.undo(body) : path.endsWith("/remove") ? await rosterStore.remove(body) : path.endsWith("/restore") ? await rosterStore.restore(body) : await rosterStore.save(body);
+    const result = path.endsWith("/import-crews-preview")
+      ? rosterStore.previewCrews(body)
+      : path.endsWith("/import-crews")
+        ? await rosterStore.importCrews(body)
+        : path.endsWith("/onboard")
+          ? await rosterStore.saveOnboard(body)
+          : path.endsWith("/morning")
+            ? await rosterStore.saveMorning(body)
+            : path.endsWith("/start-map")
+              ? await rosterStore.startMap(body)
+              : path.endsWith("/import-preview")
+                ? rosterStore.previewImport(body)
+                : path.endsWith("/import")
+                  ? await rosterStore.importBases(body)
+                  : path.endsWith("/undo")
+                    ? await rosterStore.undo(body)
+                    : path.endsWith("/remove")
+                      ? await rosterStore.remove(body)
+                      : path.endsWith("/restore")
+                        ? await rosterStore.restore(body)
+                        : await rosterStore.save(body);
     if (result.status === 200 && !path.endsWith("/import-preview")) applyRosterRuntime(result.history);
     json(res, result.status, result.body);
     return true;

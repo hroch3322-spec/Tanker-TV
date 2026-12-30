@@ -444,8 +444,8 @@ describe("lead / ASM requirement", () => {
 
 describe("sunset aerial supervision", () => {
   const aa = { ...blankTail(), id: "AA101", k: "aa" as const, t: "Air Attack" };
-  const lead = { ...blankTail(), id: "L-1", k: "lead" as const, role: "leadplane" as const, t: "Leadplane" };
-  const asm = { ...blankTail(), id: "A-2", k: "lead" as const, role: "asm" as const, t: "Leadplane" };
+  const lead = { ...blankTail(), id: "L-1", k: "lead" as const, t: "Leadplane", q: { lead: true } };
+  const asm = { ...blankTail(), id: "A-2", k: "lead" as const, t: "Leadplane", q: { asm: true }, onboard: { aits: "Z" } };
   const hlco = { ...blankTail(), id: "H-3", k: "aa" as const, t: "HLCO" };
   const lat = { ...blankTail(), id: "T-101", k: "lat" as const, t: "MD-87" };
 

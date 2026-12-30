@@ -5,6 +5,7 @@ import { cruiseTas, typicalCruiseKt } from "./cruise";
 import { dutyStatus, isDayOff, mapStatus, onMap } from "./mapdates";
 import { fmtAge } from "./parse";
 import { keyFor } from "./silhouettes";
+import { canBeGreen, todayRole } from "./crews.mjs";
 
 /** Why a tanker needs a Leadplane or ASM on scene first. VLAT outranks MAFFS, which outranks Non-IA. */
 export type LeadNeed = "vlat" | "maffs" | "nia";
@@ -57,9 +58,13 @@ export function aktpClears(fl: Tail): boolean {
   return fl.k !== "recon" && !!fl.nia && !!fl.aktp && !isVlat(fl) && !isMaffsShip(fl);
 }
 
-export function leadRole(fl: Pick<Tail, "k" | "role">): LeadRole | null {
+export function leadRole(fl: Pick<Tail, "k" | "role" | "q" | "onboard">): LeadRole | null {
   if (fl.k !== "lead") return null;
-  return fl.role === "asm" ? "asm" : "leadplane";
+  if (fl.role === "hlco") return null;
+  const role = todayRole(fl);
+  if (role === "asm") return "asm";
+  if (role === "leadplane") return "leadplane";
+  return null;
 }
 
 export function fmtHM(min: number): string {
@@ -138,10 +143,11 @@ const DUTY_ZONES = [
  * With no time zone, hide the tanker if any US zone used by this tool would call it off.
  */
 export function tankerAvailableForEte(
-  fl: Pick<Tail, "sc" | "mp" | "do" | "wk" | "wkAdd" | "wkSkip" | "staff7">,
+  fl: Pick<Tail, "sc" | "mp" | "do" | "wk" | "wkAdd" | "wkSkip" | "staff7" | "ms">,
   when: Date,
   tz: string | null | undefined,
 ): boolean {
+  if (fl.ms === "mech" || fl.ms === "ua" || fl.ms === "do" || fl.ms === "c") return false;
   if (tz) return leadDuty(fl, when, tz) !== "off";
   return !DUTY_ZONES.some((zone) => leadDuty(fl, when, zone) === "off");
 }
