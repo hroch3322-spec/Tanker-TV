@@ -55,8 +55,34 @@ export type Tail = {
   aktp?: boolean;
   /** MAFFS tanker. Lead/ASM is required for every drop except a jettison area. */
   mf?: boolean;
-  /** Leadplane or ASM when k is lead. HLCO is an aerial-supervision platform, not a lead. */
+  /** HLCO stays a role. Lead and ASM come from qualifications, not this field. */
   role?: "leadplane" | "asm" | "hlco";
+  /** Qualification switches for a Lead or ASM. Served only after sign-in. */
+  q?: {
+    lead?: boolean;
+    maffs?: boolean;
+    asm?: boolean;
+    evaluator?: boolean;
+    finalEvaluator?: boolean;
+    training?: boolean;
+    recurrentDue?: boolean;
+    contractAtp?: boolean;
+    stateInstructorOnly?: boolean;
+  };
+  /** Who is on board today. Initials only. Served only after sign-in. */
+  onboard?: Record<string, string | string[]>;
+  /** Saved status code for today, when one was saved and its Until date has not passed. */
+  ms?: string;
+  statusSince?: string;
+  statusUntil?: string;
+  updatedAt?: number;
+  updatedBy?: string;
+  /** True when this row is a tail with no crew number. */
+  loose?: boolean;
+  /** Day the current crew was entered, YYYY-MM-DD. */
+  crewEntered?: string;
+  /** A crew saved for a later day. Initials only. */
+  nextCrew?: { starts: string; positions: Record<string, string | string[]> };
   /** Cruise speed, knots TAS. Required for a Leadplane or ASM ETE. */
   spd?: number;
   /** Minutes from start request to airborne. Added when the Lead/ASM is still on the ground. */

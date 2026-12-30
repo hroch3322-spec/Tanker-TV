@@ -44,7 +44,6 @@ export function tailError(t, others) {
   if (hex && others.some((o) => String(o.h || "").trim().toLowerCase() === hex)) return `${hex} is already on another aircraft.`;
   if (!KINDS.includes(t.k)) return "Pick a kind.";
   if (!Number.isFinite(t.g) || t.g < 0) return "Gallons must be a number, zero or more.";
-  if (t.k === "lead" && t.role !== "leadplane" && t.role !== "asm") return "Pick Leadplane or ASM.";
   if (t.delay != null && (!Number.isFinite(t.delay) || t.delay < 0)) return "Delay before takeoff must be zero or more minutes.";
   if (t.spd != null && (!Number.isFinite(t.spd) || t.spd < 0)) return "Cruise speed must be zero or more knots, or blank.";
   if ((t.mp || []).length > 20) return "An aircraft can have at most 20 MAP windows.";

@@ -63,6 +63,7 @@ describe("leg track api", () => {
         ATV_RECORDER: "0",
         ATV_APP_PASSWORD: "fake-app-pass-do-not-use",
         ATV_TERRAIN_URL: terrainUrl,
+        ATV_TILE_MS: "15000",
         ATV_DATA_DIR: dataDir,
       },
     }));
@@ -238,6 +239,15 @@ describe("leg track api", () => {
     ]);
     expect(a.ok && b.ok).toBe(true);
     expect(a.points.some((point) => point.heightFt != null)).toBe(true);
+    const tileRootReady = join(dataDir, "terrain", "12");
+    let savedCount = 0;
+    for (let i = 0; i < 40; i++) {
+      const nowCount = existsSync(tileRootReady) ? readdirSync(tileRootReady, { recursive: true }).filter((name) => String(name).endsWith(".png")).length : 0;
+      if (nowCount > 0 && nowCount === savedCount) break;
+      savedCount = nowCount;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(savedCount).toBeGreaterThan(0);
     const firstHits = fake.hits.n;
     expect(firstHits).toBeGreaterThan(0);
     const again = await fetch(url, { headers: { Cookie: cookie } }).then((r) => r.json());
@@ -255,7 +265,7 @@ describe("leg track api", () => {
     expect(rebuilt.ok).toBe(true);
     expect(fake.hits.n).toBe(firstHits + 1);
     expect(rebuilt.points.some((point) => point.heightFt != null)).toBe(true);
-  }, 20000);
+  }, 30000);
 
   it("still returns the track when tiles are missing, failed, or slow, and does not save the failure", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "atv-track-"));

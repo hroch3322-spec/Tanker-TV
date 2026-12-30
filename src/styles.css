@@ -24,6 +24,9 @@ body{background:var(--paper);color:var(--ink);font:15px/1.45 -apple-system,'Sego
 .ednoteitem{border-top:1px solid var(--line);padding:8px 0;font-size:13px}
 .ednoteitem b{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 body[data-mode="editor"] .modeseg{display:none}
+body[data-mode="editor"] h1 .logo{height:52px;margin:0}
+body[data-mode="editor"] .sub{display:none}
+body[data-mode="editor"]{padding-top:8px}
 @media(max-width:640px){.topbar{flex-wrap:wrap}}
 h1{margin:0}
 h1 .logo{display:block;height:128px;width:auto;margin:0 0 6px}
@@ -328,12 +331,18 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
 .edlayout > *{min-width:0;max-width:100%}
 #edList,#edForm,#edRecord{max-width:100%;min-width:0}
 @media(min-width:800px){.edlayout{grid-template-columns:250px 1fr;align-items:start}}
-#edList{max-height:70vh;overflow:auto;border:1px solid var(--line);border-radius:10px;background:#fff}
+#edList{max-height:28vh;overflow:auto;border:1px solid var(--line);border-radius:10px;background:#fff}
+@media(min-width:800px){#edList{max-height:70vh}}
 @media(min-width:800px){
   #edList,#edForm{position:sticky;top:12px;align-self:start;max-height:calc(100vh - 24px)}
   #edForm{overflow:auto}
-  .edstick{position:sticky;top:0;z-index:2;background:#fff;margin:-12px -12px 8px;padding:12px 12px 10px;border-bottom:1px solid var(--line)}
 }
+.edstick{position:sticky;top:0;z-index:3;background:#fff;margin:-12px -12px 8px;padding:12px 12px 10px;border-bottom:1px solid var(--line)}
+.edstick h2{font-size:20px;margin:0 0 4px}
+.crewgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px}
+.crewgrid label{display:flex;flex-direction:column;gap:3px;font-size:12px;font-weight:700}
+.crewgrid input{font:14px var(--mono);padding:7px 8px;border:1.5px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);width:100%}
+@media(min-width:800px){.crewgrid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .editem{display:block;width:100%;text-align:left;border:none;border-bottom:1px solid var(--line);background:#fff;padding:8px 10px;cursor:pointer}
 .editem.on{background:#FDF0EB}
 .editem b{font-size:13px}

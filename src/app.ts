@@ -49,6 +49,8 @@ import {
   type LeadFix,
   type LeadNeed,
 } from "./lib/leadAsm";
+import { canBeGreen, crewAgeText, maffsQualified, monthDay, phoneDay, POSITIONS, QUAL_CODES, QUAL_KEYS, QUAL_WORDS, STATUS, STATUS_ORDER, supervisionLabel, todayRole, TRAINING_NOTE } from "./lib/crews.mjs";
+import { callSignOnDay } from "./lib/crews.mjs";
 import {
   FLEET_FILTERS,
   KIND_GROUP,
@@ -105,7 +107,7 @@ import { daySummary as historyDaySummary, histItemLine } from "./lib/historyView
 import { chartHeightLabels, chartViewBox, createTrackSession, feetLabel, joinTrackLines, markerFacts, segmentStyle, shouldRefreshLeg, takeoffIndex, trackColor, type TrackPoint } from "./lib/trackView";
 import { HOUSE_CLOSED, HOUSE_MISSING, HOUSE_OPEN, baseHouseColor, datesNotLoaded, daysOffLabel, dutyStatus, isDayOff, mapClosedNote, mapDatesLabel, mapFirstDayNotes, mapStatus, missingThisYear, staleFirstDaySkips, tankerMapNote, weekdayRowsWords, weekdayWords, yearInZone, type WeekRow } from "./lib/mapdates";
 import { cleanDaysOff, daysOffOutsideMap, daysOffToSave, patternDaysOff } from "./lib/daysOff";
-import { baseValueText, daysOffConflictText, farJettisonNm, JA_MAX, jettisonFarError, kindWord, contractLogText, STATES, type StateContract } from "./lib/roster-rules.mjs";
+import { baseValueText, daysOffConflictText, farJettisonNm, hexForNNumber, JA_MAX, jettisonFarError, kindWord, contractLogText, STATES, type StateContract } from "./lib/roster-rules.mjs";
 import { cruiseTas, typicalCruiseKt } from "./lib/cruise";
 import { registryFill } from "./lib/registry";
 import { keyFor, shapeChoices, shapeKey, svg } from "./lib/silhouettes";
@@ -292,13 +294,17 @@ function tankerMapHTML(fl: Tail, a: AcRec | null) {
 function tankerMapTag(fl: Tail, a: AcRec | null) {
   const m = tankerMapBits(fl, a);
   if (m.d.states.length) {
-    const first = m.dayOff ? '<span class="t dayoff">Day off</span>' : m.d.federal === "open" ? '<span class="t onmap">On MAP</span>' : "";
+    const first = m.dayOff || fl.ms === "do" ? '<span class="t dayoff">Day off</span>' : !statusBlocksFire(fl) && m.d.federal === "open" ? '<span class="t onmap">On MAP</span>' : "";
     return first + m.d.states.map((s) => `<span class="t contract">${esc(s)} CONTRACT</span>`).join("");
   }
-  if (m.dayOff) return '<span class="t dayoff">Day off</span>';
+  if (m.dayOff || statusBlocksFire(fl)) return m.dayOff || fl.ms === "do" ? '<span class="t dayoff">Day off</span>' : "";
   if (m.missing) return `<span class="t missing">${esc(m.missingText)}</span>`;
   if (m.offMap) return '<span class="t offmap">Off MAP</span>';
   return "";
+}
+
+function statusBlocksFire(fl: Tail): boolean {
+  return fl.ms === "mech" || fl.ms === "ua" || fl.ms === "do" || fl.ms === "c";
 }
 
 /** Sun times with `pumpkin` set to the drop cutoff the ETE list uses. */
@@ -501,6 +507,7 @@ function destETA(a: AcRec, fl: Tail, hex: string): Dest | null {
 
 let mode: "finder" | "fleet" | "tac" | "editor" = "finder";
 let boardMode: "finder" | "fleet" | "tac" = "finder";
+let rosterAssigns: { cs: string; h: string; r: string; from: string; to: string | null }[] = [];
 let askEditor = false;
 let editorOk = false;
 let editorTokenMem = "";
@@ -1932,7 +1939,7 @@ function deckHTML() {
     <div class="meta">${b.rf ? "Ramp " + esc(b.rf) + " · " : ""}Dispatch: ${esc(b.d || "—")}</div>
     ${jettisonCardHTML(b, jettison.isOn(b.c))}
     <div class="deck"><h4>${lastUpdate ? onDeck.length + " ON RAMP · " : ""}ADS-B ${lastUpdate ? "as of " + new Date(lastUpdate).toLocaleTimeString() : "(no data yet — open Fleet Board or press Refresh)"}</h4>
-    <div class="dl">${onDeck.length ? onDeck.map((s) => `<div>${esc(s.fl.id)} · ${esc(s.fl.r)} · ${esc(s.fl.t)} · ${s.fl.g.toLocaleString()} gal ${s.c.seen ? "· " + esc(baseCardSeen(s.c.seen)) : s.c.stale ? "(stale " + fmtAge(s.a!.age) + ")" : ""}${leadFlagHTML(s.fl)}</div>`).join("") : "<div>None seen on this ramp.</div>"}
+    <div class="dl">${onDeck.length ? onDeck.map((s) => `<div>${esc(s.fl.id)} · ${esc(s.fl.r)} · ${esc(s.fl.t)} · ${s.fl.g.toLocaleString()} gal ${s.c.seen ? "· " + esc(baseCardSeen(s.c.seen)) : s.c.stale ? "(stale " + fmtAge(s.a!.age) + ")" : ""}${statusText(s.fl) ? " · " + esc(statusText(s.fl)) : ""}${leadFlagHTML(s.fl)}</div>`).join("") : "<div>None seen on this ramp.</div>"}
     ${inbound.length ? '<div style="margin-top:6px">Possibly inbound: ' + inbound.sort((a, b) => a.d - b.d).map((i) => `${esc(i.st.fl.id)} (${Math.round(i.d)} NM${i.eta != null ? ", ETA " + i.eta + " min" : ""})`).join(", ") + "</div>" : ""}</div></div>`;
 }
 
@@ -2131,8 +2138,56 @@ const PRI: Record<Classif["code"], number> = { fire: 0, air: 1, gndoff: 2, base:
 
 function kindChip(fl: Tail): string {
   const k = kindOf(fl);
-  const label = k === "lead" ? (leadRole(fl) === "asm" ? "ASM" : "Leadplane") : KIND_LABEL[k];
+  const label = k === "lead" ? (todayRole(fl) === "asm" ? "ASM" : todayRole(fl) === "training" ? "In training" : todayRole(fl) === "leadplane" ? "Leadplane" : "Lead or ASM not confirmed") : KIND_LABEL[k];
   return `<span class="t ${k}">${esc(label)}</span>`;
+}
+
+function crewBoxesHTML(kind: string, onboard: Record<string, string | string[]>): string {
+  const spec = POSITIONS[kind === "vlat" ? "vlat" : kind] || [];
+  return `<div class="crewgrid">${spec.map((pos) => {
+    if (!pos.many) {
+      const value = onboard[pos.key];
+      return `<label>${esc(pos.label)}<input data-crew="${esc(pos.key)}" maxlength="3" value="${esc(Array.isArray(value) ? "" : String(value || ""))}"></label>`;
+    }
+    const list = Array.isArray(onboard[pos.key]) ? (onboard[pos.key] as string[]) : onboard[pos.key] ? [String(onboard[pos.key])] : [""];
+    const boxes = (list.length ? list : [""]).slice(0, 4).map((value, index) => `<label>${esc(pos.label)}${index ? " " + (index + 1) : ""}<input data-crew="${esc(pos.key)}" data-crew-many="1" maxlength="3" value="${esc(value)}"></label>`).join("");
+    return `${boxes}${list.length < 4 ? `<button type="button" class="edbtn" data-add-mech>Add mechanic</button>` : ""}`;
+  }).join("")}</div>`;
+}
+
+function crewLine(kind: string, positions: Record<string, string | string[]> | undefined): string {
+  const spec = POSITIONS[kind === "vlat" ? "vlat" : kind] || [];
+  const bits: string[] = [];
+  for (const pos of spec) {
+    const value = positions?.[pos.key];
+    const text = Array.isArray(value) ? value.filter(Boolean).join(", ") : value;
+    if (text) bits.push(String(text));
+  }
+  return bits.join(" / ");
+}
+
+function nextCrewHTML(t: Tail): string {
+  if (!t.nextCrew || !t.nextCrew.starts) return "";
+  const line = crewLine(t.k, t.nextCrew.positions);
+  return `<div class="ednote" id="edNextCrew">Next crew starts ${esc(monthDay(t.nextCrew.starts))}${line ? ": " + esc(line) : ""} <button type="button" class="edbtn" id="edCrewChange">Change</button> <button type="button" class="edbtn" id="edCrewDrop">Remove</button></div>`;
+}
+
+function saveButtons(kind: "fleet" | "base"): string {
+  return `<div class="sharebar"><button type="button" id="edSave">Save</button>${edNew ? "" : `<button type="button" id="edRemove">Remove</button>`}${!edNew && reallyEdited(kind, edKey) ? `<button type="button" id="edOriginal">Use original</button>` : ""}</div>`;
+}
+
+function crewCardHTML(fl: Tail): string {
+  const spec = POSITIONS[fl.k === "vlat" ? "vlat" : fl.k] || [];
+  const onboard = fl.onboard || {};
+  const bits = [];
+  for (const pos of spec) {
+    const value = onboard[pos.key];
+    const text = Array.isArray(value) ? value.filter(Boolean).join(", ") : value;
+    if (text) bits.push(`${pos.label}: ${text}`);
+  }
+  if (!bits.length && !fl.crewEntered) return "";
+  const age = fl.crewEntered ? crewAgeText({ enteredDay: fl.crewEntered }) : "";
+  return `<div class="aop"><b>Crew</b>${age ? " · " + esc(age) : ""}${bits.length ? "<br>" + esc(bits.join(" · ")) : ""}</div>`;
 }
 
 function leadFlagHTML(fl: Tail): string {
@@ -2170,6 +2225,7 @@ function supervisionFixes(): SupFix[] {
     const kind = supervisionKind(st.fl);
     if (!kind) continue;
     if (st.fl.leadMatch === false) continue;
+    if (st.fl.ms === "mech" || st.fl.ms === "ua" || st.fl.ms === "do" || st.fl.ms === "c") continue;
     const duty = leadDuty(st.fl, when, leadTimeZone(st));
     if (duty === "off" || isDayOffAt(st.fl, when, leadTimeZone(st))) continue;
     const place = supervisionWhere(st);
@@ -2246,7 +2302,8 @@ function sunsetSupervisionHTML(boxKey: string, ll: LowLight, now: number): strin
   const rows = shown
     .map((r) => {
       const delay = r.fix.airborne ? "no delay" : r.fix.launchMin == null ? "delay unknown" : r.fix.launchMin + " min delay";
-      return `<div class="leadrow"><span class="mono">${esc(r.fix.id)}</span> · ${esc(supervisionKindLabel(r.fix.kind))} · ${esc(r.fix.where)} · ${Math.round(r.dist)} NM · ${esc(delay)} · ETE ${fmtETE(r.eta)}<div class="${r.late ? "suplate" : "supat"}">${esc(r.note)}</div></div>`;
+      const ship = F.find((item) => item.id === r.fix.id);
+      return `<div class="leadrow"><span class="mono">${esc(ship ? supervisionLabel(ship) : r.fix.id)}</span> · ${esc(r.fix.where)} · ${Math.round(r.dist)} NM · ${esc(delay)} · ETE ${fmtETE(r.eta)}<div class="${r.late ? "suplate" : "supat"}">${esc(r.note)}</div></div>`;
     })
     .join("");
   const unused = open
@@ -2330,6 +2387,7 @@ function leadFixes(): LeadFix[] {
       { feedStale: acStale, selected },
     );
     if (!match.kept || !match.usePosition || lat == null || lon == null) continue;
+    if (st.fl.ms === "mech" || st.fl.ms === "ua" || st.fl.ms === "do" || st.fl.ms === "c") continue;
     const speed = typicalLeadSpeed(st.fl);
     const reasons = [...match.reasons];
     if (speed?.typical) match.notes.push("typical speed");
@@ -2342,7 +2400,7 @@ function leadFixes(): LeadFix[] {
       spd: speed ? speed.spd : null,
       launchMin: airborne ? 0 : delayMinutes(st.fl),
       airborne,
-      canGreen: match.canGreen && !!speed,
+      canGreen: match.canGreen && !!speed && canBeGreen(st.fl) && st.fl.ms !== "tvl" && st.fl.ms !== "nr",
       speedTypical: !!speed?.typical,
       notes: match.notes,
       reasons,
@@ -2356,6 +2414,7 @@ function leadMatchNotes(): string[] {
   const selected = selectedPoint();
   for (const st of matchStates()) {
     if (kindOf(st.fl) !== "lead") continue;
+    if (st.fl.ms === "mech" || st.fl.ms === "ua" || st.fl.ms === "do" || st.fl.ms === "c") continue;
     const atBase = st.c.code === "base" && st.c.base ? st.c.base : null;
     const live = st.a && st.a.lat != null && st.a.lon != null;
     const onRamp = !!(atBase || st.c.code === "gndoff" || st.a?.alt === "ground");
@@ -2461,6 +2520,8 @@ function leadAsmPanel(need: LeadNeed, tankerMin: number, boxKey: string, legs: {
     ? legs.map((leg) => `<div class="leadrow">${esc(leg.id)}</div>${leadTimingResult(need, leg.min, ranked)}`).join("")
     : leadTimingResult(need, tankerMin, ranked);
   const best = earliestQualifiedLead(ranked);
+  const closest = best ? F.find((item) => item.id === best.fix.id) : null;
+  const maffsNote = need === "maffs" && closest && !maffsQualified(closest) ? `<div class="leadamber">The closest Lead is not MAFFS qualified.</div>` : "";
   const open = leadListOpen.has(boxKey);
   const usable = ranked.filter((row) => row.eta != null);
   const soonest = usable.slice(0, 5);
@@ -2470,7 +2531,8 @@ function leadAsmPanel(need: LeadNeed, tankerMin: number, boxKey: string, legs: {
   const rows = shown
     .map((r) => {
       const delay = r.fix.airborne ? "no delay" : (r.fix.launchMin ?? 0) + " min delay";
-      return `<div class="leadrow"><span class="mono">${esc(r.fix.id)}</span> · ${esc(leadTypeLabel(r.fix.id))} · ${esc(r.fix.base)} · ${Math.round(r.dist)} NM · ${esc(delay)} · ETE ${fmtHM(r.eta)}${r.fix.speedTypical ? " · typical" : ""}${(r.fix.notes || []).filter((n) => n.endsWith("check availability")).map((n) => " · " + esc(n)).join("")}</div>`;
+      const ship = F.find((item) => item.id === r.fix.id);
+      return `<div class="leadrow"><span class="mono">${esc(ship ? supervisionLabel(ship) : r.fix.id)}</span> · ${esc(r.fix.base)} · ${Math.round(r.dist)} NM · ${esc(delay)} · ETE ${fmtHM(r.eta)}${r.fix.speedTypical ? " · typical" : ""}${ship && todayRole(ship) === "training" ? " · " + esc(TRAINING_NOTE) : ""}${(r.fix.notes || []).filter((n) => n.endsWith("check availability")).map((n) => " · " + esc(n)).join("")}</div>`;
     })
     .join("");
   const unused = open
@@ -2481,7 +2543,7 @@ function leadAsmPanel(need: LeadNeed, tankerMin: number, boxKey: string, legs: {
     : "";
   const toggle = `<button type="button" class="leadmore" data-leadall="${esc(boxKey)}">${open ? "Show fewer" : "Show all"}</button>`;
   const vlat = need === "vlat" ? `<div class="leadrow">${esc(VLAT_FS_LINE)}</div><div class="leadrow">${esc(VLAT_PMS_LINE)}</div><div class="leadrow">${esc(vlatOnSceneLine())}</div>` : "";
-  return `<div class="leadbox"><h4>Closest Lead/ASM</h4>${result}${vlat}${rows}${unused}${toggle}</div>`;
+  return `<div class="leadbox"><h4>Closest Lead/ASM</h4>${result}${maffsNote}${vlat}${rows}${unused}${toggle}</div>`;
 }
 
 function renderFleetKindBar() {
@@ -2679,6 +2741,7 @@ function renderFleet() {
     const watching = customIds.has(s.fl.id);
     h += `<div class="arow ${selHex === s.fl.h ? "sel" : ""}" data-h="${s.fl.h}" data-id="${esc(s.fl.id)}">
         <div class="tno"><div class="n">${esc(s.fl.id)}</div><div class="cls">${esc(classLine(s.fl))}</div>
+        ${statusText(s.fl, !!(s.a && s.a.alt !== "ground" && s.c.code !== "base" && s.c.code !== "gndoff")) ? `<div class="cls">${esc(statusText(s.fl, !!(s.a && s.a.alt !== "ground" && s.c.code !== "base" && s.c.code !== "gndoff")))}</div>` : ""}
         <button class="histbtn" data-hh="${s.fl.h || ""}" data-id="${esc(s.fl.id)}">HIST</button>
         <button class="watchbtn${watching ? " on" : ""}" data-watchrow="${esc(s.fl.id)}" title="Add to custom watchlist">${watching ? "WATCHING" : "WATCH"}</button></div>
       <div class="amain">
@@ -2688,6 +2751,7 @@ function renderFleet() {
         <div class="aop">${s.fl.r ? esc(s.fl.r) + " · " : ""}${esc(s.fl.t)} · ${esc(s.fl.o)}</div>
         ${s.fl.hb ? `<div class="aop">${esc(homeBaseText(s.fl, B))}</div>` : ""}
         ${leadFlagHTML(s.fl)}
+        ${crewCardHTML(s.fl)}
         ${tankerMapHTML(s.fl, s.a)}
       </div></div>`;
   }
@@ -2744,7 +2808,9 @@ function tacWhere(st: FleetState): TacPlace {
 function shipDuty(fl: Tail, a: AcRec | null) {
   const tz = a && a.lat != null && a.lon != null ? shipZone(a.lat, a.lon) : undefined;
   const d = dutyStatus(fl, new Date(), tz);
-  return { daysOff: d.dayOff, duty: d.duty, onMap: !d.dayOff && d.federal === "open", onContract: !d.dayOff && d.states.length > 0 };
+  const status = statusText(fl) || d.duty;
+  const blocked = fl.ms === "mech" || fl.ms === "ua" || fl.ms === "do" || fl.ms === "c" || fl.ms === "tvl";
+  return { daysOff: d.dayOff || blocked, duty: status, onMap: !blocked && !d.dayOff && d.federal === "open", onContract: !d.dayOff && d.states.length > 0 };
 }
 
 function tacRows(): { bases: TacBaseRow[]; ships: TacShip[] } {
@@ -2881,6 +2947,7 @@ function setSaveButtons(disabled: boolean) {
 const ROSTER_CACHE_KEY = "atv_roster_cache";
 const EDITOR_NAME_KEY = "atv_editor_name";
 let rosterRev = 0;
+let rosterSeen = "";
 let rosterVersions: { fleet: Record<string, number>; bases: Record<string, number> } = { fleet: {}, bases: {} };
 let rosterReady = false;
 let rosterSavingOn = true;
@@ -2889,7 +2956,7 @@ let rosterConflict = "";
 let editorDirty = false;
 let rosterPoll = 0;
 let openVersion = 0;
-type LogRow = { id: string; at: number; name: string; summary: string; group?: { text: string }[] };
+type LogRow = { id: string; at: number; name: string; summary: string; key?: string; group?: { key?: string; text: string }[] };
 let rosterLogRows: LogRow[] = [];
 let rosterLogMore = false;
 let seenVersions: { fleet: Record<string, number>; bases: Record<string, number> } = { fleet: {}, bases: {} };
@@ -2900,7 +2967,9 @@ function rememberRosterCache() {
 
 let quietApply = false;
 
-function applyRoster(bases: Base[], fleet: Tail[], versions?: { fleet: Record<string, number>; bases: Record<string, number> }, rev?: number) {
+function applyRoster(bases: Base[], fleet: Tail[], versions?: { fleet: Record<string, number>; bases: Record<string, number> }, rev?: number, assigns?: typeof rosterAssigns, daySig?: string) {
+  if (typeof daySig === "string") rosterSeen = daySig;
+  if (assigns) rosterAssigns = assigns;
   const openKey = edKey;
   const openKind = edKind;
   const changed = rosterReady && typeof rev === "number" && rev !== rosterRev;
@@ -2942,7 +3011,8 @@ function loadCachedRoster() {
 
 async function loadSharedRoster(quiet = false) {
   try {
-    const query = quiet && rosterRev ? `?rev=${rosterRev}` : "";
+    const day = encodeURIComponent(phoneDay());
+    const query = quiet && rosterRev && rosterSeen ? `?rev=${rosterRev}&day=${day}&seen=${encodeURIComponent(rosterSeen)}` : `?day=${day}`;
     const ctrl = new AbortController();
     const timer = window.setTimeout(() => ctrl.abort(), quiet ? 15000 : 10000);
     const r = await apiFetch("/api/roster" + query, { cache: "no-store", signal: ctrl.signal }).finally(() => window.clearTimeout(timer));
@@ -2958,7 +3028,7 @@ async function loadSharedRoster(quiet = false) {
     const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const focusId = active?.id || "";
     quietApply = quiet;
-    applyRoster(body.bases, body.fleet, body.versions, body.rev);
+    applyRoster(body.bases, body.fleet, body.versions, body.rev, body.assigns, typeof body.daySig === "string" ? body.daySig : undefined);
     quietApply = false;
     rosterBanner = body.warning || "";
     rosterSavingOn = body.saving !== false;
@@ -3094,6 +3164,65 @@ function fieldOn(name: string): boolean {
   return !!el?.checked;
 }
 
+function applyKnownTail() {
+  const box = document.querySelector('#edForm [data-f="r"]') as HTMLInputElement | null;
+  const current = edDraft as Tail | null;
+  if (!box || !current || edKind !== "fleet") return;
+  const n = box.value.trim().toUpperCase();
+  if (!n || n === String(current.r || "").toUpperCase()) return;
+  const known = F.find((row) => row.id !== current.id && String(row.r || "").toUpperCase() === n);
+  const set = (name: string, value: string) => {
+    const el = document.querySelector(`#edForm [data-f="${name}"]`) as HTMLInputElement | HTMLSelectElement | null;
+    if (el) el.value = value;
+  };
+  if (known) {
+    set("t", known.t || "");
+    set("sil", known.sil || "");
+    set("o", known.o || "");
+    set("h", known.h || hexForNNumber(n) || "");
+    set("g", known.g != null ? String(known.g) : "");
+    set("spd", known.spd != null ? String(known.spd) : "");
+    set("delay", known.delay != null ? String(known.delay) : "");
+  } else {
+    set("t", "");
+    set("sil", "");
+    set("o", "");
+    set("spd", "");
+    set("delay", "");
+    set("h", hexForNNumber(n) || "");
+  }
+  paintSilPreview();
+}
+
+async function removeNextCrew() {
+  const tail = edDraft as Tail | null;
+  if (!tail || !tail.nextCrew || !edKey) return;
+  const versions = rosterVersions as { onboard?: Record<string, number> };
+  const result = await postRoster("/api/roster/save", {
+    kind: "fleet",
+    key: edKey,
+    version: openVersion,
+    record: tail,
+    name: editorName(),
+    q: tail.q,
+    day: phoneDay(),
+    crewRemove: tail.nextCrew.starts,
+    crewVersion: versions.onboard?.[edKey] || 0,
+  });
+  if (result.status !== 200 || result.body.ok !== true) {
+    showEdErr("Not saved. " + String(result.body.error || "The server did not save it."));
+    return;
+  }
+  applyRoster(result.body.bases as Base[], result.body.fleet as Tail[], result.body.versions as { fleet: Record<string, number>; bases: Record<string, number> }, Number(result.body.rev), result.body.assigns as typeof rosterAssigns, typeof result.body.daySig === "string" ? result.body.daySig : undefined);
+  const savedTail = F.find((row) => row.id === edKey) || tail;
+  edDraft = structuredClone(savedTail);
+  openVersion = recordVersion("fleet", edKey);
+  editorDirty = false;
+  edToast("Saved for everyone.");
+  void paintRosterLog(true);
+  render();
+}
+
 function readTail(keepEmpty = false): { tail: Tail } | { error: string } {
   const maps = readMapRanges(keepEmpty);
   if ("error" in maps) return maps;
@@ -3124,10 +3253,11 @@ function readTail(keepEmpty = false): { tail: Tail } | { error: string } {
   if (spdRaw) tail.spd = Number(spdRaw);
   const delayRaw = fieldVal("delay").trim();
   if (delayRaw) tail.delay = Number(delayRaw);
-  if (k === "lead") {
-    const role = fieldVal("role");
-    tail.role = role === "asm" ? "asm" : "leadplane";
+    if (k === "lead") {
     tail.leadMatch = fieldOn("leadMatch");
+    const q: Record<string, boolean> = {};
+    for (const key of QUAL_KEYS) q[key] = fieldOn("q_" + key);
+    tail.q = q as Tail["q"];
   }
   if (maps.ranges.length) tail.mp = maps.ranges;
   const sc = readContracts(keepEmpty);
@@ -3498,20 +3628,115 @@ function renderEditor(keepForm = false) {
     $("edForm").innerHTML = edFormHTML();
     paintSilPreview();
     rememberShape();
+  } else if (edKind === "fleet" && edDraft) {
+    const line = document.getElementById("edUpdated");
+    if (line) line.outerHTML = updatedLine(edDraft as Tail) || `<div id="edUpdated"></div>`;
   }
   loadSuggestions();
+}
+
+function updatedLine(t: Tail): string {
+  const touch = rosterLogRows.find((row) => row.key === t.id || (row.group || []).some((item) => item.key === t.id));
+  if (!touch) return "";
+  const when = new Date(touch.at);
+  const day = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(when);
+  const clock = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(when);
+  return `<div class="ednote" id="edUpdated">Last updated ${esc(day)}, ${esc(clock)}, by ${esc((touch.name || "").slice(0, 1))}</div>`;
+}
+
+function readCrewBoxes(): Record<string, string | string[]> {
+  const positions: Record<string, string | string[]> = {};
+  document.querySelectorAll<HTMLInputElement>("#edForm [data-crew]").forEach((input) => {
+    const key = input.dataset.crew || "";
+    if (input.dataset.crewMany) {
+      const list = Array.isArray(positions[key]) ? (positions[key] as string[]) : [];
+      if (input.value.trim()) list.push(input.value);
+      positions[key] = list;
+    } else positions[key] = input.value;
+  });
+  return positions;
+}
+
+function crewChanged(tail: Tail): boolean {
+  const now = readCrewBoxes();
+  const was = tail.onboard || {};
+  const keys = new Set([...Object.keys(now), ...Object.keys(was)]);
+  for (const key of keys) {
+    const left = Array.isArray(now[key]) ? (now[key] as string[]).map((item) => item.trim()).filter(Boolean).join("|") : String(now[key] || "").trim();
+    const right = Array.isArray(was[key]) ? (was[key] as string[]).filter(Boolean).join("|") : String(was[key] || "").trim();
+    if (left.toUpperCase() !== right.toUpperCase()) return true;
+  }
+  const starts = (document.querySelector("#edForm [data-crew-starts]") as HTMLInputElement | null)?.value || "";
+  return !!starts && starts !== phoneDay();
+}
+
+function fleetSaveBody(key: string, tail: Tail, name: string, version: number) {
+  const versions = rosterVersions as { onboard?: Record<string, number> };
+  const status = (document.querySelector("#edForm [data-status]") as HTMLSelectElement | null)?.value || "";
+  const until = (document.querySelector("#edForm [data-until]") as HTMLInputElement | null)?.value || "";
+  const body: Record<string, unknown> = { kind: "fleet", key, version, record: tail, name, q: tail.q, day: phoneDay(), status: { status, until } };
+  const draft = edDraft as Tail | null;
+  if (draft && crewChanged(draft)) {
+    body.crew = { positions: readCrewBoxes(), starts: (document.querySelector("#edForm [data-crew-starts]") as HTMLInputElement | null)?.value || phoneDay() };
+    body.crewVersion = versions.onboard?.[key] || 0;
+  }
+  return body;
+}
+
+function statusText(fl: Tail, flying = false): string {
+  if (!fl.ms) return "";
+  const words = fl.ms === "tvl" ? "Traveling" : (STATUS[fl.ms] || {}).words || "";
+  let text = words;
+  if (fl.statusSince && fl.ms !== "av" && fl.ms !== "a" && fl.ms !== "ana" && fl.ms !== "nr") text += " since " + monthDay(fl.statusSince);
+  if (fl.statusUntil) text += " until " + monthDay(fl.statusUntil);
+  if (flying && (fl.ms === "do" || fl.ms === "mech" || fl.ms === "ua")) text += ", but it's flying now";
+  return text;
 }
 
 function edFormHTML(): string {
   if (!edDraft) return `<div class="edform edempty">Pick a row, or add one.</div>`;
   if (edKind === "fleet") {
     const t = edDraft as Tail;
+    const tailKind = t.k === "lead" || t.k === "aa";
     return `<form class="edform" id="edRecord">
       <div class="edstick">
+      <h2>${esc(edNew ? "New aircraft" : t.id)}</h2>
+      ${updatedLine(t) || `<div id="edUpdated"></div>`}
       <div id="edErr" class="ederr"></div>
-      <div class="edsec"><h3>On the board</h3><div class="edgrid">
-        ${input("id", "Tanker number", t.id)}
+      ${saveButtons("fleet")}
+      </div>
+      <div class="edsec"><h3>Status</h3>
+      <div class="edgrid">
+        <label>Status<br><select data-status>${[["", "Automatic (from MAP and days off)"], ...STATUS_ORDER.map((code) => [code, code === "tvl" ? "Travel" : STATUS[code].words])].map(([code, words]) => `<option value="${code}"${(t.ms || "") === code ? " selected" : ""}>${esc(words)}</option>`).join("")}</select></label>
+        <label>Until<br><input data-until type="date" value="${esc(t.statusUntil || "")}"></label>
+      </div></div>
+      <div id="edCrew" class="edsec"${POSITIONS[t.k] || t.k === "vlat" ? "" : " hidden"}>
+        <h3>Crew</h3>
+        <div class="ednote">Initials only. Leave a box empty if you do not know.</div>
+        ${crewBoxesHTML(t.k, t.onboard || {})}
+        <label>Starts on<br><input data-crew-starts type="date" value="${esc(phoneDay())}"></label>
+        ${nextCrewHTML(t)}
+        <div class="sharebar"><button type="button" id="edCrewClear">Clear all</button></div>
+      </div>
+      <div id="edTail" class="edsec"${tailKind ? "" : " hidden"}>
+        <h3>Tail</h3>
         <label>N-number<br><span class="nlook"><input data-f="r" value="${esc(t.r)}"><button type="button" id="edLookup">Look up</button></span></label>
+      </div>
+      <div class="edsec"><h3>MAP and days off</h3>
+        <div class="edsub">Federal MAP</div>
+        <div class="ednote">MAP windows decide On MAP and Off MAP.</div>
+        <div id="edMaps">${mapRows(t.mp)}</div>
+        <button type="button" class="edbtn" data-mpadd>Add MAP window</button>
+        <div class="edsub" style="margin-top:12px">State contract</div>
+        <div id="edContracts">${(t.sc || []).map(scRow).join("")}</div>
+        <button type="button" class="edbtn" data-scadd>Add state contract</button>
+        <div class="ednote" style="margin-top:8px">Days off</div>
+        ${daysOffEditorHTML(t)}
+      </div>
+      <div class="edsec"><h3>Aircraft details</h3>
+      <div class="edgrid">
+        ${input("id", "Tanker number", t.id)}
+        ${tailKind ? "" : `<label>N-number<br><span class="nlook"><input data-f="r" value="${esc(t.r)}"><button type="button" id="edLookup">Look up</button></span></label>`}
         ${input("t", "Make and model", t.t)}
         <label class="wide">Silhouette<br><span class="silrow"><select data-f="sil">${silOptions(t.sil)}</select><span id="edSilPrev"></span></span></label>
         ${input("o", "Owner", t.o)}
@@ -3533,27 +3758,15 @@ function edFormHTML(): string {
         <label>Delay before takeoff (min)<br><input data-f="delay" inputmode="decimal" placeholder="10 (standard)" value="${t.delay != null ? esc(String(t.delay)) : ""}"></label>
       </div>
       <div id="edLead" class="edgrid" style="margin-top:8px"${t.k === "lead" ? "" : " hidden"}>
-        <label>Type<br><select data-f="role"><option value="leadplane"${leadRole(t) !== "asm" ? " selected" : ""}>Leadplane</option><option value="asm"${t.role === "asm" ? " selected" : ""}>ASM</option></select></label>
+        ${QUAL_KEYS.map((key) => `<label class="edcheck"><input type="checkbox" data-f="q_${key}"${t.q && t.q[key as keyof typeof t.q] ? " checked" : ""}> ${esc(QUAL_CODES[key])} · ${esc(QUAL_WORDS[key])}</label>`).join("")}
         <label class="edcheck"><input type="checkbox" data-f="leadMatch"${t.leadMatch === false ? "" : " checked"}> Use in Lead/ASM matching</label>
+        <div class="ednote">${esc(supervisionLabel(t))}${todayRole(t) === "training" ? " · " + esc(TRAINING_NOTE) : ""}</div>
       </div>
-      </div>
-      </div>
-      <div class="edsec"><h3>Used by the tool, not printed on the card</h3><div class="edgrid">
+      <div class="edgrid" style="margin-top:8px">
         ${input("h", "ADS-B hex", t.h, note("Matches the live feed. Blank means no position."))}
         ${input("g", "Gallons", String(t.g), note("Used on ETE and the ramp line."))}
-      </div></div>
-      <div class="edsec"><h3>MAP and days off</h3>
-        <div class="edsub">Federal MAP</div>
-        <div class="ednote">MAP windows decide On MAP and Off MAP.</div>
-        <div id="edMaps">${mapRows(t.mp)}</div>
-        <button type="button" class="edbtn" data-mpadd>Add MAP window</button>
-        <div class="edsub" style="margin-top:12px">State contract</div>
-        <div id="edContracts">${(t.sc || []).map(scRow).join("")}</div>
-        <button type="button" class="edbtn" data-scadd>Add state contract</button>
-        <div class="ednote" style="margin-top:8px">Days off</div>
-        ${daysOffEditorHTML(t)}
       </div>
-      <div class="sharebar"><button type="button" id="edSave">Save</button>${edNew ? "" : `<button type="button" id="edRemove">Remove</button>`}${!edNew && reallyEdited("fleet", edKey) ? `<button type="button" id="edOriginal">Use original</button>` : ""}</div>
+      </div>
     </form>`;
   }
   const b = edDraft as Base;
@@ -3569,7 +3782,11 @@ function edFormHTML(): string {
     ["bf", "FAA coordinates", b.bf, "Shown as a tag when the point was backfilled from FAA data."],
   ];
   return `<form class="edform" id="edRecord">
+    <div class="edstick">
+    <h2>${esc(edNew ? "New base" : b.c)}</h2>
     <div id="edErr" class="ederr"></div>
+    ${saveButtons("base")}
+    </div>
     <div class="edsec"><h3>Name and place</h3><div class="edgrid">
       ${input("n", "Name", b.n, "", true)}
       ${input("c", "Code", b.c)}
@@ -3601,7 +3818,6 @@ function edFormHTML(): string {
       <div id="edMaps">${mapRows(b.mp)}</div>
       <button type="button" class="edbtn" data-mpadd>Add MAP window</button>
     </div>
-    <div class="sharebar"><button type="button" id="edSave">Save</button>${edNew ? "" : `<button type="button" id="edRemove">Remove</button>`}${!edNew && reallyEdited("base", edKey) ? `<button type="button" id="edOriginal">Use original</button>` : ""}</div>
   </form>`;
 }
 
@@ -3768,12 +3984,13 @@ async function saveEditor(forcedVersion?: number) {
   }
   localStorage.setItem(EDITOR_NAME_KEY, name);
   if (edKind === "fleet") {
+    applyKnownTail();
     const read = readTail();
     if ("error" in read) {
       showEdErr(read.error);
       return;
     }
-    const others = F.filter((t) => edNew || t.id !== edKey);
+    const others = F.filter((t) => (edNew || t.id !== edKey) && !((read.tail.k === "lead" || read.tail.k === "aa") && t.h && t.h === read.tail.h && (t.k === "lead" || t.k === "aa")));
     const err = tailError(read.tail, others);
     if (err) {
       showEdErr(err);
@@ -3786,10 +4003,25 @@ async function saveEditor(forcedVersion?: number) {
     saveBusy = true;
     setSaveButtons(true);
     edToast("Saving...");
+    if (read.tail.r) {
+      const looked = hexForNNumber(read.tail.r);
+      if (looked) read.tail.h = looked;
+    }
     const key = edNew ? read.tail.id : edKey || read.tail.id;
     let result: { status: number; body: Record<string, unknown> };
     try {
-      result = await postRoster("/api/roster/save", { kind: "fleet", key, version: forcedVersion ?? saveVersion("fleet", key, edNew), record: read.tail, name });
+      result = await postRoster("/api/roster/save", fleetSaveBody(key, read.tail, name, forcedVersion ?? saveVersion("fleet", key, edNew)));
+        if (result.status === 409 && result.body.moveTail) {
+        const from = String(result.body.from || "");
+        const to = String(result.body.to || key);
+        const tailName = String(result.body.tail || read.tail.r || "");
+        if (!window.confirm(`Move ${tailName} from ${from} to ${to}? ${from} will have no aircraft.`)) {
+          saveBusy = false;
+          setSaveButtons(false);
+          return;
+        }
+        result = await postRoster("/api/roster/save", { ...fleetSaveBody(key, read.tail, name, forcedVersion ?? saveVersion("fleet", key, edNew)), moveTail: true });
+      }
     } finally {
       saveBusy = false;
       setSaveButtons(false);
@@ -3805,7 +4037,7 @@ async function saveEditor(forcedVersion?: number) {
       showEdErr("Not saved. " + String(result.body.error || "The server did not save it."));
       return;
     }
-    applyRoster(result.body.bases as Base[], result.body.fleet as Tail[], result.body.versions as { fleet: Record<string, number>; bases: Record<string, number> }, Number(result.body.rev));
+    applyRoster(result.body.bases as Base[], result.body.fleet as Tail[], result.body.versions as { fleet: Record<string, number>; bases: Record<string, number> }, Number(result.body.rev), result.body.assigns as typeof rosterAssigns, typeof result.body.daySig === "string" ? result.body.daySig : undefined);
     editorDirty = false;
     rosterConflict = "";
     edKey = read.tail.id;
@@ -3857,7 +4089,8 @@ async function saveEditor(forcedVersion?: number) {
   edNew = false;
   edQuery = "";
   jaFarOk = false;
-  edToast("Saved for everyone.");
+  const starts = (document.querySelector("#edForm [data-crew-starts]") as HTMLInputElement | null)?.value || "";
+  edToast(starts && starts > phoneDay() ? "Saved. New crew starts " + monthDay(starts) + "." : "Saved for everyone.");
   void paintRosterLog(true);
   render();
 }
@@ -3883,6 +4116,7 @@ async function paintRosterLog(reset = false) {
     return `<div class="ednote">${esc(when)} · ${esc(row.name)} · ${esc(row.summary)} <button type="button" data-undo="${esc(row.id)}">Undo</button></div>`;
   }).join("");
   box.innerHTML = `<h3>Recent changes</h3>${rows || `<div class="ednote">No changes yet.</div>`}${rosterLogMore ? `<button type="button" id="rosterMore">Show more</button>` : ""}`;
+  if (mode === "editor" && !editorDirty && document.getElementById("edRecord")) renderEditor(true);
 }
 
 function stableValue(value: unknown): string {
@@ -3985,10 +4219,51 @@ function groupUndoHTML(): string {
     : `<div class="stalewarn">Everything in this group changed since (${list}), so nothing can be undone. <button type="button" id="groupUndoNo">OK</button></div>`;
 }
 function afterGroupSave(body: Record<string, unknown>, message: string) {
-  applyRoster(body.bases as Base[], body.fleet as Tail[], body.versions as { fleet: Record<string, number>; bases: Record<string, number> }, Number(body.rev));
+  applyRoster(body.bases as Base[], body.fleet as Tail[], body.versions as { fleet: Record<string, number>; bases: Record<string, number> }, Number(body.rev), body.assigns as typeof rosterAssigns);
   reloadOpenEditor();
   if (!edDraft && !edNew) edKey = null;
   edToast(message);
+  void paintRosterLog(true);
+  render();
+}
+
+let crewImportBusy = false;
+async function previewCrewFile() {
+  const input = $("edCrewFile") as HTMLInputElement;
+  const file = input.files && input.files[0];
+  input.value = "";
+  if (!file || crewImportBusy) return;
+  crewImportBusy = true;
+  try {
+  await previewCrewFileNow(file);
+  } finally {
+    crewImportBusy = false;
+  }
+}
+
+async function previewCrewFileNow(file: File) {
+  const text = await file.text();
+  const preview = await postRoster("/api/roster/import-crews-preview", { file: text });
+  if (preview.status !== 200) {
+    edToast(String(preview.body.error || "That file could not be read."));
+    return;
+  }
+  const plan = preview.body.plan as { added: unknown[]; changed: unknown[]; same: unknown[]; problems: { reason: string }[]; moves?: { tail: string; from: string; to: string }[] };
+  const moves = (plan.moves || []).map((move) => `${move.tail} moves from ${move.from} to ${move.to}`).join("; ");
+  const ok = window.confirm(`Import crews? New ${plan.added.length}, changed ${plan.changed.length}, unchanged ${plan.same.length}, problems ${plan.problems.length}.${moves ? " " + moves : ""}`);
+  if (!ok) return;
+  const name = editorName();
+  if (!name) {
+    edToast("Type your name before the first save.");
+    return;
+  }
+  const saved = await postRoster("/api/roster/import-crews", { file: text, name });
+  if (saved.status !== 200) {
+    edToast(String(saved.body.error || "Not saved."));
+    return;
+  }
+  applyRoster(saved.body.bases as Base[], saved.body.fleet as Tail[], saved.body.versions as { fleet: Record<string, number>; bases: Record<string, number> }, Number(saved.body.rev), saved.body.assigns as typeof rosterAssigns);
+  edToast("Crews imported");
   void paintRosterLog(true);
   render();
 }
@@ -4318,7 +4593,7 @@ function paintHistory() {
       .join(" · ") +
     "</div>";
   el.innerHTML = `<div class="card"><button class="histclose" type="button">Close</button>
-    <div class="bname">${esc(state.id)} · ${esc(state.reg)} · history</div>
+    <div class="bname">${esc(callSignOnDay(rosterAssigns, state.hex, state.open || recentDayKeys(1, state.zone)[0], state.id) || state.id)} · ${esc(state.reg)} · history</div>
     ${rows}${more}
     <div class="hint">From ADS-B. Missing signal can hide movement.</div>
     ${state.hex ? links : ""}${loaderHTML()}</div>`;
@@ -4375,7 +4650,7 @@ async function showHistory(hex: string, id = "") {
   histState = {
     zone: here,
     hex,
-    id: fl.id,
+    id: (hex && callSignOnDay(rosterAssigns, hex, today, fl.id)) || fl.id,
     reg: fl.r,
     shown: 7,
     open: today,
@@ -5411,6 +5686,44 @@ function bind() {
     name: editorName,
     saved: afterGroupSave,
   });
+  $("edImportCrews").onclick = () => ($("edCrewFile") as HTMLInputElement).click();
+  ($("edCrewFile") as HTMLInputElement).onchange = () => void previewCrewFile();
+  $("edForm").addEventListener("click", (e) => {
+    const addMech = (e.target as HTMLElement).closest("[data-add-mech]");
+    if (addMech) {
+      const box = document.createElement("label");
+      const count = document.querySelectorAll("#edForm [data-crew=mech]").length;
+      box.innerHTML = `Mechanic ${count + 1}<input data-crew="mech" data-crew-many="1" maxlength="3">`;
+      addMech.before(box);
+      if (document.querySelectorAll("#edForm [data-crew=mech]").length >= 4) addMech.remove();
+      return;
+    }
+    const changeCrew = (e.target as HTMLElement).closest("#edCrewChange");
+    if (changeCrew) {
+      const tail = edDraft as Tail | null;
+      const next = tail?.nextCrew;
+      if (!next) return;
+      document.querySelectorAll<HTMLInputElement>("#edForm [data-crew]").forEach((box) => { box.value = ""; });
+      for (const [key, value] of Object.entries(next.positions || {})) {
+        const boxes = [...document.querySelectorAll<HTMLInputElement>(`#edForm [data-crew="${key}"]`)];
+        const list = Array.isArray(value) ? value : [value];
+        list.forEach((item, index) => { if (boxes[index]) boxes[index].value = String(item || ""); });
+      }
+      const starts = document.querySelector("[data-crew-starts]") as HTMLInputElement | null;
+      if (starts) starts.value = next.starts;
+      editorDirty = true;
+      return;
+    }
+    const dropCrew = (e.target as HTMLElement).closest("#edCrewDrop");
+    if (dropCrew) {
+      void removeNextCrew();
+      return;
+    }
+    const clearCrew = (e.target as HTMLElement).closest("#edCrewClear");
+    if (!clearCrew) return;
+    document.querySelectorAll<HTMLInputElement>("#edForm [data-crew]").forEach((box) => { box.value = ""; });
+    editorDirty = true;
+  });
   $("deckPanel").addEventListener("click", (e) => {
     const jett = (e.target as HTMLElement).closest("[data-jett]") as HTMLElement | null;
     if (jett) {
@@ -5599,6 +5912,7 @@ function bind() {
   $("edForm").addEventListener("input", (e) => {
     editorDirty = true;
     const el = e.target as HTMLInputElement;
+    if (el.dataset.f === "r") applyKnownTail();
     if (el.id === "jaFar") jaFarOk = el.checked;
     else if (el.closest("[data-ja]") || el.dataset.f === "la" || el.dataset.f === "lo") {
       jaFarOk = false;
@@ -5838,6 +6152,7 @@ function bind() {
         openVersion = recordVersion("base", edKey);
       }
       render();
+      document.getElementById("edRecord")?.scrollIntoView({ block: "start" });
       return;
     }
     if (t.closest("[data-jaadd]")) {
@@ -6012,7 +6327,7 @@ function bind() {
           render();
           return;
         }
-        if (result.status === 409) {
+        if (result.status === 409 && result.body.conflict) {
           const kind = result.body.kind === "base" ? "base" : "fleet";
           pendingConflict = {
             kind,
@@ -6253,6 +6568,7 @@ export async function boot() {
   initMap();
   await seenReady;
   render();
+  if (mode === "editor") void paintRosterLog(true);
   lastSeenLoader.start();
   startLastSeenPoll();
   window.setInterval(() => void loadSharedRoster(true), 30000);

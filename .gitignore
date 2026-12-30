@@ -6,3 +6,5 @@ dist/
 uploads/
 server/local-settings.json
 data/
+tanker-tv-crew-import.json
+**/tanker-tv-crew-import.json
