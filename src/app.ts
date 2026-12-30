@@ -2014,6 +2014,8 @@ function eteHTML(b: Base, d: number) {
     if (rowDay) {
       if (lit.kind === "early") {
         light = `<span class="eteflag">Arrives before ${(rowDay.place ? rowDay.alaska : ak) ? "civil dawn" : "sunrise − 30 min"} (${fmtClock(rowDay.start, rowDay.tz, true)}), no drops</span>`;
+      } else if (ret?.late && arr <= rowDay.cutoff) {
+        light = `<span class="eteflag">Too late to land by pumpkin, no drops</span>`;
       } else if (lit.kind === "late") {
         light = `<span class="eteflag">Arrives after pumpkin (${fmtClock(rowDay.cutoff, rowDay.tz, true)}), no drops</span>`;
       } else if (lit.kind === "low") {
