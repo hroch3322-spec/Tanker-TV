@@ -1318,11 +1318,12 @@ async function handleApi(req, res) {
     const snap = rosterStore.snapshot({ day, zones });
     const revRaw = url.searchParams.get("rev");
     const rev = Number(revRaw);
-    if (!day && revRaw != null && revRaw !== "" && Number.isFinite(rev) && rev === snap.rev) {
-      json(res, 200, { ok: true, unchanged: true, rev: snap.rev, warning: snap.warning || undefined, saving: snap.saving });
+    const seen = url.searchParams.get("seen") || "";
+    if (revRaw != null && revRaw !== "" && Number.isFinite(rev) && rev === snap.rev && seen && seen === snap.daySig) {
+      json(res, 200, { ok: true, unchanged: true, rev: snap.rev, daySig: snap.daySig, warning: snap.warning || undefined, saving: snap.saving });
       return true;
     }
-    json(res, 200, { ok: true, rev: snap.rev, fleet: snap.fleet, bases: snap.bases, versions: snap.versions, assigns: snap.assigns, warning: snap.warning || undefined, saving: snap.saving });
+    json(res, 200, { ok: true, rev: snap.rev, daySig: snap.daySig, fleet: snap.fleet, bases: snap.bases, versions: snap.versions, assigns: snap.assigns, warning: snap.warning || undefined, saving: snap.saving });
     return true;
   }
   if (path === "/api/roster/log" && req.method === "GET") {
@@ -1339,13 +1340,9 @@ async function handleApi(req, res) {
     json(res, 200, { ok: true, rev: snap.rev, fleet: snap.fleet.map((row) => ({ id: row.id, q: row.q, onboard: row.onboard, crewEntered: row.crewEntered, ms: row.ms })), assigns: snap.assigns });
     return true;
   }
-  if ((path === "/api/roster/save" || path === "/api/roster/import" || path === "/api/roster/import-preview" || path === "/api/roster/remove" || path === "/api/roster/undo" || path === "/api/roster/restore" || path === "/api/roster/onboard" || path === "/api/roster/import-crews" || path === "/api/roster/import-crews-preview") && req.method === "POST") {
+  if ((path === "/api/roster/save" || path === "/api/roster/import" || path === "/api/roster/import-preview" || path === "/api/roster/remove" || path === "/api/roster/undo" || path === "/api/roster/restore" || path === "/api/roster/import-crews" || path === "/api/roster/import-crews-preview") && req.method === "POST") {
     const looking = path.endsWith("/import-crews-preview");
-    if (!looking && !sessionApproved(req) && path !== "/api/roster/onboard") {
-      json(res, 401, { ok: false, error: "Editor locked, sign in again" });
-      return true;
-    }
-    if (path === "/api/roster/onboard" && !sessionApproved(req)) {
+    if (!looking && !sessionApproved(req)) {
       json(res, 401, { ok: false, error: "Editor locked, sign in again" });
       return true;
     }
@@ -1371,10 +1368,8 @@ async function handleApi(req, res) {
     if (!body || typeof body !== "object") body = {};
     const result = path.endsWith("/import-crews-preview")
       ? rosterStore.previewCrews(body)
-      : path.endsWith("/import-crews")
+        : path.endsWith("/import-crews")
         ? await rosterStore.importCrews(body)
-          : path.endsWith("/onboard")
-          ? await rosterStore.saveOnboard(body)
           : path.endsWith("/import-preview")
                 ? rosterStore.previewImport(body)
                 : path.endsWith("/import")

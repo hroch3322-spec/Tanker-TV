@@ -49,7 +49,7 @@ import {
   type LeadFix,
   type LeadNeed,
 } from "./lib/leadAsm";
-import { canBeGreen, crewAgeText, maffsQualified, mapDaysFromEnd, mapEndFromDays, monthDay, phoneDay, POSITIONS, QUAL_CODES, QUAL_KEYS, QUAL_WORDS, STATUS, STATUS_ORDER, supervisionLabel, todayRole, TRAINING_NOTE } from "./lib/crews.mjs";
+import { canBeGreen, crewAgeText, maffsQualified, monthDay, phoneDay, POSITIONS, QUAL_CODES, QUAL_KEYS, QUAL_WORDS, STATUS, STATUS_ORDER, supervisionLabel, todayRole, TRAINING_NOTE } from "./lib/crews.mjs";
 import { callSignOnDay } from "./lib/crews.mjs";
 import {
   FLEET_FILTERS,
@@ -2144,15 +2144,36 @@ function kindChip(fl: Tail): string {
 
 function crewBoxesHTML(kind: string, onboard: Record<string, string | string[]>): string {
   const spec = POSITIONS[kind === "vlat" ? "vlat" : kind] || [];
-  return spec.map((pos) => {
+  return `<div class="crewgrid">${spec.map((pos) => {
     if (!pos.many) {
       const value = onboard[pos.key];
-      return `<label>${esc(pos.label)}<br><input data-crew="${esc(pos.key)}" maxlength="3" value="${esc(Array.isArray(value) ? "" : String(value || ""))}"></label>`;
+      return `<label>${esc(pos.label)}<input data-crew="${esc(pos.key)}" maxlength="3" value="${esc(Array.isArray(value) ? "" : String(value || ""))}"></label>`;
     }
     const list = Array.isArray(onboard[pos.key]) ? (onboard[pos.key] as string[]) : onboard[pos.key] ? [String(onboard[pos.key])] : [""];
-    const boxes = (list.length ? list : [""]).slice(0, 4).map((value, index) => `<label>${esc(pos.label)}${index ? " " + (index + 1) : ""}<br><input data-crew="${esc(pos.key)}" data-crew-many="1" maxlength="3" value="${esc(value)}"></label>`).join("");
+    const boxes = (list.length ? list : [""]).slice(0, 4).map((value, index) => `<label>${esc(pos.label)}${index ? " " + (index + 1) : ""}<input data-crew="${esc(pos.key)}" data-crew-many="1" maxlength="3" value="${esc(value)}"></label>`).join("");
     return `${boxes}${list.length < 4 ? `<button type="button" class="edbtn" data-add-mech>Add mechanic</button>` : ""}`;
-  }).join("");
+  }).join("")}</div>`;
+}
+
+function crewLine(kind: string, positions: Record<string, string | string[]> | undefined): string {
+  const spec = POSITIONS[kind === "vlat" ? "vlat" : kind] || [];
+  const bits: string[] = [];
+  for (const pos of spec) {
+    const value = positions?.[pos.key];
+    const text = Array.isArray(value) ? value.filter(Boolean).join(", ") : value;
+    if (text) bits.push(String(text));
+  }
+  return bits.join(" / ");
+}
+
+function nextCrewHTML(t: Tail): string {
+  if (!t.nextCrew || !t.nextCrew.starts) return "";
+  const line = crewLine(t.k, t.nextCrew.positions);
+  return `<div class="ednote" id="edNextCrew">Next crew starts ${esc(monthDay(t.nextCrew.starts))}${line ? ": " + esc(line) : ""} <button type="button" class="edbtn" id="edCrewChange">Change</button> <button type="button" class="edbtn" id="edCrewDrop">Remove</button></div>`;
+}
+
+function saveButtons(kind: "fleet" | "base"): string {
+  return `<div class="sharebar"><button type="button" id="edSave">Save</button>${edNew ? "" : `<button type="button" id="edRemove">Remove</button>`}${!edNew && reallyEdited(kind, edKey) ? `<button type="button" id="edOriginal">Use original</button>` : ""}</div>`;
 }
 
 function crewCardHTML(fl: Tail): string {
@@ -2926,6 +2947,7 @@ function setSaveButtons(disabled: boolean) {
 const ROSTER_CACHE_KEY = "atv_roster_cache";
 const EDITOR_NAME_KEY = "atv_editor_name";
 let rosterRev = 0;
+let rosterSeen = "";
 let rosterVersions: { fleet: Record<string, number>; bases: Record<string, number> } = { fleet: {}, bases: {} };
 let rosterReady = false;
 let rosterSavingOn = true;
@@ -2945,7 +2967,8 @@ function rememberRosterCache() {
 
 let quietApply = false;
 
-function applyRoster(bases: Base[], fleet: Tail[], versions?: { fleet: Record<string, number>; bases: Record<string, number> }, rev?: number, assigns?: typeof rosterAssigns) {
+function applyRoster(bases: Base[], fleet: Tail[], versions?: { fleet: Record<string, number>; bases: Record<string, number> }, rev?: number, assigns?: typeof rosterAssigns, daySig?: string) {
+  if (typeof daySig === "string") rosterSeen = daySig;
   if (assigns) rosterAssigns = assigns;
   const openKey = edKey;
   const openKind = edKind;
@@ -2989,7 +3012,7 @@ function loadCachedRoster() {
 async function loadSharedRoster(quiet = false) {
   try {
     const day = encodeURIComponent(phoneDay());
-    const query = quiet && rosterRev ? `?rev=${rosterRev}&day=${day}` : `?day=${day}`;
+    const query = quiet && rosterRev && rosterSeen ? `?rev=${rosterRev}&day=${day}&seen=${encodeURIComponent(rosterSeen)}` : `?day=${day}`;
     const ctrl = new AbortController();
     const timer = window.setTimeout(() => ctrl.abort(), quiet ? 15000 : 10000);
     const r = await apiFetch("/api/roster" + query, { cache: "no-store", signal: ctrl.signal }).finally(() => window.clearTimeout(timer));
@@ -3005,7 +3028,7 @@ async function loadSharedRoster(quiet = false) {
     const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const focusId = active?.id || "";
     quietApply = quiet;
-    applyRoster(body.bases, body.fleet, body.versions, body.rev, body.assigns);
+    applyRoster(body.bases, body.fleet, body.versions, body.rev, body.assigns, typeof body.daySig === "string" ? body.daySig : undefined);
     quietApply = false;
     rosterBanner = body.warning || "";
     rosterSavingOn = body.saving !== false;
@@ -3139,6 +3162,65 @@ function fieldVal(name: string): string {
 function fieldOn(name: string): boolean {
   const el = document.querySelector(`#edForm [data-f="${name}"]`) as HTMLInputElement | null;
   return !!el?.checked;
+}
+
+function applyKnownTail() {
+  const box = document.querySelector('#edForm [data-f="r"]') as HTMLInputElement | null;
+  const current = edDraft as Tail | null;
+  if (!box || !current || edKind !== "fleet") return;
+  const n = box.value.trim().toUpperCase();
+  if (!n || n === String(current.r || "").toUpperCase()) return;
+  const known = F.find((row) => row.id !== current.id && String(row.r || "").toUpperCase() === n);
+  const set = (name: string, value: string) => {
+    const el = document.querySelector(`#edForm [data-f="${name}"]`) as HTMLInputElement | HTMLSelectElement | null;
+    if (el) el.value = value;
+  };
+  if (known) {
+    set("t", known.t || "");
+    set("sil", known.sil || "");
+    set("o", known.o || "");
+    set("h", known.h || hexForNNumber(n) || "");
+    set("g", known.g != null ? String(known.g) : "");
+    set("spd", known.spd != null ? String(known.spd) : "");
+    set("delay", known.delay != null ? String(known.delay) : "");
+  } else {
+    set("t", "");
+    set("sil", "");
+    set("o", "");
+    set("spd", "");
+    set("delay", "");
+    set("h", hexForNNumber(n) || "");
+  }
+  paintSilPreview();
+}
+
+async function removeNextCrew() {
+  const tail = edDraft as Tail | null;
+  if (!tail || !tail.nextCrew || !edKey) return;
+  const versions = rosterVersions as { onboard?: Record<string, number> };
+  const result = await postRoster("/api/roster/save", {
+    kind: "fleet",
+    key: edKey,
+    version: openVersion,
+    record: tail,
+    name: editorName(),
+    q: tail.q,
+    day: phoneDay(),
+    crewRemove: tail.nextCrew.starts,
+    crewVersion: versions.onboard?.[edKey] || 0,
+  });
+  if (result.status !== 200 || result.body.ok !== true) {
+    showEdErr("Not saved. " + String(result.body.error || "The server did not save it."));
+    return;
+  }
+  applyRoster(result.body.bases as Base[], result.body.fleet as Tail[], result.body.versions as { fleet: Record<string, number>; bases: Record<string, number> }, Number(result.body.rev), result.body.assigns as typeof rosterAssigns, typeof result.body.daySig === "string" ? result.body.daySig : undefined);
+  const savedTail = F.find((row) => row.id === edKey) || tail;
+  edDraft = structuredClone(savedTail);
+  openVersion = recordVersion("fleet", edKey);
+  editorDirty = false;
+  edToast("Saved for everyone.");
+  void paintRosterLog(true);
+  render();
 }
 
 function readTail(keepEmpty = false): { tail: Tail } | { error: string } {
@@ -3615,16 +3697,46 @@ function edFormHTML(): string {
   if (!edDraft) return `<div class="edform edempty">Pick a row, or add one.</div>`;
   if (edKind === "fleet") {
     const t = edDraft as Tail;
+    const tailKind = t.k === "lead" || t.k === "aa";
     return `<form class="edform" id="edRecord">
       <div class="edstick">
-      <div id="edErr" class="ederr"></div>
-      <div class="edsec"><h3>On the board</h3>
+      <h2>${esc(edNew ? "New aircraft" : t.id)}</h2>
       ${updatedLine(t) || `<div id="edUpdated"></div>`}
+      <div id="edErr" class="ederr"></div>
+      ${saveButtons("fleet")}
+      </div>
+      <div class="edsec"><h3>Status</h3>
       <div class="edgrid">
         <label>Status<br><select data-status>${[["", "Automatic (from MAP and days off)"], ...STATUS_ORDER.map((code) => [code, code === "tvl" ? "Travel" : STATUS[code].words])].map(([code, words]) => `<option value="${code}"${(t.ms || "") === code ? " selected" : ""}>${esc(words)}</option>`).join("")}</select></label>
         <label>Until<br><input data-until type="date" value="${esc(t.statusUntil || "")}"></label>
-        ${input("id", "Tanker number", t.id)}
+      </div></div>
+      <div id="edCrew" class="edsec"${POSITIONS[t.k] || t.k === "vlat" ? "" : " hidden"}>
+        <h3>Crew</h3>
+        <div class="ednote">Initials only. Leave a box empty if you do not know.</div>
+        ${crewBoxesHTML(t.k, t.onboard || {})}
+        <label>Starts on<br><input data-crew-starts type="date" value="${esc(phoneDay())}"></label>
+        ${nextCrewHTML(t)}
+        <div class="sharebar"><button type="button" id="edCrewClear">Clear all</button></div>
+      </div>
+      <div id="edTail" class="edsec"${tailKind ? "" : " hidden"}>
+        <h3>Tail</h3>
         <label>N-number<br><span class="nlook"><input data-f="r" value="${esc(t.r)}"><button type="button" id="edLookup">Look up</button></span></label>
+      </div>
+      <div class="edsec"><h3>MAP and days off</h3>
+        <div class="edsub">Federal MAP</div>
+        <div class="ednote">MAP windows decide On MAP and Off MAP.</div>
+        <div id="edMaps">${mapRows(t.mp)}</div>
+        <button type="button" class="edbtn" data-mpadd>Add MAP window</button>
+        <div class="edsub" style="margin-top:12px">State contract</div>
+        <div id="edContracts">${(t.sc || []).map(scRow).join("")}</div>
+        <button type="button" class="edbtn" data-scadd>Add state contract</button>
+        <div class="ednote" style="margin-top:8px">Days off</div>
+        ${daysOffEditorHTML(t)}
+      </div>
+      <div class="edsec"><h3>Aircraft details</h3>
+      <div class="edgrid">
+        ${input("id", "Tanker number", t.id)}
+        ${tailKind ? "" : `<label>N-number<br><span class="nlook"><input data-f="r" value="${esc(t.r)}"><button type="button" id="edLookup">Look up</button></span></label>`}
         ${input("t", "Make and model", t.t)}
         <label class="wide">Silhouette<br><span class="silrow"><select data-f="sil">${silOptions(t.sil)}</select><span id="edSilPrev"></span></span></label>
         ${input("o", "Owner", t.o)}
@@ -3650,31 +3762,11 @@ function edFormHTML(): string {
         <label class="edcheck"><input type="checkbox" data-f="leadMatch"${t.leadMatch === false ? "" : " checked"}> Use in Lead/ASM matching</label>
         <div class="ednote">${esc(supervisionLabel(t))}${todayRole(t) === "training" ? " · " + esc(TRAINING_NOTE) : ""}</div>
       </div>
-      <div id="edCrew" class="edsec"${POSITIONS[t.k] || t.k === "vlat" ? "" : " hidden"}>
-        <h3>Crew</h3>
-        <div class="ednote">Initials only. Leave a box empty if you do not know.</div>
-        ${crewBoxesHTML(t.k, t.onboard || {})}
-        <label>Starts on<br><input data-crew-starts type="date" value="${esc(phoneDay())}"></label>
-        <div class="sharebar"><button type="button" id="edCrewClear">Clear all</button></div>
-      </div>
-      </div>
-      </div>
-      <div class="edsec"><h3>Used by the tool, not printed on the card</h3><div class="edgrid">
+      <div class="edgrid" style="margin-top:8px">
         ${input("h", "ADS-B hex", t.h, note("Matches the live feed. Blank means no position."))}
         ${input("g", "Gallons", String(t.g), note("Used on ETE and the ramp line."))}
-      </div></div>
-      <div class="edsec"><h3>MAP and days off</h3>
-        <div class="edsub">Federal MAP</div>
-        <div class="ednote">MAP windows decide On MAP and Off MAP.</div>
-        <div id="edMaps">${mapRows(t.mp)}</div>
-        <button type="button" class="edbtn" data-mpadd>Add MAP window</button>
-        <div class="edsub" style="margin-top:12px">State contract</div>
-        <div id="edContracts">${(t.sc || []).map(scRow).join("")}</div>
-        <button type="button" class="edbtn" data-scadd>Add state contract</button>
-        <div class="ednote" style="margin-top:8px">Days off</div>
-        ${daysOffEditorHTML(t)}
       </div>
-      <div class="sharebar"><button type="button" id="edSave">Save</button>${edNew ? "" : `<button type="button" id="edRemove">Remove</button>`}${!edNew && reallyEdited("fleet", edKey) ? `<button type="button" id="edOriginal">Use original</button>` : ""}</div>
+      </div>
     </form>`;
   }
   const b = edDraft as Base;
@@ -3690,7 +3782,11 @@ function edFormHTML(): string {
     ["bf", "FAA coordinates", b.bf, "Shown as a tag when the point was backfilled from FAA data."],
   ];
   return `<form class="edform" id="edRecord">
+    <div class="edstick">
+    <h2>${esc(edNew ? "New base" : b.c)}</h2>
     <div id="edErr" class="ederr"></div>
+    ${saveButtons("base")}
+    </div>
     <div class="edsec"><h3>Name and place</h3><div class="edgrid">
       ${input("n", "Name", b.n, "", true)}
       ${input("c", "Code", b.c)}
@@ -3722,7 +3818,6 @@ function edFormHTML(): string {
       <div id="edMaps">${mapRows(b.mp)}</div>
       <button type="button" class="edbtn" data-mpadd>Add MAP window</button>
     </div>
-    <div class="sharebar"><button type="button" id="edSave">Save</button>${edNew ? "" : `<button type="button" id="edRemove">Remove</button>`}${!edNew && reallyEdited("base", edKey) ? `<button type="button" id="edOriginal">Use original</button>` : ""}</div>
   </form>`;
 }
 
@@ -3889,6 +3984,7 @@ async function saveEditor(forcedVersion?: number) {
   }
   localStorage.setItem(EDITOR_NAME_KEY, name);
   if (edKind === "fleet") {
+    applyKnownTail();
     const read = readTail();
     if ("error" in read) {
       showEdErr(read.error);
@@ -3941,7 +4037,7 @@ async function saveEditor(forcedVersion?: number) {
       showEdErr("Not saved. " + String(result.body.error || "The server did not save it."));
       return;
     }
-    applyRoster(result.body.bases as Base[], result.body.fleet as Tail[], result.body.versions as { fleet: Record<string, number>; bases: Record<string, number> }, Number(result.body.rev), result.body.assigns as typeof rosterAssigns);
+    applyRoster(result.body.bases as Base[], result.body.fleet as Tail[], result.body.versions as { fleet: Record<string, number>; bases: Record<string, number> }, Number(result.body.rev), result.body.assigns as typeof rosterAssigns, typeof result.body.daySig === "string" ? result.body.daySig : undefined);
     editorDirty = false;
     rosterConflict = "";
     edKey = read.tail.id;
@@ -3993,7 +4089,8 @@ async function saveEditor(forcedVersion?: number) {
   edNew = false;
   edQuery = "";
   jaFarOk = false;
-  edToast("Saved for everyone.");
+  const starts = (document.querySelector("#edForm [data-crew-starts]") as HTMLInputElement | null)?.value || "";
+  edToast(starts && starts > phoneDay() ? "Saved. New crew starts " + monthDay(starts) + "." : "Saved for everyone.");
   void paintRosterLog(true);
   render();
 }
@@ -5595,9 +5692,31 @@ function bind() {
     const addMech = (e.target as HTMLElement).closest("[data-add-mech]");
     if (addMech) {
       const box = document.createElement("label");
-      box.innerHTML = `Mechanic<br><input data-crew="mech" data-crew-many="1" maxlength="3">`;
+      const count = document.querySelectorAll("#edForm [data-crew=mech]").length;
+      box.innerHTML = `Mechanic ${count + 1}<input data-crew="mech" data-crew-many="1" maxlength="3">`;
       addMech.before(box);
       if (document.querySelectorAll("#edForm [data-crew=mech]").length >= 4) addMech.remove();
+      return;
+    }
+    const changeCrew = (e.target as HTMLElement).closest("#edCrewChange");
+    if (changeCrew) {
+      const tail = edDraft as Tail | null;
+      const next = tail?.nextCrew;
+      if (!next) return;
+      document.querySelectorAll<HTMLInputElement>("#edForm [data-crew]").forEach((box) => { box.value = ""; });
+      for (const [key, value] of Object.entries(next.positions || {})) {
+        const boxes = [...document.querySelectorAll<HTMLInputElement>(`#edForm [data-crew="${key}"]`)];
+        const list = Array.isArray(value) ? value : [value];
+        list.forEach((item, index) => { if (boxes[index]) boxes[index].value = String(item || ""); });
+      }
+      const starts = document.querySelector("[data-crew-starts]") as HTMLInputElement | null;
+      if (starts) starts.value = next.starts;
+      editorDirty = true;
+      return;
+    }
+    const dropCrew = (e.target as HTMLElement).closest("#edCrewDrop");
+    if (dropCrew) {
+      void removeNextCrew();
       return;
     }
     const clearCrew = (e.target as HTMLElement).closest("#edCrewClear");
@@ -5793,6 +5912,7 @@ function bind() {
   $("edForm").addEventListener("input", (e) => {
     editorDirty = true;
     const el = e.target as HTMLInputElement;
+    if (el.dataset.f === "r") applyKnownTail();
     if (el.id === "jaFar") jaFarOk = el.checked;
     else if (el.closest("[data-ja]") || el.dataset.f === "la" || el.dataset.f === "lo") {
       jaFarOk = false;
@@ -6032,6 +6152,7 @@ function bind() {
         openVersion = recordVersion("base", edKey);
       }
       render();
+      document.getElementById("edRecord")?.scrollIntoView({ block: "start" });
       return;
     }
     if (t.closest("[data-jaadd]")) {

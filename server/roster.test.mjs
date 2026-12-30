@@ -103,10 +103,15 @@ describe("shared roster", () => {
     child = null;
     const port2 = await boot(dataDir);
     const cookie2 = await signIn(port2);
-    const after = await fetch(`http://127.0.0.1:${port2}/api/roster`, { headers: { Cookie: cookie2 } }).then((r) => r.json());
+    const after = await fetch(`http://127.0.0.1:${port2}/api/roster?day=2026-12-29`, { headers: { Cookie: cookie2 } }).then((r) => r.json());
     expect(after.fleet.some((row) => row.id === "T-900")).toBe(true);
-    const unchanged = await fetch(`http://127.0.0.1:${port2}/api/roster?rev=${after.rev}`, { headers: { Cookie: cookie2 } }).then((r) => r.json());
+    const unchangedRes = await fetch(`http://127.0.0.1:${port2}/api/roster?rev=${after.rev}&day=2026-12-29&seen=${encodeURIComponent(after.daySig)}`, { headers: { Cookie: cookie2 } });
+    const unchangedText = await unchangedRes.text();
+    const unchanged = JSON.parse(unchangedText);
     expect(unchanged.unchanged).toBe(true);
+    expect(unchangedText.length).toBeLessThan(200);
+    const full = await fetch(`http://127.0.0.1:${port2}/api/roster?day=2026-12-29`, { headers: { Cookie: cookie2 } }).then((r) => r.text());
+    expect(full.length).toBeGreaterThan(unchangedText.length * 10);
   }, 25000);
 
   it("sets a damaged roster aside and turns saving off when no copy is good", async () => {
@@ -340,7 +345,8 @@ describe("shared roster", () => {
     expect(app).toContain("if (mode === \"editor\") void paintRosterLog(true);");
     expect(app).toContain("reloadOpenEditor()");
     expect(app).not.toContain("rosterLog\")?.childElementCount");
-    expect(app).toContain("reallyEdited(\"fleet\", edKey)");
+    expect(app).toContain("reallyEdited(kind, edKey)");
+    expect(app).toContain("saveButtons(\"fleet\")");
   });
 
   it("keeps a weekday, refuses a bad weekday record, and lets the second save choose", async () => {

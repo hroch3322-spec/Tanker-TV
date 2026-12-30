@@ -103,13 +103,34 @@ describe("crew store", () => {
     const after = store.snapshot().fleet;
     expect(after.find((row) => row.id === "L-12").r).toBe(b.r);
     expect(after.find((row) => row.id === "L-15").r).toBe("");
+    expect(after.find((row) => row.id === "L-15").t).toBe("");
+  });
+
+  it("keeps the moved tail's own make and model", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "atv-crew-"));
+    const store = createRosterStore({ dataDir: dir, fleet, bases });
+    const from = store.snapshot().fleet.find((row) => row.id === "L-33");
+    const to = store.snapshot().fleet.find((row) => row.id === "L-16");
+    const moved = await store.save({ kind: "fleet", key: "L-16", version: 0, name: "Z", moveTail: true, q: to.q, record: { ...to, r: from.r, h: from.h } });
+    expect(moved.status).toBe(200);
+    const after = store.snapshot().fleet;
+    expect(after.find((row) => row.id === "L-16").r).toBe("N556MC");
+    expect(after.find((row) => row.id === "L-16").t).toBe(from.t);
+    expect(after.find((row) => row.id === "L-33").r).toBe("");
+    expect(after.find((row) => row.id === "L-33").t).toBe("");
+    const back = after.find((row) => row.id === "L-33");
+    const restored = await store.save({ kind: "fleet", key: "L-33", version: store.snapshot().versions.fleet["L-33"] || 0, name: "Z", moveTail: true, q: back.q, record: { ...back, r: from.r, h: from.h, t: "", o: "" } });
+    expect(restored.status).toBe(200);
+    expect(store.snapshot().fleet.find((row) => row.id === "L-33").t).toBe(from.t);
   });
 
   it("keeps a crew saved for the phone day when Denver is still yesterday", async () => {
     const dir = mkdtempSync(join(tmpdir(), "atv-crew-"));
     const store = createRosterStore({ dataDir: dir, fleet, bases, nowMs: () => Date.parse("2026-12-30T05:30:00Z") });
-    const saved = await store.saveOnboard({ key: "L-12", version: 0, name: "Z", starts: "2026-12-30", positions: { pic: "Z Z" } });
+    const live = store.snapshot({ day: "2026-12-29" }).fleet.find((row) => row.id === "L-12");
+    const saved = await store.save({ kind: "fleet", key: "L-12", version: 0, name: "Z", record: live, q: live.q, day: "2026-12-29", crew: { starts: "2026-12-30", positions: { pic: "Z Z" } }, crewVersion: 0 });
     expect(saved.status).toBe(200);
+    expect(store.snapshot({ day: "2026-12-29" }).fleet.find((row) => row.id === "L-12").nextCrew.starts).toBe("2026-12-30");
     const eastern = store.snapshot({ day: "2026-12-30" }).fleet.find((row) => row.id === "L-12");
     expect(eastern.onboard.pic).toBe("Z Z");
     const denver = store.snapshot({ day: "2026-12-29" }).fleet.find((row) => row.id === "L-12");

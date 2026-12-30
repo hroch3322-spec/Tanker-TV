@@ -81,6 +81,8 @@ export type Tail = {
   loose?: boolean;
   /** Day the current crew was entered, YYYY-MM-DD. */
   crewEntered?: string;
+  /** A crew saved for a later day. Initials only. */
+  nextCrew?: { starts: string; positions: Record<string, string | string[]> };
   /** Cruise speed, knots TAS. Required for a Leadplane or ASM ETE. */
   spd?: number;
   /** Minutes from start request to airborne. Added when the Lead/ASM is still on the ground. */

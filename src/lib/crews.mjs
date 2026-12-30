@@ -344,6 +344,8 @@ export function resolveFleet(fleet, split) {
     } else {
       next.r = "";
       next.h = "";
+      next.t = "";
+      next.sil = "";
     }
     const role = todayRole(next);
     if (role === "asm" || role === "leadplane") next.role = role;

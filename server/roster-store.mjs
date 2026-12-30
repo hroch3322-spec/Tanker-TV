@@ -2,7 +2,6 @@ import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, rea
 import { join } from "node:path";
 import { contractLogText, baseError, baseValueText, cleanBase, cleanName, cleanTail, daysOffLogText, hexForNNumber, importKind, jettisonFarError, kindWord, planImport, tailError } from "../src/lib/roster-rules.mjs";
 import {
-  ASSIGN_START,
   applyOverlaySplit,
   autoStatus,
   callSignOnDay,
@@ -11,16 +10,17 @@ import {
   crewOnDay,
   currentAssign,
   emptyQuals,
-  mapDaysFromEnd,
-  mapEndFromDays,
   migrateSplit,
+  monthDay,
   parseCrewImport,
   planCrewImport,
   resolveFleet,
   shipKey,
   splitsTail,
+  STATUS,
   tailHolder,
   todayRole,
+  waitingCrews,
   phoneDay,
 } from "../src/lib/crews.mjs";
 
@@ -115,6 +115,8 @@ export function createRosterStore(opts) {
       const next = { ...row };
       if (current && current.positions) next.onboard = current.positions;
       if (current) next.crewEntered = current.enteredDay;
+      const waiting = waitingCrews(hist, day)[0];
+      if (waiting) next.nextCrew = { starts: waiting.starts, positions: waiting.positions || {} };
       if (savedStatus && savedStatus.status && !(savedStatus.until && savedStatus.until < day)) {
         next.ms = savedStatus.status;
         if (savedStatus.since) next.statusSince = savedStatus.since;
@@ -335,16 +337,29 @@ export function createRosterStore(opts) {
     const reg = String(record.r || "").trim().toUpperCase();
     const key = shipKey(record);
     if (key) {
+      const openNow = currentAssign(nextOverlay.assigns, record.id);
+      const prevKey = openNow ? shipKey({ h: openNow.h, r: openNow.r }) : "";
+      const prevShip = prevKey ? nextOverlay.ships[prevKey] : null;
+      const known = nextOverlay.ships[key] || nextOverlay.ships[hex] || nextOverlay.ships[reg] || null;
+      const tailChanged = !openNow || String(openNow.h || "") !== hex || String(openNow.r || "").toUpperCase() !== reg;
+      const sameShip = (left, right) => ["t", "sil", "o", "spd", "delay"].every((field) => String(left?.[field] ?? "") === String(right?.[field] ?? ""));
+      const stale = tailChanged && known && prevShip && sameShip(record, prevShip) && !sameShip(record, known);
+      const base = stale ? known : record;
+      const keep = (field, fallback) => {
+        const submitted = base[field];
+        if (tailChanged && known && (submitted == null || submitted === "") && known[field] != null && known[field] !== "") return known[field];
+        return submitted == null || submitted === "" ? fallback : submitted;
+      };
       nextOverlay.ships[key] = {
         h: hex,
         r: reg,
-        t: record.t || "",
-        sil: record.sil || "",
-        o: record.o || "",
-        g: record.g || 0,
-        spd: record.spd,
-        su: record.su,
-        delay: record.delay,
+        t: keep("t", "") || "",
+        sil: keep("sil", "") || "",
+        o: keep("o", "") || "",
+        g: base.g || (tailChanged && known ? known.g || 0 : 0),
+        spd: keep("spd", undefined),
+        su: keep("su", undefined),
+        delay: keep("delay", undefined),
         k: record.k,
       };
     }
@@ -467,6 +482,19 @@ export function createRosterStore(opts) {
     return fields;
   }
 
+  function statusLogText(write) {
+    if (!write || !write.status) return "Automatic";
+    const words = write.status === "tvl" ? "Travel" : (STATUS[write.status] && STATUS[write.status].words) || write.status;
+    return write.until ? `${words} until ${monthDay(write.until)}` : words;
+  }
+
+  function daySig(fleet) {
+    const text = (fleet || []).map((row) => [row.id, row.ms || "", row.statusUntil || "", row.crewEntered || "", JSON.stringify(row.onboard || null), JSON.stringify(row.nextCrew || null)].join(",")).join(";");
+    let hash = 2166136261;
+    for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
+    return (hash >>> 0).toString(16);
+  }
+
   function summary(kind, before, after) {
     const label = kind === "base" ? (after?.c || before?.c || "") : (after?.id || before?.id || "");
     if (!before && after) return `${label} · added`;
@@ -489,9 +517,9 @@ export function createRosterStore(opts) {
     return false;
   }
 
-  async function commit(mutator) {
+  async function commit(mutator, extra) {
     if (!saving) return { status: 503, body: { ok: false, error: warning || "Saving is off." } };
-    const before = resolved();
+    const before = resolved(extra);
     const nextOverlay = clone(overlay);
     const nextLog = clone(log);
     const result = mutator(nextOverlay, nextLog, before);
@@ -504,10 +532,10 @@ export function createRosterStore(opts) {
     }
     overlay = nextOverlay;
     log = keptLog;
-    const after = resolved();
+    const after = resolved(extra);
     return {
       status: 200,
-      body: { ok: true, rev: overlay.rev, fleet: after.fleet, bases: after.bases, versions: after.versions, assigns: after.assigns },
+      body: { ok: true, rev: overlay.rev, fleet: after.fleet, bases: after.bases, versions: after.versions, assigns: after.assigns, daySig: daySig(after.fleet) },
       history: basesChangedForHistory(before.bases, after.bases),
       tracking: true,
     };
@@ -518,37 +546,11 @@ export function createRosterStore(opts) {
 
   return {
     snapshot(extra) {
-      return { ...resolved(extra), warning, saving };
+      const snap = resolved(extra);
+      return { ...snap, daySig: daySig(snap.fleet), warning, saving };
     },
     callSignOn(hex, day, fallback) {
       return callSignOnDay(overlay.assigns || [], hex, day, fallback);
-    },
-    saveOnboard(input) {
-      return enqueue(() => commit((nextOverlay, nextLog, before) => {
-        const named = cleanName(input.name);
-        if (named.error) return refuse(400, named.error);
-        const key = String(input.key || "").trim();
-        const live = before.fleet.find((row) => row.id === key);
-        if (!live) return refuse(404, "That aircraft is not on the roster.");
-        const version = Number(input.version || 0);
-        if (version !== currentVersion("onboard", key)) {
-          return refuse(409, "Someone else changed this crew first.", { conflict: true, current: nextOverlay.onboard[key] || null, version: currentVersion("onboard", key), key, kind: "onboard" });
-        }
-        const day = input.starts && /^\d{4}-\d{2}-\d{2}$/.test(input.starts) ? input.starts : denverDay(nowMs());
-        const cleaned = input.clear ? { positions: {} } : cleanOnboard(live.k === "vlat" ? "vlat" : live.k, input.positions || {});
-        if (cleaned.error) return refuse(400, cleaned.error);
-        const prev = nextOverlay.onboard[key] || { v: 0, history: [] };
-        const history = clone(prev.history || []);
-        const enteredDay = input.day && /^\d{4}-\d{2}-\d{2}$/.test(input.day) ? input.day : denverDay(nowMs());
-        history.push({ starts: day, entered: nowMs(), enteredDay, positions: cleaned.positions });
-        nextOverlay.rev += 1;
-        nextOverlay.onboard[key] = { v: nextOverlay.rev, history };
-        nextLog.push({
-          id: String(nextOverlay.rev), at: nowMs(), name: named.name, kind: "onboard", key, action: "save",
-          before: prev, after: nextOverlay.onboard[key], summary: `${key} · crew saved`, version: nextOverlay.rev,
-        });
-        return {};
-      }));
     },
     previewCrews(input) {
       const parsed = parseCrewImport(typeof input.file === "string" ? input.file : JSON.stringify(input.file || input));
@@ -724,6 +726,7 @@ export function createRosterStore(opts) {
       }));
     },
     save(input) {
+      const day = input.day && /^\d{4}-\d{2}-\d{2}$/.test(input.day) ? input.day : "";
       return enqueue(() => commit((nextOverlay, nextLog, before) => {
         const named = cleanName(input.name);
         if (named.error) return { error: { status: 400, body: { ok: false, error: named.error } } };
@@ -770,6 +773,18 @@ export function createRosterStore(opts) {
         }
         const day = input.day && /^\d{4}-\d{2}-\d{2}$/.test(input.day) ? input.day : denverDay(nowMs());
         let crewWrite = null;
+        let crewRemove = "";
+        if (kind === "fleet" && input.crewRemove) {
+          const starts = String(input.crewRemove || "");
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(starts) || starts <= day) return refuse(400, "Starts on: that crew is not a later crew.");
+          const crewVersion = Number(input.crewVersion || 0);
+          if (crewVersion !== currentVersion("onboard", key)) {
+            return refuse(409, "Someone else changed this crew first.", { conflict: true, current: recordOf(kind, key), version: liveVersion, key, kind });
+          }
+          const history = nextOverlay.onboard[key]?.history || [];
+          if (!history.some((row) => row && row.starts === starts)) return refuse(400, "Starts on: that later crew is not saved.");
+          crewRemove = starts;
+        }
         if (kind === "fleet" && input.crew) {
           const crewVersion = Number(input.crewVersion || 0);
           if (crewVersion !== currentVersion("onboard", key)) {
@@ -794,8 +809,8 @@ export function createRosterStore(opts) {
         }
         const qualsChanged = kind === "fleet" && input.q && JSON.stringify(beforeRecord?.q || {}) !== JSON.stringify(input.q);
         const fleetChanged = !(beforeRecord && changedFields(beforeRecord, record).length === 0 && (kind === "base" ? beforeRecord.c === record.c : beforeRecord.id === record.id) && !qualsChanged);
-        if (!fleetChanged && !crewWrite && !statusWrite) {
-          return { error: { status: 200, body: { ok: true, rev: overlay.rev, fleet: before.fleet, bases: before.bases, versions: before.versions, assigns: before.assigns }, history: false } };
+        if (!fleetChanged && !crewWrite && !statusWrite && !crewRemove) {
+          return { error: { status: 200, body: { ok: true, rev: overlay.rev, fleet: before.fleet, bases: before.bases, versions: before.versions, assigns: before.assigns, daySig: daySig(before.fleet) }, history: false } };
         }
         const newKey = kind === "base" ? record.c : record.id;
         const beforeBundle = {
@@ -821,11 +836,16 @@ export function createRosterStore(opts) {
           history.push({ starts: crewWrite.starts, entered: nowMs(), enteredDay: day, positions: crewWrite.positions });
           nextOverlay.onboard[key] = { v: nextOverlay.rev, history };
         }
+        if (crewRemove) {
+          const prev = nextOverlay.onboard[key] || { v: 0, history: [] };
+          nextOverlay.onboard[key] = { v: nextOverlay.rev, history: (prev.history || []).filter((row) => !row || row.starts !== crewRemove) };
+        }
         if (statusWrite) nextOverlay.status[key] = { v: nextOverlay.rev, record: statusWrite };
         const bits = [];
         if (fleetChanged) bits.push(summary(kind, beforeRecord, record));
-        if (crewWrite) bits.push("crew");
-        if (statusWrite) bits.push(statusWrite.status ? "status " + statusWrite.status : "status automatic");
+        if (crewWrite || crewRemove) bits.push(`${newKey} · crew changed`);
+        if (statusWrite) bits.push(`${newKey} · ${statusLogText(statusWrite)}`);
+        if (!bits.length) bits.push(`${newKey} · changed`);
         nextLog.push({
           id: String(nextOverlay.rev),
           at: nowMs(),
@@ -835,14 +855,14 @@ export function createRosterStore(opts) {
           action: "save",
           before: beforeRecord,
           after: record,
-          bundle: kind === "fleet" && (crewWrite || statusWrite) ? beforeBundle : undefined,
-          savedVersions: kind === "fleet" && (crewWrite || statusWrite) ? { fleet: nextOverlay.fleet[newKey]?.v || 0, onboard: nextOverlay.onboard[newKey]?.v || 0, status: nextOverlay.status[newKey]?.v || 0 } : undefined,
-          afterAssigns: kind === "fleet" && (crewWrite || statusWrite) ? clone(nextOverlay.assigns || []) : undefined,
+          bundle: kind === "fleet" && (crewWrite || statusWrite || crewRemove) ? beforeBundle : undefined,
+          savedVersions: kind === "fleet" && (crewWrite || statusWrite || crewRemove) ? { fleet: nextOverlay.fleet[newKey]?.v || 0, onboard: nextOverlay.onboard[newKey]?.v || 0, status: nextOverlay.status[newKey]?.v || 0 } : undefined,
+          afterAssigns: kind === "fleet" && (crewWrite || statusWrite || crewRemove) ? clone(nextOverlay.assigns || []) : undefined,
           summary: bits.join("; "),
           version: nextOverlay.rev,
         });
         return {};
-      }));
+      }, day ? { day } : undefined));
     },
     remove(input) {
       return enqueue(() => commit((nextOverlay, nextLog) => {
@@ -919,18 +939,7 @@ export function createRosterStore(opts) {
           });
           return {};
         }
-        if (entry.group && entry.kind === "morning") {
-          nextOverlay.rev += 1;
-          const group = entry.group.map((g) => {
-            nextOverlay.morning[g.key] = { v: nextOverlay.rev, record: g.before };
-            return { key: g.key, before: g.after, after: g.before, text: `${g.key} · put back` };
-          });
-          nextLog.push({
-            id: String(nextOverlay.rev), at: nowMs(), name: named.name, kind: "morning", key: "", action: "undo",
-            before: null, after: null, group, summary: "Undo · " + entry.summary, version: nextOverlay.rev,
-          });
-          return {};
-        }
+        if (entry.kind === "morning") return refuse(400, "That change is no longer available.");
         if (entry.group) {
           const noun = entry.kind === "fleet" ? "aircraft" : "base";
           const bag = entry.kind === "fleet" ? nextOverlay.fleet : nextOverlay.bases;
@@ -952,10 +961,10 @@ export function createRosterStore(opts) {
           });
           return {};
         }
-        if (entry.kind === "morning" || entry.kind === "onboard") {
-          const bag = entry.kind === "morning" ? nextOverlay.morning : nextOverlay.onboard;
+        if (entry.kind === "onboard") {
+          const bag = nextOverlay.onboard;
           nextOverlay.rev += 1;
-          bag[entry.key] = { v: nextOverlay.rev, ...(entry.kind === "onboard" ? { history: entry.before?.history || [] } : { record: entry.before }) };
+          bag[entry.key] = { v: nextOverlay.rev, history: entry.before?.history || [] };
           nextLog.push({
             id: String(nextOverlay.rev), at: nowMs(), name: named.name, kind: entry.kind, key: entry.key, action: "undo",
             before: entry.after, after: entry.before, summary: "Undo · " + entry.summary, version: nextOverlay.rev,
