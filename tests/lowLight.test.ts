@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import raw from "./fixtures/pms505-low-light.txt?raw";
 import type { SupFix } from "../src/lib/aerial";
 import { rankingBriefing } from "../src/lib/briefing";
-import { seatLight, seatSunText, arrivalLight, dayLight, lowLightBanner, lowLightFor, lowLightText, supervisionArrivals, windowText } from "../src/lib/lowLight";
+import { seatReturn, seatLight, seatSunText, arrivalLight, dayLight, lowLightBanner, lowLightFor, lowLightText, supervisionArrivals, windowText } from "../src/lib/lowLight";
 import { LOW_LIGHT_CITE, LOW_LIGHT_TEXT as T } from "../src/lib/lowLightRule";
 import { fmtClock, solarTimes } from "../src/lib/solar";
 
@@ -127,5 +127,26 @@ describe("SEAT sun times", () => {
     const note = (rows: object[]) => supervisionArrivals([fix], POST, now, lowLightFor(fire, rows as never, { alaska: false })!).rows[0].note;
     expect(note([ghost, { arr: new Date(now + 10 * MIN), who: "MD-87" }])).toMatch(/5 min after MD-87$/);
     expect(note([ghost])).toMatch(/^Arrives \d+:\d\d PM$/);
+  });
+});
+
+describe("SEAT on the ground by pumpkin", () => {
+  const near = { c: "ZZN", n: "Nearfield", la: 33.5, lo: -101.5, s: true };
+  const far = { c: "ZZF", n: "Farfield", la: 35, lo: -101.5, s: true };
+  const day = seatLight([near, far], [33.5, -101.5 + 0.5], new Date("2026-12-29T22:00:00Z"), () => TZ, () => false)!;
+  // 120 kt: 30 NM takes 15 + 10 = 25 min, 90 NM takes 45 + 10 = 55 min.
+  day.base!.nm = 30;
+  const run = (m: number) => seatReturn(day, at(day.cutoff, -m), far, 90, 120);
+  it("covers both, only the closest, and neither", () => {
+    expect(run(60)).toMatchObject({ late: false, warn: "" });
+    expect(run(60).lines).toEqual([`Must be over the fire by ${fmtClock(at(day.cutoff, -25), TZ)} to land at Nearfield (ZZN) by pumpkin, ${fmtClock(day.cutoff, TZ)}`, `By ${fmtClock(at(day.cutoff, -55), TZ)} to get back to Farfield (ZZF)`]);
+    expect(run(40)).toMatchObject({ late: false, warn: "Can't get back to Farfield (ZZF) by pumpkin. Would have to stay at Nearfield (ZZN)." });
+    expect(run(20)).toMatchObject({ late: true, warn: "" });
+    expect(lowLightFor(null, [{ arr: at(day.cutoff, -20), who: "x", seat: true, day, noDrops: true }], { alaska: false })).toBe(null);
+  });
+  it("shows one line when both are the same base", () => {
+    const r = seatReturn(day, at(day.cutoff, -40), near, 30, 120);
+    expect(r.lines).toHaveLength(1);
+    expect(r).toMatchObject({ late: false, warn: "" });
   });
 });

@@ -1,5 +1,6 @@
 import { closestSupervision, type SupFix } from "./aerial";
-import { nearest } from "./geo";
+import { ETE_ALLOW_MIN } from "./ete";
+import { distNM, nearest } from "./geo";
 import { esc } from "./html";
 import { LOW_LIGHT_CITE, LOW_LIGHT_SOURCE, LOW_LIGHT_TEXT } from "./lowLightRule";
 import { fmtClock, solarTimes, type SolarTimes } from "./solar";
@@ -10,7 +11,7 @@ const MIN = 60000;
 const shift = (d: Date | null, m: number) => (d ? new Date(d.getTime() + m * MIN) : null);
 
 export type LightWindow = { start: Date; end: Date; event: "Sunrise" | "Sunset" | null; at: Date | null };
-export type DayLight = { start: Date; cutoff: Date; windows: LightWindow[]; tz: string; place?: string; alaska?: boolean; sunrise?: Date | null; sunset?: Date | null };
+export type DayLight = { start: Date; cutoff: Date; windows: LightWindow[]; tz: string; place?: string; alaska?: boolean; sunrise?: Date | null; sunset?: Date | null; base?: Spot & { nm: number } };
 
 type Spot = { c: string; n: string; la: number; lo: number; s?: boolean };
 
@@ -22,7 +23,7 @@ export function seatLight(bases: Spot[], fire: [number, number], when: Date, zon
   const sun = solarTimes(la, lo, when, zoneOf(la, lo));
   const alaska = alaskaAt(la, lo);
   const day = dayLight(sun, alaska);
-  return day && { ...day, place: `${n} (${c})`, alaska, sunrise: sun.sunrise, sunset: sun.sunset };
+  return day && { ...day, base: { ...hit.item, nm: hit.d }, place: `${n} (${c})`, alaska, sunrise: sun.sunrise, sunset: sun.sunset };
 }
 
 /** "Sunset at Amarillo (AMA) is 5:42 PM" for a SEAT row. */
@@ -50,6 +51,23 @@ export function dayLight(sun: SolarTimes, alaska: boolean): DayLight | null {
   };
 }
 
+/** Latest time over the fire that still leaves time to land by pumpkin. */
+const leaveBy = (day: DayLight, nm: number, kt: number) => new Date(+day.cutoff - ((nm / kt) * 60 + ETE_ALLOW_MIN) * MIN);
+
+/** Landing limits for a SEAT. Limits only, never a prediction of where it goes. */
+export function seatReturn(day: DayLight, arr: Date, from: Spot, fromNm: number, kt: number, withZone = false) {
+  const near = day.base!;
+  const same = near.c === from.c;
+  const home = `${from.n} (${from.c})`;
+  const clock = (d: Date) => fmtClock(d, day.tz, withZone);
+  const last = leaveBy(day, same ? fromNm : near.nm, kt);
+  const back = leaveBy(day, fromNm, kt);
+  const lines = [`Must be over the fire by ${clock(last)} to land at ${day.place} by pumpkin, ${clock(day.cutoff)}`];
+  if (!same) lines.push(`By ${clock(back)} to get back to ${home}`);
+  const late = arr > last;
+  return { late, lines, warn: !late && arr > back ? `Can't get back to ${home} by pumpkin. Would have to stay at ${day.place}.` : "" };
+}
+
 export type Arrival = { kind: "ok" | "early" | "late" } | { kind: "low"; window: LightWindow };
 
 export function arrivalLight(day: DayLight | null, arr: Date): Arrival {
@@ -67,14 +85,14 @@ export function windowText(w: LightWindow, tz: string, place?: string): string {
 }
 
 /** `day` overrides the fire's times. `listed` is false when no such aircraft is on the roster. */
-export type LightRow = { arr: Date; who: string; seat?: boolean; off?: boolean; onRamp?: boolean; listed?: boolean; day?: DayLight | null };
+export type LightRow = { arr: Date; who: string; noDrops?: boolean; seat?: boolean; off?: boolean; onRamp?: boolean; listed?: boolean; day?: DayLight | null };
 export type LowLight = { day: DayLight; quotes: string[]; here: string[]; first: LightRow | null };
 
 /** What the banner says for these rows, or null when no usable row arrives in low light. */
 export function lowLightFor(day: DayLight | null, rows: LightRow[], opts: { alaska: boolean; unloaded?: boolean }): LowLight | null {
   if (opts.unloaded) return null;
   const shown = rows.filter((r) => !r.off);
-  const hits = shown.flatMap((r) => { const d = r.day === undefined ? day : r.day; const a = arrivalLight(d, r.arr); return a.kind === "low" ? [{ r, w: a.window, d: d! }] : []; }).sort((a, b) => +a.r.arr - +b.r.arr);
+  const hits = shown.flatMap((r) => { const d = r.day === undefined ? day : r.day; const a = arrivalLight(d, r.arr); return a.kind === "low" && !r.noDrops ? [{ r, w: a.window, d: d! }] : []; }).sort((a, b) => +a.r.arr - +b.r.arr);
   if (!hits.length) return null;
   const quotes = [LOW_LIGHT_TEXT.supervision];
   if (opts.alaska) quotes.push(LOW_LIGHT_TEXT.alaska);
