@@ -71,8 +71,12 @@ export type Tail = {
   };
   /** Who is on board today. Initials only. Served only after sign-in. */
   onboard?: Record<string, string | string[]>;
-  /** Morning status code for today, when one was saved. */
+  /** Saved status code for today, when one was saved and its Until date has not passed. */
   ms?: string;
+  statusSince?: string;
+  statusUntil?: string;
+  updatedAt?: number;
+  updatedBy?: string;
   /** True when this row is a tail with no crew number. */
   loose?: boolean;
   /** Day the current crew was entered, YYYY-MM-DD. */

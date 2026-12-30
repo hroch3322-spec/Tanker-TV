@@ -1334,44 +1334,18 @@ async function handleApi(req, res) {
     json(res, 200, { ok: true, ...page });
     return true;
   }
-  if (path === "/api/morning" && req.method === "GET") {
-    const seen = {};
-    try {
-      for (const row of lastSeenNow()) {
-        const hex = String(row.hex || row.h || "").toLowerCase();
-        if (!hex) continue;
-        const clock = row.t ? new Intl.DateTimeFormat("en-US", { timeZone: row.zone || "America/Denver", hour: "numeric", minute: "2-digit" }).format(new Date(row.t)) : "";
-        const flying = row.place === "lost in the air" || (row.alt != null && row.alt !== "ground" && row.place !== "parked" && row.place !== "likely landed");
-        const base = row.code ? rosterStore.snapshot().bases.find((item) => item.c === row.code) : null;
-        const placeName = base ? base.n : row.code || "";
-        seen[hex] = {
-          location: flying ? (placeName ? `Flying near ${placeName}` : "Flying") : row.code ? `${row.code}, seen ${clock}` : row.place || "",
-          gacc: row.region || "",
-          flying,
-          seenAt: row.t || null,
-          code: row.code || "",
-          zone: row.zone || "",
-        };
-      }
-    } catch {
-      // Morning rows still open if last-seen is not ready.
-    }
-    const day = url.searchParams.get("day") || "";
-    json(res, 200, { ok: true, rev: rosterStore.snapshot().rev, rows: rosterStore.morningRows({ seen, day }), bases: rosterStore.snapshot().bases });
-    return true;
-  }
   if (path === "/api/crews" && req.method === "GET") {
     const snap = rosterStore.snapshot();
     json(res, 200, { ok: true, rev: snap.rev, fleet: snap.fleet.map((row) => ({ id: row.id, q: row.q, onboard: row.onboard, crewEntered: row.crewEntered, ms: row.ms })), assigns: snap.assigns });
     return true;
   }
-  if ((path === "/api/roster/save" || path === "/api/roster/import" || path === "/api/roster/import-preview" || path === "/api/roster/remove" || path === "/api/roster/undo" || path === "/api/roster/restore" || path === "/api/roster/onboard" || path === "/api/roster/morning" || path === "/api/roster/morning-all" || path === "/api/roster/start-map" || path === "/api/roster/change-map" || path === "/api/roster/import-crews" || path === "/api/roster/import-crews-preview") && req.method === "POST") {
+  if ((path === "/api/roster/save" || path === "/api/roster/import" || path === "/api/roster/import-preview" || path === "/api/roster/remove" || path === "/api/roster/undo" || path === "/api/roster/restore" || path === "/api/roster/onboard" || path === "/api/roster/import-crews" || path === "/api/roster/import-crews-preview") && req.method === "POST") {
     const looking = path.endsWith("/import-crews-preview");
-    if (!looking && !sessionApproved(req) && path !== "/api/roster/morning" && path !== "/api/roster/onboard") {
+    if (!looking && !sessionApproved(req) && path !== "/api/roster/onboard") {
       json(res, 401, { ok: false, error: "Editor locked, sign in again" });
       return true;
     }
-    if ((path === "/api/roster/morning" || path === "/api/roster/morning-all" || path === "/api/roster/onboard" || path === "/api/roster/start-map" || path === "/api/roster/change-map") && !sessionApproved(req)) {
+    if (path === "/api/roster/onboard" && !sessionApproved(req)) {
       json(res, 401, { ok: false, error: "Editor locked, sign in again" });
       return true;
     }
@@ -1399,17 +1373,9 @@ async function handleApi(req, res) {
       ? rosterStore.previewCrews(body)
       : path.endsWith("/import-crews")
         ? await rosterStore.importCrews(body)
-        : path.endsWith("/onboard")
+          : path.endsWith("/onboard")
           ? await rosterStore.saveOnboard(body)
-          : path.endsWith("/morning-all")
-            ? await rosterStore.saveMorningMany(body)
-            : path.endsWith("/morning")
-              ? await rosterStore.saveMorning(body)
-              : path.endsWith("/change-map")
-                ? await rosterStore.changeMap(body)
-                : path.endsWith("/start-map")
-                  ? await rosterStore.startMap(body)
-              : path.endsWith("/import-preview")
+          : path.endsWith("/import-preview")
                 ? rosterStore.previewImport(body)
                 : path.endsWith("/import")
                   ? await rosterStore.importBases(body)

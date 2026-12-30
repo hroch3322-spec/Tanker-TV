@@ -36,7 +36,6 @@ export function monthDay(iso: string): string;
 export function crewAgeText(entry: object | null): string;
 export function autoStatus(fl: object, day: string, flying: boolean): string;
 export function statusWords(code: string): string;
-export function morningAvailable(code: string): boolean;
 export function parseCrewImport(text: string): { file: object; error?: undefined } | { error: string; file?: undefined };
 export function importKindOf(raw: unknown): string;
 export function checkCrewImportRow(raw: unknown): { record: object; error?: undefined } | { error: string; record?: undefined };

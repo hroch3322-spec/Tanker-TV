@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -41,23 +41,25 @@ describe("crew store", () => {
     expect(store.callSignOn(a.h, "2026-09-20", "")).toBe("L-79");
   });
 
-  it("lets thirty different morning rows save in the same minute", async () => {
+  it("starts when saved data still has old morning records", async () => {
     const dir = mkdtempSync(join(tmpdir(), "atv-crew-"));
-    const store = createRosterStore({ dataDir: dir, fleet, bases });
-    const ids = store.snapshot().fleet.slice(0, 30).map((row) => row.id);
-    const results = await Promise.all(ids.map((id) => store.saveMorning({ key: id, version: 0, name: "Z", record: { status: "av" } })));
-    expect(results.every((row) => row.status === 200)).toBe(true);
-    const rows = store.morningRows({});
-    expect(ids.every((id) => rows.find((row) => row.id === id)?.saved?.status === "av")).toBe(true);
+    const first = createRosterStore({ dataDir: dir, fleet, bases });
+    const live = first.snapshot().fleet.find((row) => row.id === "L-12");
+    expect(live.r).toBeTruthy();
+    const file = join(dir, "roster", "current.json");
+    mkdirSync(join(dir, "roster"), { recursive: true });
+    writeFileSync(file, JSON.stringify({ rev: 1, fleet: {}, bases: {}, morning: { "L-12": { v: 1, record: { status: "mech" } } }, log: [] }));
+    const again = createRosterStore({ dataDir: dir, fleet, bases });
+    expect(again.snapshot().fleet.find((row) => row.id === "L-12").ms).toBeUndefined();
   });
 
-  it("shows the first save before the second person replaces the same row", async () => {
+  it("shows the first save before the second person replaces the same aircraft", async () => {
     const dir = mkdtempSync(join(tmpdir(), "atv-crew-"));
     const store = createRosterStore({ dataDir: dir, fleet, bases });
-    expect((await store.saveMorning({ key: "L-12", version: 0, name: "Z", record: { status: "do" } })).status).toBe(200);
-    const second = await store.saveMorning({ key: "L-12", version: 0, name: "Y", record: { status: "av" } });
+    const live = store.snapshot().fleet.find((row) => row.id === "L-12");
+    expect((await store.save({ kind: "fleet", key: "L-12", version: 0, name: "Z", record: live, q: live.q, day: "2026-12-29", status: { status: "do", until: "" } })).status).toBe(200);
+    const second = await store.save({ kind: "fleet", key: "L-12", version: 0, name: "Y", record: live, q: live.q, day: "2026-12-29", status: { status: "av", until: "" } });
     expect(second.status).toBe(409);
-    expect(second.body.current.status).toBe("do");
   });
 
   it("moves tails named in a crew import and undoes the whole import", async () => {
@@ -91,7 +93,7 @@ describe("crew store", () => {
     expect(back.find((row) => row.id === "L-16").r).toBe(c.r);
   });
 
-  it("swaps tails when a move is confirmed", async () => {
+  it("leaves the other lead with no aircraft when a tail moves", async () => {
     const dir = mkdtempSync(join(tmpdir(), "atv-crew-"));
     const store = createRosterStore({ dataDir: dir, fleet, bases });
     const a = store.snapshot().fleet.find((row) => row.id === "L-12");
@@ -100,8 +102,7 @@ describe("crew store", () => {
     expect(moved.status).toBe(200);
     const after = store.snapshot().fleet;
     expect(after.find((row) => row.id === "L-12").r).toBe(b.r);
-    expect(after.find((row) => row.id === "L-15").r).toBe(a.r);
-    expect(after.some((row) => row.id === a.r)).toBe(false);
+    expect(after.find((row) => row.id === "L-15").r).toBe("");
   });
 
   it("keeps a crew saved for the phone day when Denver is still yesterday", async () => {
@@ -115,14 +116,25 @@ describe("crew store", () => {
     expect(denver.onboard && denver.onboard.pic).toBeFalsy();
   });
 
-  it("confirms many morning rows in one save", async () => {
+  it("saves status and crew together and undoes both", async () => {
     const dir = mkdtempSync(join(tmpdir(), "atv-crew-"));
-    const store = createRosterStore({ dataDir: dir, fleet, bases });
-    const saved = await store.saveMorningMany({ keys: ["L-12", "L-15", "T-01"], name: "Z", day: "2026-12-29" });
+    const store = createRosterStore({ dataDir: dir, fleet, bases, nowMs: () => Date.parse("2026-12-29T20:00:00Z") });
+    const live = store.snapshot({ day: "2026-12-29" }).fleet.find((row) => row.id === "T-01");
+    const saved = await store.save({
+      kind: "fleet", key: "T-01", version: 0, name: "Z", record: live, day: "2026-12-29",
+      status: { status: "mech", until: "2026-12-31" },
+      crew: { starts: "2026-12-29", positions: { pic: "Z Z", mech: ["Y Y", "Z Y"] } },
+      crewVersion: 0,
+    });
     expect(saved.status).toBe(200);
-    const rows = store.morningRows({ day: "2026-12-29" });
-    expect(rows.find((row) => row.id === "L-12").saved.confirmedDay).toBe("2026-12-29");
-    expect(rows.find((row) => row.id === "T-01").saved.carried).toBe(false);
+    const now = store.snapshot({ day: "2026-12-29" }).fleet.find((row) => row.id === "T-01");
+    expect(now.ms).toBe("mech");
+    expect(now.onboard.mech).toEqual(["Y Y", "Z Y"]);
+    const undone = await store.undo({ id: String(saved.body.rev), name: "Z" });
+    expect(undone.status).toBe(200);
+    const back = store.snapshot({ day: "2026-12-29" }).fleet.find((row) => row.id === "T-01");
+    expect(back.ms).toBeUndefined();
+    expect(back.onboard).toBeUndefined();
   });
 });
 
@@ -150,7 +162,7 @@ describe("crew privacy", () => {
       } catch {}
       await new Promise((r) => setTimeout(r, 100));
     }
-    for (const path of ["/api/roster", "/api/crews", "/api/morning"]) {
+    for (const path of ["/api/roster", "/api/crews"]) {
       const res = await fetch(`http://127.0.0.1:${port}${path}`);
       expect(res.status).toBe(401);
       const text = await res.text();

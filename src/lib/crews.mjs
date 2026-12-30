@@ -1,4 +1,4 @@
-/** Crew numbers, qualifications, who is on board, and morning status. No personal names. */
+/** Crew numbers, qualifications, who is on board, and editor status. No personal names. */
 import { hexForNNumber } from "./roster-rules.mjs";
 
 export const QUAL_KEYS = ["lead", "maffs", "asm", "evaluator", "finalEvaluator", "training", "recurrentDue", "contractAtp", "stateInstructorOnly"];
@@ -426,14 +426,14 @@ export function cleanOnboard(kind, raw) {
       const cleaned = [];
       for (const item of list) {
         const one = cleanInitials(item);
-        if (one.error) return one;
+        if (one.error) return { error: pos.label + ": " + one.error };
         if (one.text) cleaned.push(one.text);
       }
       if (cleaned.length) positions[pos.key] = cleaned;
       continue;
     }
     const one = cleanInitials(value);
-    if (one.error) return one;
+    if (one.error) return { error: pos.label + ": " + one.error };
     if (one.text) positions[pos.key] = one.text;
   }
   return { positions };
@@ -480,10 +480,6 @@ export function autoStatus(fl, day, flying) {
 export function statusWords(code) {
   const row = STATUS[code] || STATUS.nr;
   return row.words + " (" + row.code + ")";
-}
-
-export function morningAvailable(code) {
-  return code === "av" || code === "a" || code === "ana";
 }
 
 export function parseCrewImport(text) {
