@@ -22,10 +22,17 @@ export function setLegFleet(fleet) {
 export function setLegAssigns(assigns) {
   ASSIGNS = Array.isArray(assigns) ? assigns : [];
 }
-function shipOnDay(hex, when) {
+function shipOnDay(hex, when, point) {
   const ship = FLEET.get(String(hex || "").toLowerCase()) || null;
   if (!ship) return null;
-  const day = when ? new Date(when).toISOString().slice(0, 10) : "";
+  let day = "";
+  if (when) {
+    const ms = when < 1e12 ? when * 1000 : when;
+    const spot = point && point.lat != null ? point : null;
+    const base = spot ? nearest(spot.lat, spot.lon, BASES) : null;
+    const zone = spot ? aircraftZone(spot.lat, spot.lon, base, null) : "UTC";
+    day = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+  }
   const cs = day ? callSignOnDay(ASSIGNS, hex, day, ship.id) : ship.id;
   return cs && cs !== ship.id ? { ...ship, id: cs } : ship;
 }
@@ -220,7 +227,7 @@ function stillFor(points, i, ms, settings) {
 
 export function buildDayItems(points, settings, hex, onLeg) {
   const pts = points.filter((p) => p && Number.isFinite(p.t) && p.lat != null && p.lon != null).slice().sort((a, b) => a.t - b.t || a.lat - b.lat);
-  const ship = shipOnDay(hex || pts[0]?.hex, pts[0]?.t) || null;
+  const ship = shipOnDay(hex || pts[0]?.hex, pts[0]?.t, pts[0]) || null;
   const reloadBases = BASES.filter((b) => baseTakes(b, ship));
   const ground = groundFlags(pts, settings);
   const legs = [];

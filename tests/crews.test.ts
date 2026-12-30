@@ -8,6 +8,7 @@ import {
   mapDaysFromEnd,
   mapEndFromDays,
   migrateSplit,
+  phoneDay,
   planCrewImport,
   resolveFleet,
   spokenCallSign,
@@ -104,5 +105,24 @@ describe("crew numbers and qualifications", () => {
     const again = planCrewImport(file, { "L-99": { r: "N12345", q: { lead: true, maffs: false, asm: true, evaluator: false, finalEvaluator: false, training: false, recurrentDue: false, contractAtp: false, stateInstructorOnly: false } }, "S-999": { r: "" } });
     expect(again.changed.length + again.added.length).toBe(0);
     expect(checkCrewImportRow({ cs: "L-99", kind: "lead", pilot: "Zed" }).error).toMatch(/initials/);
+    const moved = planCrewImport({
+      src: "made up",
+      asOf: "2026-09-23",
+      crews: [
+        { cs: "L-12", kind: "lead", tail: "N222BB" },
+        { cs: "L-79", kind: "lead", tail: "N111AA" },
+      ],
+    }, { "L-12": { id: "L-12", r: "N111AA" }, "L-79": { id: "L-79", r: "N222BB" } });
+    expect(moved.moves).toEqual([
+      { tail: "N222BB", from: "L-79", to: "L-12" },
+      { tail: "N111AA", from: "L-12", to: "L-79" },
+    ]);
+  });
+
+  it("uses the phone day, not the UTC day", () => {
+    const evening = new Date("2026-12-30T03:57:00Z");
+    expect(phoneDay(evening, "America/Denver")).toBe("2026-12-29");
+    expect(phoneDay(evening, "America/Anchorage")).toBe("2026-12-29");
+    expect(phoneDay(new Date("2026-12-30T05:30:00Z"), "America/New_York")).toBe("2026-12-30");
   });
 });

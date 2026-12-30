@@ -107,10 +107,11 @@ export type LeadDuty = "on" | "off" | "unknown";
 
 /** Duty uses the lead's own time zone. Missing MAP, missing days off, or a missing time zone stay unknown. */
 export function leadDuty(
-  fl: Pick<Tail, "sc" | "mp" | "do" | "wk" | "wkAdd" | "wkSkip" | "staff7">,
+  fl: Pick<Tail, "sc" | "mp" | "do" | "wk" | "wkAdd" | "wkSkip" | "staff7" | "ms">,
   when: Date,
   tz: string | null | undefined,
 ): LeadDuty {
+  if (fl.ms === "mech" || fl.ms === "ua" || fl.ms === "do" || fl.ms === "c") return "off";
   if (!tz) return "unknown";
   if (fl.sc?.length) {
     const d = dutyStatus(fl, when, tz);

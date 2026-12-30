@@ -59,6 +59,71 @@ describe("crew store", () => {
     expect(second.status).toBe(409);
     expect(second.body.current.status).toBe("do");
   });
+
+  it("moves tails named in a crew import and undoes the whole import", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "atv-crew-"));
+    const store = createRosterStore({ dataDir: dir, fleet, bases });
+    const a = store.snapshot().fleet.find((row) => row.id === "L-12");
+    const b = store.snapshot().fleet.find((row) => row.id === "L-15");
+    const c = store.snapshot().fleet.find((row) => row.id === "L-16");
+    const file = JSON.stringify({
+      src: "made up",
+      asOf: "2026-09-23",
+      crews: [
+        { cs: "L-12", kind: "lead", tail: b.r },
+        { cs: "L-15", kind: "lead", tail: c.r },
+        { cs: "L-16", kind: "lead", tail: a.r },
+      ],
+    });
+    const plan = store.previewCrews({ file }).body.plan;
+    expect(plan.moves.map((row) => row.tail).sort()).toEqual([a.r, b.r, c.r].sort());
+    const imported = await store.importCrews({ file, name: "Z" });
+    expect(imported.status).toBe(200);
+    const after = store.snapshot().fleet;
+    expect(after.find((row) => row.id === "L-12").r).toBe(b.r);
+    expect(after.find((row) => row.id === "L-15").r).toBe(c.r);
+    expect(after.find((row) => row.id === "L-16").r).toBe(a.r);
+    const undone = await store.undo({ id: String(imported.body.rev), name: "Z" });
+    expect(undone.status).toBe(200);
+    const back = store.snapshot().fleet;
+    expect(back.find((row) => row.id === "L-12").r).toBe(a.r);
+    expect(back.find((row) => row.id === "L-15").r).toBe(b.r);
+    expect(back.find((row) => row.id === "L-16").r).toBe(c.r);
+  });
+
+  it("swaps tails when a move is confirmed", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "atv-crew-"));
+    const store = createRosterStore({ dataDir: dir, fleet, bases });
+    const a = store.snapshot().fleet.find((row) => row.id === "L-12");
+    const b = store.snapshot().fleet.find((row) => row.id === "L-15");
+    const moved = await store.save({ kind: "fleet", key: "L-12", version: 0, name: "Z", moveTail: true, q: a.q, record: { ...a, r: b.r, h: b.h } });
+    expect(moved.status).toBe(200);
+    const after = store.snapshot().fleet;
+    expect(after.find((row) => row.id === "L-12").r).toBe(b.r);
+    expect(after.find((row) => row.id === "L-15").r).toBe(a.r);
+    expect(after.some((row) => row.id === a.r)).toBe(false);
+  });
+
+  it("keeps a crew saved for the phone day when Denver is still yesterday", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "atv-crew-"));
+    const store = createRosterStore({ dataDir: dir, fleet, bases, nowMs: () => Date.parse("2026-12-30T05:30:00Z") });
+    const saved = await store.saveOnboard({ key: "L-12", version: 0, name: "Z", starts: "2026-12-30", positions: { pic: "Z Z" } });
+    expect(saved.status).toBe(200);
+    const eastern = store.snapshot({ day: "2026-12-30" }).fleet.find((row) => row.id === "L-12");
+    expect(eastern.onboard.pic).toBe("Z Z");
+    const denver = store.snapshot({ day: "2026-12-29" }).fleet.find((row) => row.id === "L-12");
+    expect(denver.onboard && denver.onboard.pic).toBeFalsy();
+  });
+
+  it("confirms many morning rows in one save", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "atv-crew-"));
+    const store = createRosterStore({ dataDir: dir, fleet, bases });
+    const saved = await store.saveMorningMany({ keys: ["L-12", "L-15", "T-01"], name: "Z", day: "2026-12-29" });
+    expect(saved.status).toBe(200);
+    const rows = store.morningRows({ day: "2026-12-29" });
+    expect(rows.find((row) => row.id === "L-12").saved.confirmedDay).toBe("2026-12-29");
+    expect(rows.find((row) => row.id === "T-01").saved.carried).toBe(false);
+  });
 });
 
 describe("crew privacy", () => {

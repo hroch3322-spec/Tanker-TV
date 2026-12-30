@@ -206,6 +206,16 @@ export function shipKey(row) {
   return reg || "";
 }
 
+/** The calendar day on this clock. No zone means the phone or the server's own zone. */
+export function phoneDay(when = new Date(), tz) {
+  return new Intl.DateTimeFormat("en-CA", {
+    ...(tz ? { timeZone: tz } : {}),
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(when);
+}
+
 export function addDays(iso, days) {
   const when = new Date(String(iso) + "T12:00:00Z");
   when.setUTCDate(when.getUTCDate() + days);
@@ -554,5 +564,27 @@ export function planCrewImport(file, current) {
     if (sameQ && sameTail) plan.same.push(row);
     else plan.changed.push({ ...row, record: checked.record });
   });
+  const claims = new Map();
+  for (const raw of parsed.file.crews) {
+    const checked = checkCrewImportRow(raw);
+    if (checked.error || !checked.record.tail) continue;
+    const tail = checked.record.tail;
+    if (!claims.has(tail)) claims.set(tail, []);
+    claims.get(tail).push(checked.record.cs);
+  }
+  plan.moves = [];
+  for (const [tail, names] of claims) {
+    if (names.length > 1) {
+      for (const cs of names) plan.problems.push({ index: -1, code: cs, name: cs, reason: `${tail} is given to ${names.join(" and ")} in the file. Neither tail moves.` });
+      continue;
+    }
+    const cs = names[0];
+    const holder = Object.values(current || {}).find((row) => String(row.r || "").toUpperCase() === tail);
+    if (holder && holder.id !== cs) plan.moves.push({ tail, from: holder.id, to: cs });
+  }
+  const blocked = new Set(plan.problems.filter((row) => /Neither tail moves/.test(row.reason)).map((row) => row.code));
+  if (blocked.size) {
+    plan.moves = plan.moves.filter((move) => !blocked.has(move.to) && !blocked.has(move.from));
+  }
   return plan;
 }

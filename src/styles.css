@@ -24,9 +24,29 @@ body{background:var(--paper);color:var(--ink);font:15px/1.45 -apple-system,'Sego
 .ednoteitem{border-top:1px solid var(--line);padding:8px 0;font-size:13px}
 .ednoteitem b{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 body[data-mode="editor"] .modeseg{display:none}
-.morningrow{border-top:1px solid var(--line);padding:10px 0}
+body[data-mode="morning"]{max-width:none;width:100%}
+body[data-mode="morning"] .work, body[data-mode="morning"] .worktop, body[data-mode="morning"] #morningUI, body[data-mode="morning"] #morningCard{width:100%;max-width:none}
+@media(min-width:1100px){body[data-mode="morning"] .work{display:block}}
+body[data-mode="morning"] h1 .logo{height:40px}
+body[data-mode="morning"] .sub{display:none}
+body[data-mode="morning"] footer{display:none}
+body[data-mode="morning"] #morningCard{width:100%}
+body[data-mode="morning"] .morningrow:not(.open){font-size:13px;line-height:1.2}
+.morningrow{border-top:1px solid var(--line);padding:4px 0;min-height:0}
+.morningrow:not(.open){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 8px;align-items:center;min-height:72px}
+.morningrow:not(.open) .hint{grid-column:1 / -1}
+.morningrow .morningno{min-height:36px;width:auto}
+@media(max-width:640px){.morningrow:not(.open){min-height:84px}}
+.morningrow.open{padding-bottom:12px}
+.morningopen{border:0;background:transparent;font:inherit;font-weight:800;text-align:left;min-height:44px}
+.morningedit{display:grid;gap:8px;margin-top:8px}
+.morningedit input,.morningedit select{min-height:44px;font:16px var(--mono);padding:8px;border:1.5px solid var(--line);border-radius:8px}
+.morningconflict{display:block;width:100%;text-align:left;background:#FDE8E4;border:1px solid #C4281C;border-radius:8px;padding:8px;margin:6px 0;min-height:44px}
+@media(min-width:1300px){body[data-mode="morning"] .topbar{margin-bottom:4px}body[data-mode="morning"] .modeseg{margin-bottom:4px}body[data-mode="morning"] .counts,body[data-mode="morning"] .hint{font-size:12px;line-height:1.2}body[data-mode="morning"] .morningrow:not(.open){display:grid;grid-template-columns:minmax(180px,1fr) 140px minmax(220px,2fr) minmax(180px,1fr);align-items:center;gap:4px;padding:0;min-height:26px;font-size:12px;white-space:nowrap}body[data-mode="morning"] .morningrow:not(.open) .hint{grid-column:auto;overflow:hidden;text-overflow:ellipsis}body[data-mode="morning"] .morningrow:not(.open) .morningopen,body[data-mode="morning"] .morningrow:not(.open) .morningno{min-height:28px;font-size:12px}body[data-mode="morning"] .morningrow.open{display:block}}
+.morningrow{border-top:1px solid var(--line);padding:4px 0}
 .morningrow button,.morningtabs button{min-height:44px}
-.morningno{font-size:20px;min-height:48px;width:100%;font-weight:800}
+.morningno{font-size:16px;min-height:36px;width:auto;font-weight:800}
+@media(min-width:1300px){.morningno{width:auto;min-width:140px}}
 .morningconflict{background:#FDE8E4;border:1px solid #C4281C;border-radius:8px;padding:8px;margin:6px 0}
 @media(max-width:420px){.morningrow{overflow-x:hidden}}
 @media(max-width:640px){.topbar{flex-wrap:wrap}}
