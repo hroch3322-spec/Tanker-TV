@@ -316,23 +316,27 @@ export function buildBlob(f: SavedFile, ext: "kml" | "csv"): File {
   return ext === "kml" ? new File([toKml(f)], fileName(f, ext), { type: "application/vnd.google-earth.kml+xml" }) : new File([toCsv(f)], fileName(f, ext), { type: "text/csv" });
 }
 
-export function canShareFile(file: File): boolean {
-  const phone = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-  try { return phone && !!navigator.canShare?.({ files: [file] }); } catch { return false; }
+function phoneKind(): "android" | "ios" | null {
+  const ua = navigator.userAgent;
+  if (/Android/i.test(ua)) return "android";
+  if (/iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return "ios";
+  return null;
 }
 
-/** Resolves "again" when the browser wants a fresh tap before sharing. */
-export async function deliver(file: File): Promise<"done" | "again"> {
-  if (canShareFile(file)) {
-    try {
-      await navigator.share({ files: [file] });
-      return "done";
-    } catch (e) {
-      const why = (e as Error).name;
-      if (why === "AbortError") return "done";
-      if (why === "NotAllowedError") return "again";
-    }
-  }
+export function canShareFile(file: File): boolean {
+  const kind = phoneKind();
+  // Android browsers refuse to share .kml even when canShare says yes.
+  if (!kind || (kind === "android" && /\.kml$/i.test(file.name))) return false;
+  try { return !!navigator.canShare?.({ files: [file] }); } catch { return false; }
+}
+
+/** Words to show after a normal download on a phone. */
+export function savedNote(file: File): string {
+  const kind = phoneKind();
+  return kind === "ios" ? "Saved to Files" : kind === "android" ? `Saved to your Downloads folder: ${file.name}` : "";
+}
+
+export function saveFile(file: File): "saved" {
   const url = URL.createObjectURL(file);
   const a = document.createElement("a");
   a.href = url;
@@ -341,5 +345,20 @@ export async function deliver(file: File): Promise<"done" | "again"> {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
-  return "done";
+  return "saved";
+}
+
+/** Resolves "again" only on the first try, when the browser may want a fresh tap. */
+export async function deliver(file: File, retried = false): Promise<"shared" | "saved" | "again"> {
+  if (canShareFile(file)) {
+    try {
+      await navigator.share({ files: [file] });
+      return "shared";
+    } catch (e) {
+      const why = (e as Error).name;
+      if (why === "AbortError") return "shared";
+      if (why === "NotAllowedError" && !retried) return "again";
+    }
+  }
+  return saveFile(file);
 }
