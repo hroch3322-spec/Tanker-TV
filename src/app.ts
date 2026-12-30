@@ -2029,7 +2029,7 @@ function eteHTML(b: Base, d: number) {
     ${repo ? "" : `<div class="etesun">At the ${fireName ? "fire" : "point"}: <b>Sunset ${fmtClock(sun.sunset, tz, true)}</b> · <b>Pumpkin ${fmtClock(dayEnd, tz, true)}</b>${untilStr(dayEnd) && untilStr(dayEnd) !== "passed" ? ` <span>(${untilStr(dayEnd)})</span>` : ""}</div>`}
     ${crossTz ? `<div class="etetz">${esc(b.c)} is on a different clock than the ${fireName ? "fire" : "point"} — legs below show <b>departure in ${esc(b.c)} time</b> and <b>arrival in ${fireName ? "fire" : "point"} time</b>.</div>` : ""}`;
   const dest = fireName ? esc(fireName) : "point";
-  const ll = lowLightFor(day, rows.map((r) => ({ arr: r.arr, who: r.here[0] || r.m.n, seat: r.m.needs === "s", off: !!r.na })), { alaska: ak, unloaded: repo });
+  const ll = lowLightFor(day, rows.map((r) => ({ arr: r.arr, who: r.here[0] || r.m.n, onRamp: r.here.length > 0, seat: r.m.needs === "s", off: !!r.na })), { alaska: ak, unloaded: repo });
   if (ll) h += lowLightBanner(ll) + sunsetSupervisionHTML(b.c, ll, now);
   for (const r of rows) {
     const who = r.m.mil

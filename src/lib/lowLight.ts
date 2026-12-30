@@ -42,7 +42,7 @@ export function windowText(w: LightWindow, tz: string): string {
   return w.event ? `${span} ${w.event} at the fire is ${fmtClock(w.at, tz)}.` : `${span} The sun doesn't rise at the fire today.`;
 }
 
-export type LightRow = { arr: Date; who: string; seat?: boolean; off?: boolean };
+export type LightRow = { arr: Date; who: string; seat?: boolean; off?: boolean; onRamp?: boolean };
 export type LowLight = { day: DayLight; quotes: string[]; here: string[]; first: LightRow };
 
 /** What the banner says for these rows, or null when no usable row arrives in low light. */
@@ -54,7 +54,7 @@ export function lowLightFor(day: DayLight | null, rows: LightRow[], opts: { alas
   const quotes = [LOW_LIGHT_TEXT.supervision];
   if (opts.alaska) quotes.push(LOW_LIGHT_TEXT.alaska);
   if (shown.some((r) => r.seat)) quotes.push(LOW_LIGHT_TEXT.seat);
-  return { day, quotes, here: [...new Set(hits.map((h) => h.w))].map((w) => windowText(w, day.tz)), first: hits[0].r };
+  return { day, quotes, here: [...new Set(hits.map((h) => h.w))].map((w) => windowText(w, day.tz)), first: (hits.find((h) => h.r.onRamp) ?? hits[0]).r };
 }
 
 export function lowLightBanner(ll: LowLight | null): string {
