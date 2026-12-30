@@ -1,0 +1,14 @@
+7|Low Light Conditions (Sunrise and Sunset)
+8|Daylight hours are defined as 30 minutes prior to sunrise through 30 minutes after sunset as noted in the
+9|figure below. Low-level fixed-wing operations are permitted 30 minutes before and after sunrise, as well
+10|as 30 minutes before and after sunset, but must have concurrence by the involved flight crews and aerial
+11|supervision must be on scene (lead, ATCO, ASM, or ATGS). Multi-engine aircraft empty of retardant
+12|may fly to assigned bases after daylight hours. Daylight hours may be further limited at the discretion of
+13|the pilot, aviation manager, ATGS, ASM, or leadplane because of low visibility conditions caused by
+14|smoke, shadows, or other environmental factors.
+16|Note: In Alaska, fixed-wing dropping operations shall not be authorized during periods outside of civil
+17|twilight.
+21|Note: Single-Engine Airtankers (SEATs) and helicopters are limited to flight during official daylight
+22|hours.
+23|Note: Sunrise and sunset are determined by the official sunrise and sunset tables of the nearest reload
+24|base.

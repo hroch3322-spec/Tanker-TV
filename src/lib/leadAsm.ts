@@ -151,6 +151,10 @@ export function contractCheck(fl: Pick<Tail, "sc" | "mp">, when: Date, tz: strin
   return fl.sc?.length ? dutyStatus({ mp: fl.mp, sc: fl.sc }, when, tz || undefined).check : "";
 }
 
+export function isDayOffAt(fl: Pick<Tail, "sc" | "mp" | "do" | "wk" | "wkAdd" | "wkSkip" | "staff7">, when: Date, tz: string | null | undefined): boolean {
+  return !!tz && isDayOff(fl, when, tz);
+}
+
 export function leadCanBeTracked(fl: Pick<Tail, "r" | "h">): boolean {
   return !!(fl.r || "").trim() && /^[0-9a-f]{6}$/i.test(fl.h || "");
 }

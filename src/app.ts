@@ -19,7 +19,8 @@ import {
   tailError,
   westLon,
 } from "./lib/roster";
-import { arrivesInSunsetSupervision, closestSupervision, SUNSET_SUPERVISION_MSG, supervisionEtaMin, supervisionKind, type SupFix } from "./lib/aerial";
+import { supervisionKind, type SupFix } from "./lib/aerial";
+import { arrivalLight, dayLight, LOW_LIGHT_TAG, lowLightBanner, lowLightFor, lowLightText, NO_SUPERVISION, supervisionArrivals, type LowLight } from "./lib/lowLight";
 import { delayIsStandard, delayMinutes, eteRowFor, SEAT_ETE, ETE_ALLOW_MIN, ETE_MODELS, ETE_SRC } from "./lib/ete";
 import {
   HOLD_TEXT,
@@ -32,6 +33,7 @@ import {
   leadDuty,
   tankerAvailableForEte,
   contractCheck,
+  isDayOffAt,
   typicalLeadSpeed,
   leadOnSceneNow,
   leadTimingTone,
@@ -1989,10 +1991,8 @@ function eteHTML(b: Base, d: number) {
   const departNow = new Date(now);
   const sun = solarTimes(fire[0], fire[1], undefined, tz);
   const ak = inAlaska(fire[0], fire[1]);
-  const off = (t: Date | null, m: number) => (t ? new Date(t.getTime() + m * 60000) : null);
-  const dayStart = ak ? sun.civilStart : off(sun.sunrise, -30);
-  const dayEnd = ak ? sun.civilEnd : off(sun.sunset, 30);
-  const lowAmEnd = off(sun.sunrise, 30);
+  const day = dayLight(sun, ak);
+  const dayStart = day?.start ?? null, dayEnd = day?.cutoff ?? null;
   const repo = eteProfile === "repo";
   const ramp = lastUpdate ? matchStates().filter((s) => s.c.code === "base" && s.c.base && s.c.base.c === b.c) : [];
   const models = eteRowsFor([...ETE_MODELS, ...SEAT_ETE], b);
@@ -2006,19 +2006,17 @@ function eteHTML(b: Base, d: number) {
     const na = eteRefusal(m, b);
     const arr = new Date(now + min * 60000);
     let light = "";
-    if (!repo && dayStart && dayEnd) {
-      if (arr < dayStart) {
+    const lit = repo ? { kind: "ok" as const } : arrivalLight(day, arr);
+    if (dayStart && dayEnd) {
+      if (lit.kind === "early") {
         light = `<span class="eteflag">Arrives before ${ak ? "civil dawn" : "sunrise − 30 min"} (${fmtClock(dayStart, tz, true)}), no drops</span>`;
-      } else if (arr > dayEnd) {
+      } else if (lit.kind === "late") {
         light = `<span class="eteflag">Arrives after pumpkin (${fmtClock(dayEnd, tz, true)}), no drops</span>`;
-      } else if (lowAmEnd && arr < lowAmEnd) {
-        light = `<span class="etewarn">Within 30 min of sunrise, aerial supervision required until ${fmtClock(lowAmEnd, tz, true)}</span>`;
-      } else if (dayEnd && arrivesInSunsetSupervision(arr, sun.sunset, dayEnd)) {
-        light = `<span class="etewarn">${SUNSET_SUPERVISION_MSG}</span>`;
+      } else if (lit.kind === "low") {
+        light = `<span class="t lowtag">${LOW_LIGHT_TAG}</span>`;
       }
     }
-    const sunset = !repo && !na && !!light && light.includes(SUNSET_SUPERVISION_MSG);
-    return { m, spd, min, ships, gal, here, na, arr, light, sunset, estSpd: repo && m.repo == null };
+    return { m, spd, min, ships, gal, here, na, arr, light, estSpd: repo && m.repo == null };
   }).sort((a, c) => +!!a.na - +!!c.na || a.min - c.min);
   let h = `<div class="ete" id="ete-${esc(b.c)}">
     <div class="etehead">
@@ -2031,7 +2029,8 @@ function eteHTML(b: Base, d: number) {
     ${repo ? "" : `<div class="etesun">At the ${fireName ? "fire" : "point"}: <b>Sunset ${fmtClock(sun.sunset, tz, true)}</b> · <b>Pumpkin ${fmtClock(dayEnd, tz, true)}</b>${untilStr(dayEnd) && untilStr(dayEnd) !== "passed" ? ` <span>(${untilStr(dayEnd)})</span>` : ""}</div>`}
     ${crossTz ? `<div class="etetz">${esc(b.c)} is on a different clock than the ${fireName ? "fire" : "point"} — legs below show <b>departure in ${esc(b.c)} time</b> and <b>arrival in ${fireName ? "fire" : "point"} time</b>.</div>` : ""}`;
   const dest = fireName ? esc(fireName) : "point";
-  const supHTML = sunsetSupervisionHTML(b.c);
+  const ll = lowLightFor(day, rows.map((r) => ({ arr: r.arr, who: r.here[0] || r.m.n, seat: r.m.needs === "s", off: !!r.na })), { alaska: ak, unloaded: repo });
+  if (ll) h += lowLightBanner(ll) + sunsetSupervisionHTML(b.c, ll, now);
   for (const r of rows) {
     const who = r.m.mil
       ? "Military (MAFFS wings)"
@@ -2051,7 +2050,6 @@ function eteHTML(b: Base, d: number) {
       ${legLine}
       <div class="sub2">${r.gal ? r.gal.toLocaleString() + " gal · " : ""}${who}${r.na ? ` · <span class="eteflag">${r.na}</span>` : r.light ? " · " + r.light : ""}${r.na ? "" : customDelayHTML(r.ships, d, r.spd)}</div>
       ${r.na ? "" : leadRowPanel(r.m.k, r.ships, d, r.spd, b.c + ":" + r.m.k)}
-      ${r.sunset ? supHTML : ""}
     </div>`;
   }
   const restricted = /not approved|prohibited|no federal lat/i.test(b.hz || "");
@@ -2165,7 +2163,7 @@ function supervisionFixes(): SupFix[] {
     if (!kind) continue;
     if (st.fl.leadMatch === false) continue;
     const duty = leadDuty(st.fl, when, leadTimeZone(st));
-    if (duty === "off") continue;
+    if (duty === "off" || isDayOffAt(st.fl, when, leadTimeZone(st))) continue;
     const place = supervisionWhere(st);
     if (!place) continue;
     const age = st.a ? st.a.age : null;
@@ -2218,24 +2216,23 @@ function supervisionUnused(): string[] {
   return lines;
 }
 
-function sunsetSupervisionHTML(boxKey: string): string {
+function briefingLight(): string[] {
+  if (!fire) return [];
+  const now = Date.now(), ak = inAlaska(fire[0], fire[1]);
+  const rows = lastRanked.slice(0, 10).flatMap(({ b, d }) => eteRowsFor([...ETE_MODELS, ...SEAT_ETE], b).filter((m) => !eteRefusal(m, b)).map((m) => ({ arr: new Date(now + ((d / m.fire) * 60 + ETE_ALLOW_MIN) * 60000), who: m.n, seat: m.needs === "s" })));
+  return lowLightText(lowLightFor(dayLight(solarTimes(fire[0], fire[1], new Date(now), zone(fire[0], fire[1])), ak), rows, { alaska: ak }));
+}
+
+function sunsetSupervisionHTML(boxKey: string, ll: LowLight, now: number): string {
   if (!fire) return "";
-  const fixes = supervisionFixes().filter((fix) => fix.kind !== "HLCO");
-  const scored = fixes
-    .map((fix) => {
-      const dist = distNM(fire![0], fire![1], fix.lat, fix.lon);
-      return { fix, dist, eta: supervisionEtaMin(dist, fix) };
-    })
-    .sort((a, b) => (a.eta ?? Number.POSITIVE_INFINITY) - (b.eta ?? Number.POSITIVE_INFINITY) || a.dist - b.dist);
+  const { rows: usable, none } = supervisionArrivals(supervisionFixes(), fire, now, ll);
   const open = supervisionListOpen.has(boxKey);
-  const usable = scored.filter((row) => row.eta != null);
   const shown = open ? usable : usable.slice(0, 5);
   const shownIds = new Set(shown.map((row) => row.fix.id));
   const rows = shown
     .map((r) => {
       const delay = r.fix.airborne ? "no delay" : r.fix.launchMin == null ? "delay unknown" : r.fix.launchMin + " min delay";
-      const ete = r.eta == null ? "ETE —" : `ETE ${fmtETE(r.eta)}`;
-      return `<div class="leadrow"><span class="mono">${esc(r.fix.id)}</span> · ${esc(supervisionKindLabel(r.fix.kind))} · ${esc(r.fix.where)} · ${Math.round(r.dist)} NM · ${esc(delay)} · ${ete}</div>`;
+      return `<div class="leadrow"><span class="mono">${esc(r.fix.id)}</span> · ${esc(supervisionKindLabel(r.fix.kind))} · ${esc(r.fix.where)} · ${Math.round(r.dist)} NM · ${esc(delay)} · ETE ${fmtETE(r.eta)}<div class="${r.late ? "suplate" : "supat"}">${esc(r.note)}</div></div>`;
     })
     .join("");
   const unused = open
@@ -2244,9 +2241,9 @@ function sunsetSupervisionHTML(boxKey: string): string {
         .map((line) => `<div class="leadamber">${esc(line)}</div>`)
         .join("")
     : "";
-  const empty = rows || unused ? "" : `<div class="leadhold">No aerial supervision platform with a usable time</div>`;
+  const empty = none ? `<div class="leadhold">${NO_SUPERVISION}</div>` : "";
   const toggle = `<button type="button" class="leadmore" data-supall="${esc(boxKey)}">${open ? "Show fewer" : "Show all"}</button>`;
-  return `<div class="leadbox"><h4>Closest aerial supervision</h4>${rows}${unused}${empty}${toggle}</div>`;
+  return `<div class="leadbox"><h4>Closest aerial supervision</h4>${empty}${rows}${unused}${toggle}</div>`;
 }
 
 function selectedPoint(): { lat: number; lon: number; fire: { id: string | null; name: string | null; lat: number | null; lon: number | null } | null } {
@@ -6189,7 +6186,7 @@ function bind() {
       return;
     }
     copyText(
-      rankingBriefing({ fire, fireName, cls, reqHL, reqFL, reqM, results: lastRanked }),
+      rankingBriefing({ fire, fireName, cls, reqHL, reqFL, reqM, results: lastRanked, lowLight: briefingLight() }),
       "Ranking copied — paste into chat. Not a resource order.",
     );
   };
