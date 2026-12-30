@@ -18,7 +18,7 @@ import { suggestError } from "../src/lib/suggest";
 import { registryFill } from "../src/lib/registry";
 import { keyFor, shapeKey, svg } from "../src/lib/silhouettes";
 import { fmtClock, solarTimes } from "../src/lib/solar";
-import { nightPolygonCoords, subsolarPoint, terminatorBands, terminatorCoords, terminatorLatAt } from "../src/lib/terminator";
+import { subsolarPoint, terminatorBands, terminatorLatAt } from "../src/lib/terminator";
 import { BASE_TZ, tzFor } from "../src/lib/tz";
 import bases from "../src/data/bases.json";
 import fleet from "../src/data/fleet.json";
@@ -224,9 +224,10 @@ describe("terminator overlay", () => {
     expect(sun.lat).toBeGreaterThan(20);
     const noonLat = terminatorLatAt(sun.lon, sun);
     expect(noonLat).toBeLessThan(-60);
-    const line = terminatorCoords(when, 5);
+    const b = terminatorBands(when, 2);
+    const line = (b.sunsetLine.geometry as GeoJSON.MultiLineString).coordinates[0];
     expect(line.length).toBeGreaterThan(50);
-    expect(nightPolygonCoords(when, 5).length).toBeGreaterThan(line.length);
+    expect((b.afterSunset.geometry as GeoJSON.MultiPolygon).coordinates[0][0].length).toBeGreaterThan(line.length);
   });
 
   it("offsets pumpkin from sunset by about 7.5° of solar longitude", () => {
@@ -241,11 +242,11 @@ describe("terminator overlay", () => {
     expect(Math.abs(dLon)).toBeGreaterThan(5);
     expect(Math.abs(dLon)).toBeLessThan(12);
     const bands = terminatorBands(when, 5);
-    const sunset = bands.sunsetLine.geometry as GeoJSON.LineString;
-    const pumpkin = bands.pumpkinLine.geometry as GeoJSON.LineString;
+    const sunset = bands.sunsetLine.geometry as GeoJSON.MultiLineString;
+    const pumpkin = bands.pumpkinLine.geometry as GeoJSON.MultiLineString;
     expect(sunset.coordinates.length).toBe(pumpkin.coordinates.length);
-    expect(bands.afterSunset.geometry.type).toBe("Polygon");
-    expect(bands.afterPumpkin.geometry.type).toBe("Polygon");
+    expect(bands.afterSunset.geometry.type).toBe("MultiPolygon");
+    expect(bands.afterPumpkin.geometry.type).toBe("MultiPolygon");
   });
 });
 

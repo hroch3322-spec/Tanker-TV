@@ -1,135 +1,89 @@
 /**
- * Day/night terminator geometry for the map overlay.
- * Uses the classic geometric terminator (sun altitude 0°). Pumpkin is the same
- * terminator thirty minutes earlier — everywhere that has already hit sunset+30.
+ * Day/night geometry for the map overlay. The sunset line is where the sun is
+ * 0.833° below the horizon. Pumpkin is that line 30 minutes earlier.
  */
-
-const RAD = Math.PI / 180;
-const DEG = 180 / Math.PI;
+import { hourAngle, RAD, subsolar, SUNSET_ALT, wrap180 } from "./sun";
 
 export type LatLon = { lat: number; lon: number };
+type Pt = [number, number];
 
 export type TerminatorBands = {
-  /** Night side of sunset (light gray). */
   afterSunset: GeoJSON.Feature;
-  /** Night side of pumpkin (darker gray). */
   afterPumpkin: GeoJSON.Feature;
   sunsetLine: GeoJSON.Feature;
   pumpkinLine: GeoJSON.Feature;
 };
 
-/** Subsolar point at `when` (NOAA-style declination + equation of time). */
-export function subsolarPoint(when: Date): LatLon {
-  const y = when.getUTCFullYear();
-  const start = Date.UTC(y, 0, 0);
-  const doy =
-    Math.floor((Date.UTC(y, when.getUTCMonth(), when.getUTCDate()) - start) / 86400000) +
-    (when.getUTCHours() + when.getUTCMinutes() / 60 + when.getUTCSeconds() / 3600) / 24;
-  const g = ((2 * Math.PI) / 365) * (doy - 1);
-  const eqt =
-    229.18 *
-    (0.000075 +
-      0.001868 * Math.cos(g) -
-      0.032077 * Math.sin(g) -
-      0.014615 * Math.cos(2 * g) -
-      0.040849 * Math.sin(2 * g));
-  const decl =
-    0.006918 -
-    0.399912 * Math.cos(g) +
-    0.070257 * Math.sin(g) -
-    0.006758 * Math.cos(2 * g) +
-    0.000907 * Math.sin(2 * g) -
-    0.002697 * Math.cos(3 * g) +
-    0.00148 * Math.sin(3 * g);
-  const minutes = when.getUTCHours() * 60 + when.getUTCMinutes() + when.getUTCSeconds() / 60;
-  const lon = wrapLon(-(minutes - 720 + eqt) / 4);
-  return { lat: decl * DEG, lon };
-}
+export const subsolarPoint = (when: Date): LatLon => subsolar(when.getTime());
 
-function wrapLon(lon: number): number {
-  let x = lon;
-  while (x < -180) x += 360;
-  while (x > 180) x -= 360;
-  return x;
-}
-
-/**
- * Geometric terminator latitude at `lon` for a given subsolar point.
- * Classic form: φ = atan(-cos(H) / tan(δ)), H = lon − sunLon.
- */
+/** Latitude of the sunset line on meridian `lon`, nearest the equator side. */
 export function terminatorLatAt(lon: number, sun: LatLon): number {
-  const dec = sun.lat * RAD;
-  if (Math.abs(Math.cos(dec)) < 1e-12) return sun.lat >= 0 ? -90 : 90;
-  const ha = (lon - sun.lon) * RAD;
-  const lat = Math.atan((-Math.cos(ha)) / Math.tan(dec)) * DEG;
-  if (!Number.isFinite(lat)) return sun.lat >= 0 ? -90 : 90;
-  return Math.max(-90, Math.min(90, lat));
+  const d = sun.lat * RAD, h = (lon - sun.lon) * RAD;
+  const a = Math.sin(d), b = Math.cos(d) * Math.cos(h);
+  const r = Math.hypot(a, b), k = Math.sin(SUNSET_ALT * RAD) / r;
+  const mid = Math.atan2(a, b) / RAD;
+  const half = Math.acos(Math.max(-1, Math.min(1, k))) / RAD;
+  const cands = [mid - half, mid + half].map((x) => (x > 90 ? x - 360 : x < -270 ? x + 360 : x));
+  const hit = cands.find((x) => x >= -90 && x <= 90);
+  return hit ?? (sun.lat >= 0 ? -90 : 90);
 }
 
-/** Ordered terminator samples west→east as [lon, lat] (GeoJSON order). */
-export function terminatorCoords(when: Date, stepDeg = 2): [number, number][] {
-  const sun = subsolarPoint(when);
-  const pts: [number, number][] = [];
-  for (let lon = -180; lon <= 180; lon += stepDeg) {
-    pts.push([lon, terminatorLatAt(lon, sun)]);
+const EDGE = 89.9;
+
+/** Night outline around the antisolar meridian, in unwrapped longitudes. */
+function outline(when: Date, step: number) {
+  const sun = subsolar(when.getTime());
+  const anti = wrap180(sun.lon + 180);
+  const lats: number[] = [];
+  for (let y = -EDGE; y < EDGE; y += step) lats.push(y);
+  lats.push(EDGE);
+  // Half-width of night at each latitude, in degrees of longitude.
+  const half = (y: number) => {
+    const ha = hourAngle(y, sun.lat, SUNSET_ALT);
+    if (ha != null) return 180 - ha;
+    return y * sun.lat > 0 ? 0 : 180;
+  };
+  const west: Pt[] = [], east: Pt[] = [];
+  let prev = half(lats[0]);
+  const add = (y: number, w: number) => { west.push([anti - w, y]); east.push([anti + w, y]); };
+  add(lats[0], prev);
+  for (let i = 1; i < lats.length; i++) {
+    const w = half(lats[i]);
+    const edge = (v: number) => v === 0 || v === 180;
+    if (edge(prev) !== edge(w)) {
+      // Find where the line meets the pole cap.
+      let lo = lats[i - 1], hi = lats[i];
+      for (let k = 0; k < 20; k++) { const mid = (lo + hi) / 2; if (edge(half(mid)) === edge(prev)) lo = mid; else hi = mid; }
+      add(lo, edge(prev) ? prev : w);
+    }
+    add(lats[i], w);
+    prev = w;
   }
-  return pts;
+  const open = west.map((p, i) => p[0] !== east[i][0]);
+  const a = Math.max(0, open.indexOf(true)), b = open.lastIndexOf(true);
+  return { west: west.slice(a, b + 1), east: east.slice(a, b + 1) };
 }
 
-function nightPoleLat(sun: LatLon): number {
-  // Northern summer → night in the south.
-  return sun.lat >= 0 ? -90 : 90;
+const moved = (pts: Pt[], dx: number): Pt[] => pts.map(([x, y]) => [x + dx, y]);
+/** Copies keep the shape whole across the date line. */
+const COPIES = [-360, 0, 360];
+
+function band(when: Date, step: number, fill: string, line: string): [GeoJSON.Feature, GeoJSON.Feature] {
+  const { west, east } = outline(when, step);
+  const ring = [...west, ...east.slice().reverse(), west[0]];
+  return [
+    { type: "Feature", properties: { kind: fill }, geometry: { type: "MultiPolygon", coordinates: COPIES.map((dx) => [moved(ring, dx)]) } },
+    { type: "Feature", properties: { kind: line }, geometry: { type: "MultiLineString", coordinates: COPIES.flatMap((dx) => [moved(west, dx), moved(east, dx)]) } },
+  ];
 }
 
-/** Closed night-side polygon ring as [lon, lat][]. */
-export function nightPolygonCoords(when: Date, stepDeg = 2): [number, number][] {
-  const sun = subsolarPoint(when);
-  const line = terminatorCoords(when, stepDeg);
-  if (line.length < 3) return [];
-  const pole = nightPoleLat(sun);
-  const ring: [number, number][] = [...line];
-  ring.push([180, pole], [-180, pole], line[0]);
-  return ring;
+export function terminatorBands(when: Date = new Date(), step = 0.5): TerminatorBands {
+  const [afterSunset, sunsetLine] = band(when, step, "afterSunset", "sunset");
+  const [afterPumpkin, pumpkinLine] = band(new Date(when.getTime() - 30 * 60000), step, "afterPumpkin", "pumpkin");
+  return { afterSunset, afterPumpkin, sunsetLine, pumpkinLine };
 }
 
-function lineFeature(coords: [number, number][], kind: string): GeoJSON.Feature {
-  return {
-    type: "Feature",
-    properties: { kind },
-    geometry: { type: "LineString", coordinates: coords },
-  };
-}
-
-function polyFeature(ring: [number, number][], kind: string): GeoJSON.Feature {
-  return {
-    type: "Feature",
-    properties: { kind },
-    geometry: { type: "Polygon", coordinates: ring.length ? [ring] : [] },
-  };
-}
-
-/**
- * Sunset terminator at `when`, pumpkin terminator at `when - 30 minutes`.
- * Fills: after sunset (light), after pumpkin (darker).
- */
-export function terminatorBands(when: Date = new Date(), stepDeg = 2): TerminatorBands {
-  const pumpkinWhen = new Date(when.getTime() - 30 * 60000);
-  const sunsetLine = terminatorCoords(when, stepDeg);
-  const pumpkinLine = terminatorCoords(pumpkinWhen, stepDeg);
-  const afterSunset = nightPolygonCoords(when, stepDeg);
-  const afterPumpkin = nightPolygonCoords(pumpkinWhen, stepDeg);
-  return {
-    afterSunset: polyFeature(afterSunset, "afterSunset"),
-    afterPumpkin: polyFeature(afterPumpkin, "afterPumpkin"),
-    sunsetLine: lineFeature(sunsetLine, "sunset"),
-    pumpkinLine: lineFeature(pumpkinLine, "pumpkin"),
-  };
-}
-
-export function terminatorCollection(when: Date = new Date(), stepDeg = 2): GeoJSON.FeatureCollection {
-  const b = terminatorBands(when, stepDeg);
-  return {
-    type: "FeatureCollection",
-    features: [b.afterSunset, b.afterPumpkin, b.sunsetLine, b.pumpkinLine],
-  };
+export function terminatorCollection(when: Date = new Date(), step = 0.5): GeoJSON.FeatureCollection {
+  const b = terminatorBands(when, step);
+  return { type: "FeatureCollection", features: [b.afterSunset, b.afterPumpkin, b.sunsetLine, b.pumpkinLine] };
 }
