@@ -1,7 +1,8 @@
 import { closestSupervision, type SupFix } from "./aerial";
+import { nearest } from "./geo";
 import { esc } from "./html";
 import { LOW_LIGHT_CITE, LOW_LIGHT_SOURCE, LOW_LIGHT_TEXT } from "./lowLightRule";
-import { fmtClock, type SolarTimes } from "./solar";
+import { fmtClock, solarTimes, type SolarTimes } from "./solar";
 
 export const LOW_LIGHT_TAG = "Low light, supervision required";
 export const NO_SUPERVISION = "No aerial supervision we can see would get there before the cutoff.";
@@ -9,7 +10,29 @@ const MIN = 60000;
 const shift = (d: Date | null, m: number) => (d ? new Date(d.getTime() + m * MIN) : null);
 
 export type LightWindow = { start: Date; end: Date; event: "Sunrise" | "Sunset" | null; at: Date | null };
-export type DayLight = { start: Date; cutoff: Date; windows: LightWindow[]; tz: string };
+export type DayLight = { start: Date; cutoff: Date; windows: LightWindow[]; tz: string; place?: string; alaska?: boolean; sunrise?: Date | null; sunset?: Date | null };
+
+type Spot = { c: string; n: string; la: number; lo: number; s?: boolean };
+
+/** SEATs use the sun at the nearest base that can load one. */
+export function seatLight(bases: Spot[], fire: [number, number], when: Date, zoneOf: (la: number, lo: number) => string, alaskaAt: (la: number, lo: number) => boolean): DayLight | null {
+  const hit = nearest(fire[0], fire[1], bases.filter((b) => b.s && Number.isFinite(b.la) && Number.isFinite(b.lo)), (b) => b.la, (b) => b.lo);
+  if (!hit) return null;
+  const { la, lo, n, c } = hit.item;
+  const sun = solarTimes(la, lo, when, zoneOf(la, lo));
+  const alaska = alaskaAt(la, lo);
+  const day = dayLight(sun, alaska);
+  return day && { ...day, place: `${n} (${c})`, alaska, sunrise: sun.sunrise, sunset: sun.sunset };
+}
+
+/** "Sunset at Amarillo (AMA) is 5:42 PM" for a SEAT row. */
+export function seatSunText(day: DayLight, arr: Date, withZone = false): string {
+  const clock = (d: Date) => fmtClock(d, day.tz, withZone);
+  const morning = +arr < (+day.start + +day.cutoff) / 2;
+  if (day.alaska) return `${morning ? "Civil dawn" : "End of civil twilight"} at ${day.place} is ${clock(morning ? day.start : day.cutoff)}`;
+  const at = morning ? day.sunrise : day.sunset;
+  return `${morning ? "Sunrise" : "Sunset"} at ${day.place} is ${clock(at!)}`;
+}
 
 /** Drop limits and low light periods. Null when the app has no limits for the day. */
 export function dayLight(sun: SolarTimes, alaska: boolean): DayLight | null {
@@ -37,24 +60,31 @@ export function arrivalLight(day: DayLight | null, arr: Date): Arrival {
   return window ? { kind: "low", window } : { kind: "ok" };
 }
 
-export function windowText(w: LightWindow, tz: string): string {
-  const span = `Here today: ${fmtClock(w.start, tz)} to ${fmtClock(w.end, tz, true)}.`;
-  return w.event ? `${span} ${w.event} at the fire is ${fmtClock(w.at, tz)}.` : `${span} The sun doesn't rise at the fire today.`;
+export function windowText(w: LightWindow, tz: string, place?: string): string {
+  const span = `Here today${place ? " for SEATs" : ""}: ${fmtClock(w.start, tz)} to ${fmtClock(w.end, tz, true)}.`;
+  const where = place || "the fire";
+  return w.event ? `${span} ${w.event} at ${where} is ${fmtClock(w.at, tz)}.` : `${span} The sun doesn't rise at ${where} today.`;
 }
 
-export type LightRow = { arr: Date; who: string; seat?: boolean; off?: boolean; onRamp?: boolean };
-export type LowLight = { day: DayLight; quotes: string[]; here: string[]; first: LightRow };
+/** `day` overrides the fire's times. `listed` is false when no such aircraft is on the roster. */
+export type LightRow = { arr: Date; who: string; seat?: boolean; off?: boolean; onRamp?: boolean; listed?: boolean; day?: DayLight | null };
+export type LowLight = { day: DayLight; quotes: string[]; here: string[]; first: LightRow | null };
 
 /** What the banner says for these rows, or null when no usable row arrives in low light. */
 export function lowLightFor(day: DayLight | null, rows: LightRow[], opts: { alaska: boolean; unloaded?: boolean }): LowLight | null {
-  if (!day || opts.unloaded) return null;
+  if (opts.unloaded) return null;
   const shown = rows.filter((r) => !r.off);
-  const hits = shown.flatMap((r) => { const a = arrivalLight(day, r.arr); return a.kind === "low" ? [{ r, w: a.window }] : []; }).sort((a, b) => +a.r.arr - +b.r.arr);
+  const hits = shown.flatMap((r) => { const d = r.day === undefined ? day : r.day; const a = arrivalLight(d, r.arr); return a.kind === "low" ? [{ r, w: a.window, d: d! }] : []; }).sort((a, b) => +a.r.arr - +b.r.arr);
   if (!hits.length) return null;
   const quotes = [LOW_LIGHT_TEXT.supervision];
   if (opts.alaska) quotes.push(LOW_LIGHT_TEXT.alaska);
   if (shown.some((r) => r.seat)) quotes.push(LOW_LIGHT_TEXT.seat);
-  return { day, quotes, here: [...new Set(hits.map((h) => h.w))].map((w) => windowText(w, day.tz)), first: (hits.find((h) => h.r.onRamp) ?? hits[0]).r };
+  const here = [...new Set(hits.map((h) => windowText(h.w, h.d.tz, h.d.place)))];
+  const real = hits.filter((h) => h.r.listed !== false);
+  const pick = real.find((h) => h.r.onRamp) ?? real[0];
+  // One cutoff for the shared list: the fire's when a multi-engine row is in low light.
+  const shared = (hits.find((h) => !h.d.place) ?? hits[0]).d;
+  return { day: shared, quotes, here, first: pick ? pick.r : null };
 }
 
 export function lowLightBanner(ll: LowLight | null): string {
@@ -76,8 +106,8 @@ export function supervisionArrivals(fixes: SupFix[], fire: [number, number], now
     .map((r) => {
       const eta = r.eta!, arr = new Date(now + eta * MIN), at = fmtClock(arr, tz);
       const late = arr > cutoff;
-      const wait = Math.round((+arr - +ll.first.arr) / MIN);
-      const note = late ? `Arrives ${at}, after the ${fmtClock(cutoff, tz)} cutoff` : wait >= 1 ? `Arrives ${at}, ${wait} min after ${ll.first.who}` : `Arrives ${at}`;
+      const wait = ll.first ? Math.round((+arr - +ll.first.arr) / MIN) : 0;
+      const note = late ? `Arrives ${at}, after the ${fmtClock(cutoff, tz)} cutoff` : wait >= 1 ? `Arrives ${at}, ${wait} min after ${ll.first!.who}` : `Arrives ${at}`;
       return { fix: r.fix, dist: r.dist, eta, late, note };
     });
   return { rows, none: !rows.some((r) => !r.late) };

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import raw from "./fixtures/pms505-low-light.txt?raw";
 import type { SupFix } from "../src/lib/aerial";
 import { rankingBriefing } from "../src/lib/briefing";
-import { arrivalLight, dayLight, lowLightBanner, lowLightFor, lowLightText, supervisionArrivals, windowText } from "../src/lib/lowLight";
+import { seatLight, seatSunText, arrivalLight, dayLight, lowLightBanner, lowLightFor, lowLightText, supervisionArrivals, windowText } from "../src/lib/lowLight";
 import { LOW_LIGHT_CITE, LOW_LIGHT_TEXT as T } from "../src/lib/lowLightRule";
 import { fmtClock, solarTimes } from "../src/lib/solar";
 
@@ -13,8 +13,10 @@ const at = (d: Date, m: number) => new Date(+d + m * MIN);
 const count = (s: string, x: string) => s.split(x).length - 1;
 
 it("matches the text extracted from the PDF", () => {
-  const L = new Map(raw.trim().split("\n").map((l) => [Number(l.split("|")[0]), l.slice(l.indexOf("|") + 1)]));
-  const j = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => L.get(a + i)).join(" ");
+  const L = new Map(raw.trim().split("\n").map((l) => [l.split("|")[0], l.slice(l.indexOf("|") + 1)]));
+  expect(T.figSingle).toBe(L.get("fig1"));
+  expect(T.figMulti).toBe(L.get("fig2"));
+  const j = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => L.get(String(a + i))).join(" ");
   expect(`${T.daylight} ${T.supervision}`).toBe(j(8, 14));
   expect(T.alaska).toBe(j(16, 17));
   expect(T.seat).toBe(j(21, 22));
@@ -88,5 +90,42 @@ describe("low light", () => {
       expect(text).toContain(part);
       expect(lowLightBanner(ll)).toContain(part);
     }
+  });
+});
+
+describe("SEAT sun times", () => {
+  const when = new Date("2026-12-29T22:00:00Z");
+  const fire = dayLight(solarTimes(...POST, when, TZ), false)!;
+  const east = { c: "ZZE", n: "Eastfield", la: 33.5, lo: -98.5, s: true };
+  const closer = { c: "ZZL", n: "Latonly", la: 33.5, lo: -101.5, s: false };
+
+  it("uses the nearest SEAT base", () => {
+    const seat = seatLight([closer, east], POST, when, () => TZ, () => false)!;
+    const arr = at(fire.cutoff, -5);
+    expect(arrivalLight(fire, arr).kind).toBe("low");
+    expect(arrivalLight(seat, arr).kind).toBe("late");
+    expect(seatSunText(seat, arr)).toMatch(/^Sunset at Eastfield \(ZZE\) is \d+:\d\d PM$/);
+    const early = at(seat.cutoff, -5);
+    const ll = lowLightFor(fire, [{ arr: early, who: "LAT" }, { arr: early, who: "SEAT", seat: true, day: seat }], { alaska: false })!;
+    expect(ll.here).toHaveLength(2);
+    expect(ll.here[1]).toContain("Sunset at Eastfield (ZZE)");
+    expect(ll.quotes).not.toContain(T.figSingle);
+    expect(ll.quotes).not.toContain(T.figMulti);
+  });
+
+  it("uses the base's time zone and Alaska twilight", () => {
+    const seat = seatLight([east], POST, when, () => "America/Denver", () => false)!;
+    expect(seatSunText(seat, seat.cutoff, true)).toMatch(/PM MST$/);
+    const ak = seatLight([{ c: "ZZA", n: "North", la: 64.8, lo: -147.7, s: true }], [64, -146], new Date("2026-12-21T21:00:00Z"), () => "America/Anchorage", () => true)!;
+    expect(ak.cutoff).toEqual(solarTimes(64.8, -147.7, new Date("2026-12-21T21:00:00Z"), "America/Anchorage").civilEnd);
+  });
+
+  it("compares only with a type on the roster", () => {
+    const now = +at(fire.cutoff, -50);
+    const fix: SupFix = { id: "A", kind: "Air Attack", where: "", lat: POST[0] + 1, lon: POST[1], spd: 240, gs: 240, airborne: true, launchMin: 0 };
+    const ghost = { arr: new Date(now + 5 * MIN), who: "B-737", listed: false };
+    const note = (rows: object[]) => supervisionArrivals([fix], POST, now, lowLightFor(fire, rows as never, { alaska: false })!).rows[0].note;
+    expect(note([ghost, { arr: new Date(now + 10 * MIN), who: "MD-87" }])).toMatch(/5 min after MD-87$/);
+    expect(note([ghost])).toMatch(/^Arrives \d+:\d\d PM$/);
   });
 });

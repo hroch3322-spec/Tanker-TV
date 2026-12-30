@@ -20,7 +20,7 @@ import {
   westLon,
 } from "./lib/roster";
 import { supervisionKind, type SupFix } from "./lib/aerial";
-import { arrivalLight, dayLight, LOW_LIGHT_TAG, lowLightBanner, lowLightFor, lowLightText, NO_SUPERVISION, supervisionArrivals, type LowLight } from "./lib/lowLight";
+import { arrivalLight, dayLight, LOW_LIGHT_TAG, lowLightBanner, lowLightFor, lowLightText, NO_SUPERVISION, seatLight, seatSunText, supervisionArrivals, type LowLight } from "./lib/lowLight";
 import { delayIsStandard, delayMinutes, eteRowFor, SEAT_ETE, ETE_ALLOW_MIN, ETE_MODELS, ETE_SRC } from "./lib/ete";
 import {
   HOLD_TEXT,
@@ -1992,7 +1992,8 @@ function eteHTML(b: Base, d: number) {
   const sun = solarTimes(fire[0], fire[1], undefined, tz);
   const ak = inAlaska(fire[0], fire[1]);
   const day = dayLight(sun, ak);
-  const dayStart = day?.start ?? null, dayEnd = day?.cutoff ?? null;
+  const dayEnd = day?.cutoff ?? null;
+  const seatDay = b.s ? seatLight(B, fire, departNow, zone, inAlaska) : null;
   const repo = eteProfile === "repo";
   const ramp = lastUpdate ? matchStates().filter((s) => s.c.code === "base" && s.c.base && s.c.base.c === b.c) : [];
   const models = eteRowsFor([...ETE_MODELS, ...SEAT_ETE], b);
@@ -2006,17 +2007,19 @@ function eteHTML(b: Base, d: number) {
     const na = eteRefusal(m, b);
     const arr = new Date(now + min * 60000);
     let light = "";
-    const lit = repo ? { kind: "ok" as const } : arrivalLight(day, arr);
-    if (dayStart && dayEnd) {
+    const rowDay = m.needs === "s" ? seatDay : day;
+    const lit = repo ? { kind: "ok" as const } : arrivalLight(rowDay, arr);
+    if (rowDay) {
       if (lit.kind === "early") {
-        light = `<span class="eteflag">Arrives before ${ak ? "civil dawn" : "sunrise − 30 min"} (${fmtClock(dayStart, tz, true)}), no drops</span>`;
+        light = `<span class="eteflag">Arrives before ${(rowDay.place ? rowDay.alaska : ak) ? "civil dawn" : "sunrise − 30 min"} (${fmtClock(rowDay.start, rowDay.tz, true)}), no drops</span>`;
       } else if (lit.kind === "late") {
-        light = `<span class="eteflag">Arrives after pumpkin (${fmtClock(dayEnd, tz, true)}), no drops</span>`;
+        light = `<span class="eteflag">Arrives after pumpkin (${fmtClock(rowDay.cutoff, rowDay.tz, true)}), no drops</span>`;
       } else if (lit.kind === "low") {
         light = `<span class="t lowtag">${LOW_LIGHT_TAG}</span>`;
       }
+      if (!repo && rowDay.place) light += (light ? " · " : "") + esc(seatSunText(rowDay, arr, rowDay.tz !== tz));
     }
-    return { m, spd, min, ships, gal, here, na, arr, light, estSpd: repo && m.repo == null };
+    return { m, spd, min, ships, gal, here, na, arr, light, rowDay, estSpd: repo && m.repo == null };
   }).sort((a, c) => +!!a.na - +!!c.na || a.min - c.min);
   let h = `<div class="ete" id="ete-${esc(b.c)}">
     <div class="etehead">
@@ -2029,7 +2032,7 @@ function eteHTML(b: Base, d: number) {
     ${repo ? "" : `<div class="etesun">At the ${fireName ? "fire" : "point"}: <b>Sunset ${fmtClock(sun.sunset, tz, true)}</b> · <b>Pumpkin ${fmtClock(dayEnd, tz, true)}</b>${untilStr(dayEnd) && untilStr(dayEnd) !== "passed" ? ` <span>(${untilStr(dayEnd)})</span>` : ""}</div>`}
     ${crossTz ? `<div class="etetz">${esc(b.c)} is on a different clock than the ${fireName ? "fire" : "point"} — legs below show <b>departure in ${esc(b.c)} time</b> and <b>arrival in ${fireName ? "fire" : "point"} time</b>.</div>` : ""}`;
   const dest = fireName ? esc(fireName) : "point";
-  const ll = lowLightFor(day, rows.map((r) => ({ arr: r.arr, who: r.here[0] || r.m.n, onRamp: r.here.length > 0, seat: r.m.needs === "s", off: !!r.na })), { alaska: ak, unloaded: repo });
+  const ll = lowLightFor(day, rows.map((r) => ({ arr: r.arr, day: r.rowDay, listed: r.ships.length > 0, who: r.here.find((id) => r.ships.some((f) => f.id === id)) || r.m.n, onRamp: r.here.some((id) => r.ships.some((f) => f.id === id)), seat: r.m.needs === "s", off: !!r.na })), { alaska: ak, unloaded: repo });
   if (ll) h += lowLightBanner(ll) + sunsetSupervisionHTML(b.c, ll, now);
   for (const r of rows) {
     const who = r.m.mil
@@ -2219,7 +2222,8 @@ function supervisionUnused(): string[] {
 function briefingLight(): string[] {
   if (!fire) return [];
   const now = Date.now(), ak = inAlaska(fire[0], fire[1]);
-  const rows = lastRanked.slice(0, 10).flatMap(({ b, d }) => eteRowsFor([...ETE_MODELS, ...SEAT_ETE], b).filter((m) => !eteRefusal(m, b)).map((m) => ({ arr: new Date(now + ((d / m.fire) * 60 + ETE_ALLOW_MIN) * 60000), who: m.n, seat: m.needs === "s" })));
+  const seatDay = seatLight(B, fire, new Date(now), zone, inAlaska);
+  const rows = lastRanked.slice(0, 10).flatMap(({ b, d }) => eteRowsFor([...ETE_MODELS, ...SEAT_ETE], b).filter((m) => !eteRefusal(m, b)).map((m) => ({ arr: new Date(now + ((d / m.fire) * 60 + ETE_ALLOW_MIN) * 60000), who: m.n, seat: m.needs === "s", ...(m.needs === "s" ? { day: seatDay } : {}) })));
   return lowLightText(lowLightFor(dayLight(solarTimes(fire[0], fire[1], new Date(now), zone(fire[0], fire[1])), ak), rows, { alaska: ak }));
 }
 

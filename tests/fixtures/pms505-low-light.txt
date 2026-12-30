@@ -12,3 +12,5 @@
 22|hours.
 23|Note: Sunrise and sunset are determined by the official sunrise and sunset tables of the nearest reload
 24|base.
+fig1|Note: Single engine/VFR aircraft, sunrise and sunset are determined by the official sunrise and sunset tables of the nearest reload base.
+fig2|Note: Multi-engine/IFR aircraft sunrise and sunset are determined by the GPS coordinates of the incident.

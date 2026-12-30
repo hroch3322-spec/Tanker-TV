@@ -20,6 +20,10 @@ export const LOW_LIGHT_TEXT = {
   seat: "Note: Single-Engine Airtankers (SEATs) and helicopters are limited to flight during official daylight hours.",
   // Lines 23-24
   sunSource: "Note: Sunrise and sunset are determined by the official sunrise and sunset tables of the nearest reload base.",
+  // Figure 3, first note in the picture
+  figSingle: "Note: Single engine/VFR aircraft, sunrise and sunset are determined by the official sunrise and sunset tables of the nearest reload base.",
+  // Figure 3, second note in the picture
+  figMulti: "Note: Multi-engine/IFR aircraft sunrise and sunset are determined by the GPS coordinates of the incident.",
 };
 
 const s = LOW_LIGHT_SOURCE;
