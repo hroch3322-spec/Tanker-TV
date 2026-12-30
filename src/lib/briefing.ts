@@ -17,6 +17,7 @@ export function rankingBriefing(opts: {
   reqM: boolean;
   results: RankedBase[];
   generatedAt?: Date;
+  lowLight?: string[];
 }): string {
   const filters = [
     finderClassLabel(opts.cls),
@@ -62,6 +63,7 @@ export function rankingBriefing(opts: {
     lines.push(`… ${opts.results.length - n} more bases match filters`);
   }
 
+  if (opts.lowLight?.length) lines.push("", "LOW LIGHT", ...opts.lowLight);
   lines.push("");
   lines.push(
     "Situational awareness only. Not for navigation or operational dispatch. Confirm with IROC / ATBD / the base.",

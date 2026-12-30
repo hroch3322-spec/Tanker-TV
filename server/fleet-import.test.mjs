@@ -142,7 +142,9 @@ describe("feed and roster stay together", () => {
   });
   it("asks for imported hexes, skips blanks, and survives one failed group", async () => {
     const asked = [];
+    const path = `/feed-${Date.now()}-${process.pid}/`;
     feed = createServer((req, res) => {
+      if (!req.url.startsWith(path)) { res.writeHead(404); return res.end(); }
       const list = req.url.split("/").pop().split(",");
       asked.push(list);
       if (asked.length === 2) { res.writeHead(500); return res.end(); }
@@ -150,7 +152,7 @@ describe("feed and roster stay together", () => {
       res.end(JSON.stringify({ now: Date.now(), ac: [] }));
     });
     await new Promise((r) => feed.listen(0, "127.0.0.1", r));
-    const started = await startTestServer({ cwd: ROOT, env: { ...process.env, ATV_PROD: "1", ATV_RECORDER: "0", AIRPLANES_LIVE_KEY: "", ATV_APP_PASSWORD: "fake-app", EDITOR_PASS: "fake-ed", ATV_SETTINGS_FILE: "/nonexistent", ATV_DATA_DIR: tmp(), ATV_FEED_GROUP: "100", ATV_ADSB_FI: `http://127.0.0.1:${feed.address().port}/fi/`, ATV_ADSB_LOL: "http://127.0.0.1:9/" } });
+    const started = await startTestServer({ cwd: ROOT, env: { ...process.env, ATV_PROD: "1", ATV_RECORDER: "0", AIRPLANES_LIVE_KEY: "", ATV_APP_PASSWORD: "fake-app", EDITOR_PASS: "fake-ed", ATV_SETTINGS_FILE: "/nonexistent", ATV_DATA_DIR: tmp(), ATV_FEED_GROUP: "100", ATV_ADSB_FI: `http://127.0.0.1:${feed.address().port}${path}`, ATV_ADSB_LOL: "http://127.0.0.1:9/" } });
     child = started.child;
     const url = (p) => `http://127.0.0.1:${started.port}${p}`;
     const post = (p, b, h = {}) => fetch(url(p), { method: "POST", headers: { "content-type": "application/json", ...h }, body: JSON.stringify(b) });

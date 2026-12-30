@@ -477,3 +477,13 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
 .edsub{font-weight:800;font-size:13px;margin-bottom:4px}
 .scrow select{flex:1 1 100%;min-width:0;max-width:100%;font-size:14px;padding:7px 8px;border:1.5px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink)}
 .scrow input{flex:1 1 110px;width:110px}
+.lowlight{background:#fff;border:2px solid #B00020;border-radius:8px;padding:10px 12px;margin:8px 0;overflow-wrap:anywhere}
+.llquote{margin:0 0 8px;color:#B00020;font-weight:700;font-size:13.5px;line-height:1.45}
+.llcite{display:block;color:#B00020;font-size:12px;text-decoration:underline}
+.llhere{margin:8px 0 0;color:#1B2733;font-size:13px;font-weight:600}
+.t.lowtag{background:#B00020;color:#fff;display:inline-block}
+.suplate{color:#B00020;font-weight:800}
+.supat{color:#1B2733;font-weight:600}
+.ete>.leadbox{margin-bottom:8px}
+.seatlim{margin-top:2px}
+.seatstop{color:#B00020;font-weight:700}
