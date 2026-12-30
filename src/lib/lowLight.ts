@@ -3,7 +3,7 @@ import { ETE_ALLOW_MIN } from "./ete";
 import { distNM, nearest } from "./geo";
 import { esc } from "./html";
 import { LOW_LIGHT_CITE, LOW_LIGHT_SOURCE, LOW_LIGHT_TEXT } from "./lowLightRule";
-import { fmtClock, solarTimes, type SolarTimes } from "./solar";
+import { dropCutoff, fmtClock, solarTimes, type SolarTimes } from "./solar";
 
 export const LOW_LIGHT_TAG = "Low light, supervision required";
 export const NO_SUPERVISION = "No aerial supervision we can see would get there before the cutoff.";
@@ -43,7 +43,7 @@ export const SEAT_NOTE = "SEAT landing times are estimates: 10 minutes for the d
 /** Drop limits and low light periods. Null when the app has no limits for the day. */
 export function dayLight(sun: SolarTimes, alaska: boolean): DayLight | null {
   const start = alaska ? sun.civilStart : shift(sun.sunrise, -30);
-  const cutoff = alaska ? sun.civilEnd : shift(sun.sunset, 30);
+  const cutoff = dropCutoff(sun, alaska);
   if (!start || !cutoff) return null;
   if (!sun.sunrise || !sun.sunset) return { start, cutoff, tz: sun.tz, windows: [{ start, end: cutoff, event: null, at: null }] };
   const amEnd = shift(sun.sunrise, 30)!, pmStart = shift(sun.sunset, -30)!;

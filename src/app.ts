@@ -99,7 +99,7 @@ import { esc } from "./lib/html";
 import { fmtAge, fmtETE, fmtFireDate, parsePos, positionAgeSec, shortIrwin } from "./lib/parse";
 import { advanceDwell, positionAgeWithSnapshot, positionIsNewer, positionTimeMs } from "./lib/fireDwell";
 import { selfTest } from "./lib/selftest";
-import { fmtClock, solarTimes, untilStr } from "./lib/solar";
+import { dropCutoff, fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
 import { daySummary as historyDaySummary, histItemLine } from "./lib/historyView";
 import { chartHeightLabels, chartViewBox, createTrackSession, feetLabel, joinTrackLines, markerFacts, segmentStyle, shouldRefreshLeg, takeoffIndex, trackColor, type TrackPoint } from "./lib/trackView";
@@ -301,8 +301,14 @@ function tankerMapTag(fl: Tail, a: AcRec | null) {
   return "";
 }
 
+/** Sun times with `pumpkin` set to the drop cutoff the ETE list uses. */
+function sunHere(lat: number, lon: number, when?: Date) {
+  const sun = solarTimes(lat, lon, when, zone(lat, lon));
+  return { ...sun, pumpkin: dropCutoff(sun, inAlaska(lat, lon)) };
+}
+
 function sunAt(lat: number, lon: number, when?: Date) {
-  if (when) return solarTimes(lat, lon, when, zone(lat, lon));
+  if (when) return sunHere(lat, lon, when);
   if (Date.now() - sunMemoAt > 600000) {
     sunMemo.clear();
     sunMemoAt = Date.now();
@@ -310,7 +316,7 @@ function sunAt(lat: number, lon: number, when?: Date) {
   const key = lat + "," + lon;
   let sun = sunMemo.get(key);
   if (!sun) {
-    sun = solarTimes(lat, lon, undefined, zone(lat, lon));
+    sun = sunHere(lat, lon);
     sunMemo.set(key, sun);
   }
   return sun;
@@ -1015,10 +1021,10 @@ function appendBoundsNote() {
 }
 
 function paintSolarOverlay(layer: L.GeoJSON) {
-  const fc = terminatorCollection(new Date(), 2);
+  const fc = terminatorCollection(new Date());
   layer.clearLayers();
   layer.addData(fc);
-  solarNote = "light = after sunset · dark = after pumpkin";
+  solarNote = "light = after sunset · dark = after pumpkin. Alaska: drops end at civil twilight, see the fire. Terrain isn't counted.";
   appendBoundsNote();
 }
 
@@ -1468,7 +1474,7 @@ function fireInfoHTML(fr: Fire) {
     if (val != null && val !== "") rows.push(`<dt>${k}</dt><dd>${val}</dd>`);
   };
   const sun = sunAt(fr.la, fr.lo);
-  const pk = sun.sunset ? new Date(sun.sunset.getTime() + 30 * 60000) : null;
+  const pk = sun.pumpkin;
   const place = [v("POOCity"), v("POOCounty") ? String(v("POOCounty")) + " Co." : null, fr.st ? String(fr.st).replace(/^US-/, "") : null]
     .filter(Boolean)
     .map((t) => esc(String(t)))
@@ -1516,7 +1522,7 @@ function fireInfoHTML(fr: Fire) {
     <div class="fptop"><h4>${esc(fr.n)}</h4><span class="nowtz" title="Current local time at the fire">${nowClock(fr.la, fr.lo)}</span></div>
     ${fireCodeHeadHTML(fr)}
     <div class="fpsub">${place || "Location details not reported"}${v("CpxName") ? ` · ${esc(String(v("CpxName")))}` : ""}</div>
-    ${sun.sunset ? `<div class="fpsun">Sunset ${fmtClock(sun.sunset, tz, true)} · Pumpkin ${fmtClock(pk, tz, true)}${pu && pu !== "passed" ? ` <span>(${pu})</span>` : ""}</div>` : ""}
+    ${sun.sunset || pk ? `<div class="fpsun">Sunset ${fmtClock(sun.sunset, tz, true)} · Pumpkin ${fmtClock(pk, tz, true)}${pu && pu !== "passed" ? ` <span>(${pu})</span>` : ""}</div>` : ""}
     <button type="button" class="fpexp" data-fpexpand aria-expanded="false">More details</button>
     <div class="fpmore" hidden>${more}</div>
   </div>`;
@@ -2059,7 +2065,7 @@ function eteHTML(b: Base, d: number) {
     .map((m) => ` ${m.sym} ${m.note}`)
     .join("");
   h += `${restricted ? '<div class="etenote eteflag">⚠ ATBD remarks restrict some airtankers at this base. Confirm before planning.</div>' : ""}
-    <div class="etenote">Direct distance ÷ published cruise TAS (${ETE_SRC}), plus a flat ${ETE_ALLOW_MIN} min for takeoff, climb, and descent. No wind or routing. Arrival clock assumes wheels-up now. ${repo ? "No light limits shown when unloaded: multi-engine airtankers aren't limited to daylight, and empty ships may fly to bases after daylight hours (PMS 505)." : `Pumpkin is ${ak ? "the end of civil twilight (Alaska rule)" : "sunset + 30 min"}, the last time a drop is allowed (PMS 505). From 30 min before sunset until pumpkin, drops need aerial supervision on scene and crew concurrence; the same applies from 30 min before to 30 min after sunrise (${fmtClock(sun.sunrise, tz, true)}). Clocks are local to the ${fireName ? "fire" : "selected point"}, not your phone, and are not terrain-corrected.`}${repo && rows.some((r) => r.estSpd) ? " *No unloaded speed published; loaded speed used." : ""}${tips}${seatDay && !repo ? " " + SEAT_NOTE : ""}</div>
+    <div class="etenote">Direct distance ÷ published cruise TAS (${ETE_SRC}), plus a flat ${ETE_ALLOW_MIN} min for takeoff, climb, and descent. No wind or routing. Arrival clock assumes wheels-up now. ${repo ? "Empty multi-engine airtankers may fly after daylight hours, but SEATs must be on the ground by pumpkin (PMS 505)." : `Pumpkin is ${ak ? "the end of civil twilight (Alaska rule)" : "sunset + 30 min"}, the last time a drop is allowed (PMS 505). From 30 min before sunset until pumpkin, drops need aerial supervision on scene and crew concurrence; the same applies from 30 min before to 30 min after sunrise (${fmtClock(sun.sunrise, tz, true)}). Clocks are local to the ${fireName ? "fire" : "selected point"}, not your phone, and are not terrain-corrected.`}${repo && rows.some((r) => r.estSpd) ? " *No unloaded speed published; loaded speed used." : ""}${tips}${seatDay && !repo ? " " + SEAT_NOTE : ""}</div>
   </div>`;
   return h;
 }

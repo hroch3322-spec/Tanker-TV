@@ -22,6 +22,7 @@ export const ETE_MODELS: EteModel[] = [
     match: /S-?2(?:[A-Z0-9]+)?|TRACKER/i,
     fire: 210,
     repo: 240,
+    sym: "¶",
     note: "CAL FIRE Tracker speeds; not listed in the FS 2026 Standards table used for the jet tankers.",
   },
   {
