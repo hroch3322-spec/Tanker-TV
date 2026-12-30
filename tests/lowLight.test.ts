@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import raw from "./fixtures/pms505-low-light.txt?raw";
 import type { SupFix } from "../src/lib/aerial";
 import { rankingBriefing } from "../src/lib/briefing";
-import { seatReturn, seatLight, seatSunText, arrivalLight, dayLight, lowLightBanner, lowLightFor, lowLightText, supervisionArrivals, windowText } from "../src/lib/lowLight";
+import { seatReturn, seatLight, seatRow, SEAT_NOTE, arrivalLight, dayLight, lowLightBanner, lowLightFor, lowLightText, supervisionArrivals, windowText } from "../src/lib/lowLight";
 import { LOW_LIGHT_CITE, LOW_LIGHT_TEXT as T } from "../src/lib/lowLightRule";
 import { fmtClock, solarTimes } from "../src/lib/solar";
 
@@ -104,7 +104,7 @@ describe("SEAT sun times", () => {
     const arr = at(fire.cutoff, -5);
     expect(arrivalLight(fire, arr).kind).toBe("low");
     expect(arrivalLight(seat, arr).kind).toBe("late");
-    expect(seatSunText(seat, arr)).toMatch(/^Sunset at Eastfield \(ZZE\) is \d+:\d\d PM$/);
+    expect(seatRow(seat, { now: at(seat.start, 60), arr: at(seat.start, 90), from: east, nm: 10, kt: 170 }).lines[0]).toMatch(/^Sunrise at Eastfield \(ZZE\) is \d+:\d\d AM$/);
     const early = at(seat.cutoff, -5);
     const ll = lowLightFor(fire, [{ arr: early, who: "LAT" }, { arr: early, who: "SEAT", seat: true, day: seat }], { alaska: false })!;
     expect(ll.here).toHaveLength(2);
@@ -115,9 +115,9 @@ describe("SEAT sun times", () => {
 
   it("uses the base's time zone and Alaska twilight", () => {
     const seat = seatLight([east], POST, when, () => "America/Denver", () => false)!;
-    expect(seatSunText(seat, seat.cutoff, true)).toMatch(/PM MST$/);
+    expect(seatRow(seat, { now: at(seat.start, -1), arr: seat.start, from: east, nm: 10, kt: 170 }).stop).toMatch(/AM MST$/);
     const ak = seatLight([{ c: "ZZA", n: "North", la: 64.8, lo: -147.7, s: true }], [64, -146], new Date("2026-12-21T21:00:00Z"), () => "America/Anchorage", () => true)!;
-    expect(ak.cutoff).toEqual(solarTimes(64.8, -147.7, new Date("2026-12-21T21:00:00Z"), "America/Anchorage").civilEnd);
+    expect(ak.cutoff).toEqual(at(solarTimes(64.8, -147.7, new Date("2026-12-21T21:00:00Z"), "America/Anchorage").sunset!, 30));
   });
 
   it("compares only with a type on the roster", () => {
@@ -148,5 +148,56 @@ describe("SEAT on the ground by pumpkin", () => {
     const r = seatReturn(day, at(day.cutoff, -40), near, 30, 120);
     expect(r.lines).toHaveLength(1);
     expect(r).toMatchObject({ late: false, warn: "" });
+  });
+});
+
+describe("SEAT flight limits", () => {
+  const FAI = { c: "FAI", n: "Fairbanks", la: 64.815, lo: -147.856, s: true };
+  const near = { c: "ZZN", n: "Nearfield", la: 33.5, lo: -101, s: true };
+  const day = seatLight([near], POST, new Date("2026-12-29T22:00:00Z"), () => TZ, () => false)!;
+  day.base!.nm = 30; // 25 min back at 120 kt
+  const row = (arr: Date, x: object = {}) => seatRow(day, { now: at(arr, -20), arr, from: near, nm: 30, kt: 120, ...x });
+  const last = at(day.cutoff, -25);
+
+  it("uses the stricter limit in Alaska", () => {
+    const w = new Date("2026-09-04T20:00:00Z"), z = "America/Anchorage";
+    const s = solarTimes(FAI.la, FAI.lo, w, z);
+    const d = seatLight([FAI], [64.5, -149.5], w, () => z, () => true)!;
+    expect(d.land).toEqual(at(s.sunset!, 30));
+    expect(d.cutoff).toEqual(d.land);
+    expect(d.start).toEqual(at(s.sunrise!, -30));
+    expect(d.land! < s.civilEnd!).toBe(true);
+    expect(dayLight(s, true)!.cutoff).toEqual(s.civilEnd);
+    expect(seatReturn(d, w, FAI, 40, 170).lines[0]).toContain(fmtClock(d.land, z));
+  });
+
+  it("holds unloaded SEATs to pumpkin", () => {
+    expect(row(day.cutoff, { unloaded: true }).stop).toBe("");
+    expect(row(at(day.cutoff, -1), { unloaded: true }).stop).toBe("");
+    expect(row(at(day.cutoff, 1), { unloaded: true }).stop).toBe(`Arrives after pumpkin (${fmtClock(day.cutoff, TZ, true)}), SEATs must be on the ground`);
+    expect(row(at(last, -1)).stop).toBe("");
+    expect(row(last).stop).toBe("");
+    expect(row(at(last, 1)).stop).toContain("no drops");
+  });
+
+  it("blocks an early takeoff without a banner", () => {
+    for (const unloaded of [false, true]) expect(row(at(day.start, 10), { unloaded }).stop).toBe(`Can't take off before ${fmtClock(day.start, TZ, true)}`);
+    expect(lowLightFor(null, [{ arr: at(day.start, 10), who: "x", seat: true, day, noDrops: true }], { alaska: false })).toBe(null);
+  });
+
+  it("ends the SEAT window and cutoff at the latest time over the fire", () => {
+    const arr = at(day.cutoff, -40);
+    const ll = lowLightFor(null, [{ arr, who: "a", seat: true, day, last: at(last, -5) }, { arr, who: "b", seat: true, day, last }], { alaska: false })!;
+    expect(ll.here).toEqual([`Here today for SEATs: ${fmtClock(at(day.sunset!, -30), TZ)} to ${fmtClock(last, TZ, true)}. On the ground by ${fmtClock(day.cutoff, TZ)}.`]);
+    expect(ll.day.cutoff).toEqual(last);
+    const am = lowLightFor(null, [{ arr: day.sunrise!, who: "a", seat: true, day, last }], { alaska: false })!;
+    expect(am.here[0]).toContain("Sunrise at Nearfield (ZZN)");
+  });
+
+  it("splits morning and afternoon wording", () => {
+    expect(row(at(day.start, 90)).lines).toEqual([`Sunrise at Nearfield (ZZN) is ${fmtClock(day.sunrise, TZ)}`]);
+    expect(row(at(last, -60)).lines.join()).toMatch(/^Must be over the fire by/);
+    expect(row(at(last, -60), { withZone: true }).lines[0]).toContain("CST");
+    expect(SEAT_NOTE).toBe("SEAT landing times are estimates: 10 minutes for the drop and landing, plus the flight at unloaded speed.");
   });
 });

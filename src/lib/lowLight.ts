@@ -11,7 +11,7 @@ const MIN = 60000;
 const shift = (d: Date | null, m: number) => (d ? new Date(d.getTime() + m * MIN) : null);
 
 export type LightWindow = { start: Date; end: Date; event: "Sunrise" | "Sunset" | null; at: Date | null };
-export type DayLight = { start: Date; cutoff: Date; windows: LightWindow[]; tz: string; place?: string; alaska?: boolean; sunrise?: Date | null; sunset?: Date | null; base?: Spot & { nm: number } };
+export type DayLight = { start: Date; cutoff: Date; windows: LightWindow[]; tz: string; place?: string; alaska?: boolean; takeoff?: Date; land?: Date; sunrise?: Date | null; sunset?: Date | null; base?: Spot & { nm: number } };
 
 type Spot = { c: string; n: string; la: number; lo: number; s?: boolean };
 
@@ -22,18 +22,23 @@ export function seatLight(bases: Spot[], fire: [number, number], when: Date, zon
   const { la, lo, n, c } = hit.item;
   const sun = solarTimes(la, lo, when, zoneOf(la, lo));
   const alaska = alaskaAt(la, lo);
-  const day = dayLight(sun, alaska);
-  return day && { ...day, base: { ...hit.item, nm: hit.d }, place: `${n} (${c})`, alaska, sunrise: sun.sunrise, sunset: sun.sunset };
+  const where = { base: { ...hit.item, nm: hit.d }, place: `${n} (${c})`, alaska, sunrise: sun.sunrise, sunset: sun.sunset };
+  // Flight is limited to official daylight. In Alaska drops must also be inside civil twilight.
+  const flight = dayLight(sun, false);
+  if (!flight) {
+    // No sunrise: no official daylight. No sunset: no limit.
+    const civil = alaska ? dayLight(sun, true) : null;
+    return civil && { ...civil, ...where, takeoff: new Date(8.64e15), land: new Date(0) };
+  }
+  const later = (a: Date, b: Date | null) => (b && b > a ? b : a);
+  const sooner = (a: Date, b: Date | null) => (b && b < a ? b : a);
+  const start = alaska ? later(flight.start, sun.civilStart) : flight.start;
+  const cutoff = alaska ? sooner(flight.cutoff, sun.civilEnd) : flight.cutoff;
+  const windows = flight.windows.map((w) => ({ ...w, start: later(w.start, start), end: sooner(w.end, cutoff) }));
+  return { start, cutoff, windows, tz: sun.tz, ...where, takeoff: flight.start, land: flight.cutoff };
 }
 
-/** "Sunset at Amarillo (AMA) is 5:42 PM" for a SEAT row. */
-export function seatSunText(day: DayLight, arr: Date, withZone = false): string {
-  const clock = (d: Date) => fmtClock(d, day.tz, withZone);
-  const morning = +arr < (+day.start + +day.cutoff) / 2;
-  if (day.alaska) return `${morning ? "Civil dawn" : "End of civil twilight"} at ${day.place} is ${clock(morning ? day.start : day.cutoff)}`;
-  const at = morning ? day.sunrise : day.sunset;
-  return `${morning ? "Sunrise" : "Sunset"} at ${day.place} is ${clock(at!)}`;
-}
+export const SEAT_NOTE = "SEAT landing times are estimates: 10 minutes for the drop and landing, plus the flight at unloaded speed.";
 
 /** Drop limits and low light periods. Null when the app has no limits for the day. */
 export function dayLight(sun: SolarTimes, alaska: boolean): DayLight | null {
@@ -52,7 +57,7 @@ export function dayLight(sun: SolarTimes, alaska: boolean): DayLight | null {
 }
 
 /** Latest time over the fire that still leaves time to land by pumpkin. */
-const leaveBy = (day: DayLight, nm: number, kt: number) => new Date(+day.cutoff - ((nm / kt) * 60 + ETE_ALLOW_MIN) * MIN);
+const leaveBy = (day: DayLight, nm: number, kt: number) => new Date(+(day.land ?? day.cutoff) - ((nm / kt) * 60 + ETE_ALLOW_MIN) * MIN);
 
 /** Landing limits for a SEAT. Limits only, never a prediction of where it goes. */
 export function seatReturn(day: DayLight, arr: Date, from: Spot, fromNm: number, kt: number, withZone = false) {
@@ -61,14 +66,36 @@ export function seatReturn(day: DayLight, arr: Date, from: Spot, fromNm: number,
   const home = `${from.n} (${from.c})`;
   const clock = (d: Date) => fmtClock(d, day.tz, withZone);
   const last = leaveBy(day, same ? fromNm : near.nm, kt);
+  const land = day.land ?? day.cutoff;
   const back = leaveBy(day, fromNm, kt);
-  const lines = [`Must be over the fire by ${clock(last)} to land at ${day.place} by pumpkin, ${clock(day.cutoff)}`];
+  const lines = [`Must be over the fire by ${clock(last)} to land at ${day.place} by pumpkin, ${clock(land)}`];
   if (!same) lines.push(`By ${clock(back)} to get back to ${home}`);
   const late = arr > last;
-  return { late, lines, warn: !late && arr > back ? `Can't get back to ${home} by pumpkin. Would have to stay at ${day.place}.` : "" };
+  return { last, late, lines, warn: !late && arr > back ? `Can't get back to ${home} by pumpkin. Would have to stay at ${day.place}.` : "" };
 }
 
 export type Arrival = { kind: "ok" | "early" | "late" } | { kind: "low"; window: LightWindow };
+
+/** Everything a SEAT row says about light. */
+export function seatRow(day: DayLight, o: { now: Date; arr: Date; from: Spot; nm: number; kt: number; unloaded?: boolean; withZone?: boolean }) {
+  const zoned = (d: Date) => fmtClock(d, day.tz, true);
+  const out = { stop: "", low: false, lines: [] as string[], warn: "", last: undefined as Date | undefined };
+  const land = day.land ?? day.cutoff;
+  if (!day.sunset) return { ...out, stop: "No sunrise today, SEATs can't fly" };
+  if (o.now < (day.takeoff ?? day.start)) return { ...out, stop: `Can't take off before ${zoned(day.takeoff ?? day.start)}` };
+  if (o.unloaded) return o.arr > land ? { ...out, stop: `Arrives after pumpkin (${zoned(land)}), SEATs must be on the ground` } : out;
+  const ret = seatReturn(day, o.arr, o.from, o.nm, o.kt, o.withZone);
+  const lit = arrivalLight(day, o.arr);
+  out.last = ret.last;
+  out.low = lit.kind === "low" && !ret.late;
+  if (o.arr > land) out.stop = `Arrives after pumpkin (${zoned(land)}), no drops`;
+  else if (lit.kind === "late") out.stop = `Arrives after civil twilight (${zoned(day.cutoff)}), no drops`;
+  else if (ret.late) out.stop = "Too late to land by pumpkin, no drops";
+  const morning = +o.arr < (+day.start + +day.cutoff) / 2;
+  if (morning && !out.stop) out.lines = [`Sunrise at ${day.place} is ${fmtClock(day.sunrise, day.tz, o.withZone)}`];
+  else { out.lines = ret.lines; out.warn = ret.warn; }
+  return out;
+}
 
 export function arrivalLight(day: DayLight | null, arr: Date): Arrival {
   if (!day) return { kind: "ok" };
@@ -85,7 +112,7 @@ export function windowText(w: LightWindow, tz: string, place?: string): string {
 }
 
 /** `day` overrides the fire's times. `listed` is false when no such aircraft is on the roster. */
-export type LightRow = { arr: Date; who: string; noDrops?: boolean; seat?: boolean; off?: boolean; onRamp?: boolean; listed?: boolean; day?: DayLight | null };
+export type LightRow = { arr: Date; who: string; noDrops?: boolean; last?: Date; seat?: boolean; off?: boolean; onRamp?: boolean; listed?: boolean; day?: DayLight | null };
 export type LowLight = { day: DayLight; quotes: string[]; here: string[]; first: LightRow | null };
 
 /** What the banner says for these rows, or null when no usable row arrives in low light. */
@@ -97,11 +124,16 @@ export function lowLightFor(day: DayLight | null, rows: LightRow[], opts: { alas
   const quotes = [LOW_LIGHT_TEXT.supervision];
   if (opts.alaska) quotes.push(LOW_LIGHT_TEXT.alaska);
   if (shown.some((r) => r.seat)) quotes.push(LOW_LIGHT_TEXT.seat);
-  const here = [...new Set(hits.map((h) => windowText(h.w, h.d.tz, h.d.place)))];
+  const lasts = shown.filter((r) => r.seat && r.last).map((r) => +r.last!);
+  const lastOver = lasts.length ? new Date(Math.max(...lasts)) : null;
+  const here = [...new Set(hits.map((h) => h.d.place && lastOver && h.w.event === "Sunset"
+    ? `Here today for SEATs: ${fmtClock(h.w.start, h.d.tz)} to ${fmtClock(lastOver, h.d.tz, true)}. On the ground by ${fmtClock(h.d.land ?? h.d.cutoff, h.d.tz)}.`
+    : windowText(h.w, h.d.tz, h.d.place)))];
   const real = hits.filter((h) => h.r.listed !== false);
   const pick = real.find((h) => h.r.onRamp) ?? real[0];
   // One cutoff for the shared list: the fire's when a multi-engine row is in low light.
-  const shared = (hits.find((h) => !h.d.place) ?? hits[0]).d;
+  const multi = hits.find((h) => !h.d.place);
+  const shared = multi ? multi.d : lastOver && lastOver < hits[0].d.cutoff ? { ...hits[0].d, cutoff: lastOver } : hits[0].d;
   return { day: shared, quotes, here, first: pick ? pick.r : null };
 }
 

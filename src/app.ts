@@ -20,7 +20,7 @@ import {
   westLon,
 } from "./lib/roster";
 import { supervisionKind, type SupFix } from "./lib/aerial";
-import { arrivalLight, dayLight, LOW_LIGHT_TAG, lowLightBanner, lowLightFor, lowLightText, NO_SUPERVISION, seatLight, seatReturn, seatSunText, supervisionArrivals, type LowLight } from "./lib/lowLight";
+import { arrivalLight, dayLight, LOW_LIGHT_TAG, lowLightBanner, lowLightFor, lowLightText, NO_SUPERVISION, SEAT_NOTE, seatLight, seatRow, supervisionArrivals, type LowLight } from "./lib/lowLight";
 import { delayIsStandard, delayMinutes, eteRowFor, SEAT_ETE, ETE_ALLOW_MIN, ETE_MODELS, ETE_SRC } from "./lib/ete";
 import {
   HOLD_TEXT,
@@ -2008,23 +2008,17 @@ function eteHTML(b: Base, d: number) {
     const arr = new Date(now + min * 60000);
     let light = "";
     const rowDay = m.needs === "s" ? seatDay : day;
-    const ret = !repo && rowDay?.base ? seatReturn(rowDay, arr, b, d, m.repo ?? m.fire, rowDay.tz !== tz) : null;
-    let lit = repo ? { kind: "ok" as const } : arrivalLight(rowDay, arr);
-    if (ret?.late && lit.kind !== "early") lit = { kind: "late" };
-    if (rowDay) {
-      if (lit.kind === "early") {
-        light = `<span class="eteflag">Arrives before ${(rowDay.place ? rowDay.alaska : ak) ? "civil dawn" : "sunrise − 30 min"} (${fmtClock(rowDay.start, rowDay.tz, true)}), no drops</span>`;
-      } else if (ret?.late && arr <= rowDay.cutoff) {
-        light = `<span class="eteflag">Too late to land by pumpkin, no drops</span>`;
-      } else if (lit.kind === "late") {
-        light = `<span class="eteflag">Arrives after pumpkin (${fmtClock(rowDay.cutoff, rowDay.tz, true)}), no drops</span>`;
-      } else if (lit.kind === "low") {
-        light = `<span class="t lowtag">${LOW_LIGHT_TAG}</span>`;
-      }
-      if (!repo && rowDay.place) light += (light ? " · " : "") + esc(seatSunText(rowDay, arr, rowDay.tz !== tz));
-      if (ret) light += ret.lines.map((l) => `<div class="seatlim">${esc(l)}</div>`).join("") + (ret.warn ? `<div class="etewarn">${esc(ret.warn)}</div>` : "");
+    const seat = rowDay?.base ? seatRow(rowDay, { now: departNow, arr, from: b, nm: d, kt: m.repo ?? m.fire, unloaded: repo, withZone: rowDay.tz !== tz }) : null;
+    if (seat) {
+      light = seat.stop ? `<span class="seatstop">${esc(seat.stop)}</span>` : seat.low ? `<span class="t lowtag">${LOW_LIGHT_TAG}</span>` : "";
+      light += seat.lines.map((l) => `<div class="seatlim">${esc(l)}</div>`).join("") + (seat.warn ? `<div class="etewarn">${esc(seat.warn)}</div>` : "");
+    } else if (!repo && day && m.needs !== "s") {
+      const lit = arrivalLight(day, arr);
+      if (lit.kind === "early") light = `<span class="eteflag">Arrives before ${ak ? "civil dawn" : "sunrise − 30 min"} (${fmtClock(day.start, tz, true)}), no drops</span>`;
+      else if (lit.kind === "late") light = `<span class="eteflag">Arrives after pumpkin (${fmtClock(day.cutoff, tz, true)}), no drops</span>`;
+      else if (lit.kind === "low") light = `<span class="t lowtag">${LOW_LIGHT_TAG}</span>`;
     }
-    return { m, spd, min, ships, gal, here, na, arr, light, rowDay, noDrops: !!ret?.late, estSpd: repo && m.repo == null };
+    return { m, spd, min, ships, gal, here, na, arr, light, rowDay, noDrops: !!seat?.stop, last: seat?.last, estSpd: repo && m.repo == null };
   }).sort((a, c) => +!!a.na - +!!c.na || a.min - c.min);
   let h = `<div class="ete" id="ete-${esc(b.c)}">
     <div class="etehead">
@@ -2037,7 +2031,7 @@ function eteHTML(b: Base, d: number) {
     ${repo ? "" : `<div class="etesun">At the ${fireName ? "fire" : "point"}: <b>Sunset ${fmtClock(sun.sunset, tz, true)}</b> · <b>Pumpkin ${fmtClock(dayEnd, tz, true)}</b>${untilStr(dayEnd) && untilStr(dayEnd) !== "passed" ? ` <span>(${untilStr(dayEnd)})</span>` : ""}</div>`}
     ${crossTz ? `<div class="etetz">${esc(b.c)} is on a different clock than the ${fireName ? "fire" : "point"} — legs below show <b>departure in ${esc(b.c)} time</b> and <b>arrival in ${fireName ? "fire" : "point"} time</b>.</div>` : ""}`;
   const dest = fireName ? esc(fireName) : "point";
-  const ll = lowLightFor(day, rows.map((r) => ({ arr: r.arr, day: r.rowDay, noDrops: r.noDrops, listed: r.ships.length > 0, who: r.here.find((id) => r.ships.some((f) => f.id === id)) || r.m.n, onRamp: r.here.some((id) => r.ships.some((f) => f.id === id)), seat: r.m.needs === "s", off: !!r.na })), { alaska: ak, unloaded: repo });
+  const ll = lowLightFor(day, rows.map((r) => ({ arr: r.arr, day: r.rowDay, noDrops: r.noDrops, last: r.last, listed: r.ships.length > 0, who: r.here.find((id) => r.ships.some((f) => f.id === id)) || r.m.n, onRamp: r.here.some((id) => r.ships.some((f) => f.id === id)), seat: r.m.needs === "s", off: !!r.na })), { alaska: ak, unloaded: repo });
   if (ll) h += lowLightBanner(ll) + sunsetSupervisionHTML(b.c, ll, now);
   for (const r of rows) {
     const who = r.m.mil
@@ -2065,7 +2059,7 @@ function eteHTML(b: Base, d: number) {
     .map((m) => ` ${m.sym} ${m.note}`)
     .join("");
   h += `${restricted ? '<div class="etenote eteflag">⚠ ATBD remarks restrict some airtankers at this base. Confirm before planning.</div>' : ""}
-    <div class="etenote">Direct distance ÷ published cruise TAS (${ETE_SRC}), plus a flat ${ETE_ALLOW_MIN} min for takeoff, climb, and descent. No wind or routing. Arrival clock assumes wheels-up now. ${repo ? "No light limits shown when unloaded: multi-engine airtankers aren't limited to daylight, and empty ships may fly to bases after daylight hours (PMS 505)." : `Pumpkin is ${ak ? "the end of civil twilight (Alaska rule)" : "sunset + 30 min"}, the last time a drop is allowed (PMS 505). From 30 min before sunset until pumpkin, drops need aerial supervision on scene and crew concurrence; the same applies from 30 min before to 30 min after sunrise (${fmtClock(sun.sunrise, tz, true)}). Clocks are local to the ${fireName ? "fire" : "selected point"}, not your phone, and are not terrain-corrected.`}${repo && rows.some((r) => r.estSpd) ? " *No unloaded speed published; loaded speed used." : ""}${tips}</div>
+    <div class="etenote">Direct distance ÷ published cruise TAS (${ETE_SRC}), plus a flat ${ETE_ALLOW_MIN} min for takeoff, climb, and descent. No wind or routing. Arrival clock assumes wheels-up now. ${repo ? "No light limits shown when unloaded: multi-engine airtankers aren't limited to daylight, and empty ships may fly to bases after daylight hours (PMS 505)." : `Pumpkin is ${ak ? "the end of civil twilight (Alaska rule)" : "sunset + 30 min"}, the last time a drop is allowed (PMS 505). From 30 min before sunset until pumpkin, drops need aerial supervision on scene and crew concurrence; the same applies from 30 min before to 30 min after sunrise (${fmtClock(sun.sunrise, tz, true)}). Clocks are local to the ${fireName ? "fire" : "selected point"}, not your phone, and are not terrain-corrected.`}${repo && rows.some((r) => r.estSpd) ? " *No unloaded speed published; loaded speed used." : ""}${tips}${seatDay && !repo ? " " + SEAT_NOTE : ""}</div>
   </div>`;
   return h;
 }
@@ -2224,11 +2218,16 @@ function supervisionUnused(): string[] {
   return lines;
 }
 
+function seatBrief(day: ReturnType<typeof seatLight>, now: number, arr: Date, from: Base, nm: number, kt: number) {
+  const s = day && seatRow(day, { now: new Date(now), arr, from, nm, kt });
+  return { day, noDrops: !!s?.stop, last: s?.last };
+}
+
 function briefingLight(): string[] {
   if (!fire) return [];
   const now = Date.now(), ak = inAlaska(fire[0], fire[1]);
   const seatDay = seatLight(B, fire, new Date(now), zone, inAlaska);
-  const rows = lastRanked.slice(0, 10).flatMap(({ b, d }) => eteRowsFor([...ETE_MODELS, ...SEAT_ETE], b).filter((m) => !eteRefusal(m, b)).map((m) => ({ arr: new Date(now + ((d / m.fire) * 60 + ETE_ALLOW_MIN) * 60000), who: m.n, seat: m.needs === "s", ...(m.needs === "s" ? { day: seatDay, noDrops: !!seatDay && seatReturn(seatDay, new Date(now + ((d / m.fire) * 60 + ETE_ALLOW_MIN) * 60000), b, d, m.repo ?? m.fire).late } : {}) })));
+  const rows = lastRanked.slice(0, 10).flatMap(({ b, d }) => eteRowsFor([...ETE_MODELS, ...SEAT_ETE], b).filter((m) => !eteRefusal(m, b)).map((m) => ({ arr: new Date(now + ((d / m.fire) * 60 + ETE_ALLOW_MIN) * 60000), who: m.n, seat: m.needs === "s", ...(m.needs === "s" ? seatBrief(seatDay, now, new Date(now + ((d / m.fire) * 60 + ETE_ALLOW_MIN) * 60000), b, d, m.repo ?? m.fire) : {}) })));
   return lowLightText(lowLightFor(dayLight(solarTimes(fire[0], fire[1], new Date(now), zone(fire[0], fire[1])), ak), rows, { alaska: ak }));
 }
 
