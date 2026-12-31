@@ -42,12 +42,35 @@ export function rankBases(bases: Base[], fire: [number, number]): RankedBase[] {
   return bases
     .filter(hasBaseType)
     .map((b) => ({ b, d: distNM(fire[0], fire[1], b.la, b.lo), br: brg(b.la, b.lo, fire[0], fire[1]) }))
-    .sort((a, c) => a.d - c.d);
+    .sort((a, c) => Number(!!a.b.off) - Number(!!c.b.off) || a.d - c.d);
 }
 
 /** Bases that may be guessed as this aircraft's destination. */
 export function destinationBases(bases: Base[], fl: Tail): Base[] {
-  return bases.filter((b) => baseTakes(b, fl));
+  const able = bases.filter((b) => baseTakes(b, fl));
+  const open = able.filter((b) => !b.off);
+  return open.length ? open : able;
+}
+
+/** Nearest base that can load, skipping unavailable ones unless none are left. */
+export function loadBaseChoice(bases: Base[], lat: number, lon: number, takes: (b: Base) => boolean): { base: Base; d: number; note: string } | null {
+  const able = bases.filter((b) => takes(b) && Number.isFinite(b.la) && Number.isFinite(b.lo));
+  if (!able.length) return null;
+  const open = able.filter((b) => !b.off);
+  const pool = open.length ? open : able;
+  let best = pool[0];
+  let bestD = distNM(lat, lon, best.la, best.lo);
+  for (const b of pool.slice(1)) {
+    const d = distNM(lat, lon, b.la, b.lo);
+    if (d < bestD) { best = b; bestD = d; }
+  }
+  const closerOff = able.filter((b) => b.off).map((b) => ({ b, d: distNM(lat, lon, b.la, b.lo) })).filter((row) => row.d < bestD).sort((a, c) => a.d - c.d)[0];
+  const note = !open.length
+    ? `${best.n} (${best.c}) is unavailable and is the only base that can load.`
+    : closerOff
+      ? `${closerOff.b.n} (${closerOff.b.c}) is closer but unavailable. Next is ${best.n} (${best.c}).`
+      : "";
+  return { base: best, d: bestD, note };
 }
 
 /** Why an ETE row can't be used from this base, or "" when it can. */

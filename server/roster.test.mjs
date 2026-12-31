@@ -333,7 +333,7 @@ describe("shared roster", () => {
   it("treats a calendar click as an edit and reloads days off on an unchanged form", () => {
     const app = readFileSync(new URL("../src/app.ts", import.meta.url), "utf8");
     expect(app).toContain("if (edKind === \"fleet\") loadDaysOffEditor(found as Tail);");
-    expect(app).toContain("target.closest(\"#edForm\") && !target.closest(\"#edSave\") && !target.closest(\"#edRemove\") && !target.closest(\"#edOriginal\")) editorDirty = true");
+    expect(app).toContain("target.closest(\"#edForm\") && !target.closest(\"#edSave\") && !target.closest(\"#edSaveBottom\") && !target.closest(\"#edRemove\")) editorDirty = true");
   });
 
   it("reloads the change log when the editor opens and after a save", () => {
@@ -345,8 +345,9 @@ describe("shared roster", () => {
     expect(app).toContain("if (mode === \"editor\") void paintRosterLog(true);");
     expect(app).toContain("reloadOpenEditor()");
     expect(app).not.toContain("rosterLog\")?.childElementCount");
-    expect(app).toContain("reallyEdited(kind, edKey)");
-    expect(app).toContain("saveButtons(\"fleet\")");
+    expect(app).toContain("id=\"edSave\"");
+    expect(app).toContain("id=\"edSaveBottom\"");
+    expect(app).not.toContain("Use original");
   });
 
   it("keeps a weekday, refuses a bad weekday record, and lets the second save choose", async () => {

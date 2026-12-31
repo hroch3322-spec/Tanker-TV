@@ -76,15 +76,13 @@ export function eteModelFor(type: string | null | undefined): EteModel | undefin
   return ETE_MODELS.find((model) => eteModelMatches(model, type));
 }
 
-/** Blank or an old startup of 0 means the standard 10 minutes. Any other saved number is kept. */
-export function delayMinutes(fl: { delay?: number; su?: number }): number {
-  if (fl.delay != null && Number.isFinite(fl.delay) && fl.delay >= 0) return fl.delay;
-  if (fl.su != null && Number.isFinite(fl.su) && fl.su > 0) return fl.su;
+/** Every aircraft uses the same 10-minute delay. Saved delay and startup numbers are ignored. */
+export function delayMinutes(_fl?: { delay?: number; su?: number }): number {
   return ETE_ALLOW_MIN;
 }
 
-export function delayIsStandard(fl: { delay?: number; su?: number }): boolean {
-  return delayMinutes(fl) === ETE_ALLOW_MIN && !(fl.delay != null && fl.delay !== ETE_ALLOW_MIN);
+export function delayIsStandard(_fl?: { delay?: number; su?: number }): boolean {
+  return true;
 }
 
 export function eteMinutes(

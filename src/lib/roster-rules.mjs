@@ -1,8 +1,8 @@
 export const KINDS = ["lat", "vlat", "seat", "scooper", "lead", "aa", "recon"];
 export const isFireBoss = (t) => /fire\s*-?\s*boss/i.test(String(t || ""));
 const GACCS = new Set(["AKCC", "NWCC", "NOCC", "SOCC", "NRCC", "GBCC", "SWCC", "RMCC", "EACC", "SACC"]);
-const TAIL_FIELDS = ["id", "r", "h", "sil", "t", "o", "g", "v", "k", "nia", "aktp", "mf", "role", "spd", "su", "delay", "mp", "do", "wk", "wkAdd", "wkSkip", "staff7", "leadMatch", "hb", "src", "sc"];
-const BASE_FIELDS = ["n", "c", "g", "la", "lo", "el", "v", "l", "m", "p", "pk", "ls", "oc", "hl", "fl", "hr", "rt", "rf", "d", "hz", "bf", "mp", "s", "s2", "ja", "src"];
+const TAIL_FIELDS = ["id", "r", "h", "sil", "t", "o", "g", "v", "k", "nia", "aktp", "mf", "role", "spd", "su", "delay", "mp", "do", "wk", "wkAdd", "wkSkip", "staff7", "leadMatch", "hb", "src", "sc", "off", "offWhy", "offSince", "offUntil"];
+const BASE_FIELDS = ["n", "c", "g", "la", "lo", "el", "v", "l", "m", "p", "pk", "ls", "oc", "hl", "fl", "hr", "rt", "rf", "d", "hz", "bf", "mp", "s", "s2", "ja", "src", "off", "offWhy", "offSince"];
 export const BASE_TEXT_FIELDS = ["n", "c", "g", "p", "pk", "ls", "oc", "rt", "rf", "d", "hz", "src"];
 export const JA_MAX = 5;
 export const JA_FAR_NM = 40;
@@ -233,6 +233,19 @@ export function cleanTail(raw) {
     if (text) tail[key] = text;
     else delete tail[key];
   }
+  const off = cleanOff(raw);
+  if (off.error) return off;
+  if (off.off) {
+    tail.off = true;
+    tail.offWhy = off.offWhy;
+    if (off.offSince) tail.offSince = off.offSince;
+    if (off.offUntil) tail.offUntil = off.offUntil;
+  } else {
+    delete tail.off;
+    delete tail.offWhy;
+    delete tail.offSince;
+    delete tail.offUntil;
+  }
   const contracts = cleanContracts(raw.sc);
   if (contracts.error) return contracts;
   if (contracts.sc.length) tail.sc = contracts.sc;
@@ -403,7 +416,27 @@ export function cleanBase(raw) {
   if (src.length > SRC_MAX) return { error: "Source must be 80 characters or less." };
   if (src) base.src = src;
   else delete base.src;
+  const off = cleanOff(raw);
+  if (off.error) return off;
+  if (off.off) {
+    base.off = true;
+    base.offWhy = off.offWhy;
+    if (off.offSince) base.offSince = off.offSince;
+  } else {
+    delete base.off;
+    delete base.offWhy;
+    delete base.offSince;
+  }
   return { base };
+}
+
+function cleanOff(raw) {
+  if (raw.off != null && typeof raw.off !== "boolean") return { error: "Unavailable must be on or off." };
+  if (raw.off !== true) return { off: false, offWhy: "" };
+  const why = String(raw.offWhy || "");
+  if (why.length > 500) return { error: "Unavailable: 500 characters at most." };
+  if (/[<>]/.test(why)) return { error: "Unavailable: use plain text." };
+  return { off: true, offWhy: why, offSince: raw.offSince || "", offUntil: raw.offUntil || "" };
 }
 
 export const BASE_WORDS = {

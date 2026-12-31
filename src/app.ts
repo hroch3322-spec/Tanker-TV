@@ -51,7 +51,9 @@ import {
 } from "./lib/leadAsm";
 import { canBeGreen, crewAgeText, maffsQualified, monthDay, phoneDay, POSITIONS, QUAL_CODES, QUAL_KEYS, QUAL_WORDS, STATUS, STATUS_ORDER, supervisionLabel, todayRole, TRAINING_NOTE } from "./lib/crews.mjs";
 import { callSignOnDay } from "./lib/crews.mjs";
-import { DAY_STATUS, ORGS, SETUPS, dayWords, defaultOrg, defaultSeats, eachDay, isLeadPage, leadShown, monthTitle, qualifiedId, seatLabel, seatWarning, trainingFlight } from "./lib/leadPage.mjs";
+import { DAY_STATUS, ORGS, SETUPS, automaticShown, countLead, dayWords, defaultOrg, defaultSeats, eachDay, isLeadPage, leadShown, monthTitle, parseTypedNumber, qualifiedId, seatLabel, seatWarning, shownCall, shownChoices, tidyCallSign, trainingFlight } from "./lib/leadPage.mjs";
+import { baseEditorMapCenter, baseMapMovedByHand, destroyBaseEditorMap, mountBaseEditorMap, noteBaseEditorTyped, syncBaseEditorMapFromTyped, undoBaseEditorMove } from "./lib/editorMap";
+import { loadBaseChoice } from "./lib/baseTypes";
 import {
   FLEET_FILTERS,
   KIND_GROUP,
@@ -1333,19 +1335,19 @@ function houseLegend(color: string): string {
   return `<svg class="houseleg" viewBox="0 0 18 18" width="12" height="12" aria-hidden="true"><path d="M9 1.2 L16.2 8.2 V16.6 H11.2 V10.4 H6.8 V16.6 H1.8 V8.2 Z" fill="${color}"/></svg>`;
 }
 
-function baseHouseIcon(open: boolean | null, selected: boolean, faded: boolean, missing = false, small = false) {
+function baseHouseIcon(open: boolean | null, selected: boolean, faded: boolean, missing = false, small = false, off = false) {
   const fill = baseHouseColor(open, missing);
   const size = small ? 12 : 18;
-  const label = missing ? "Dates not loaded" : open === true ? "Open base" : open === false ? "Closed base" : "No MAP dates";
+  const label = (missing ? "Dates not loaded" : open === true ? "Open base" : open === false ? "Closed base" : "No MAP dates") + (off ? ", Unavailable" : "");
   return L.divIcon({
     className: "basehouse",
     iconSize: [size, size],
     iconAnchor: [size / 2, size - 1],
-    html: `<svg viewBox="0 0 18 18" width="${size}" height="${size}" style="opacity:${faded ? 0.4 : 1}" aria-label="${label}"><path d="M9 1.2 L16.2 8.2 V16.6 H11.2 V10.4 H6.8 V16.6 H1.8 V8.2 Z" fill="${fill}" stroke="${selected ? "#16232E" : "#fff"}" stroke-width="${selected ? 1.8 : 1.1}" stroke-linejoin="round"/></svg>`,
+    html: `<svg viewBox="0 0 18 18" width="${size}" height="${size}" style="opacity:${faded ? 0.4 : 1}" aria-label="${label}"><path d="M9 1.2 L16.2 8.2 V16.6 H11.2 V10.4 H6.8 V16.6 H1.8 V8.2 Z" fill="${fill}" stroke="${selected ? "#16232E" : "#fff"}" stroke-width="${selected ? 1.8 : 1.1}" stroke-linejoin="round"/></svg>${off ? '<i class="offmark" aria-hidden="true"></i>' : ""}`,
   });
 }
 
-function acIcon(col: string, rot: number, sel: boolean, stale: boolean | "dim", type: string, icao = "", sil = "", floats = false) {
+function acIcon(col: string, rot: number, sel: boolean, stale: boolean | "dim", type: string, icao = "", sil = "", floats = false, off = false) {
   const size = 36;
   const op = stale === "dim" ? 0.7 : stale ? 0.45 : 1;
   const body = svg(shapeKey(type, icao, sil, floats), { color: col, heading: rot, size });
@@ -1353,7 +1355,7 @@ function acIcon(col: string, rot: number, sel: boolean, stale: boolean | "dim", 
     className: "acsil",
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
-    html: `<div class="acil" style="opacity:${op};width:${size}px;height:${size}px">${body}${sel ? '<span class="acsel"></span>' : ""}</div>`,
+    html: `<div class="acil" style="opacity:${op};width:${size}px;height:${size}px">${body}${sel ? '<span class="acsel"></span>' : ""}${off ? '<i class="offmark" aria-hidden="true"></i>' : ""}</div>`,
   });
 }
 
@@ -1487,8 +1489,10 @@ function fireInfoHTML(fr: Fire) {
     .filter(Boolean)
     .map((t) => esc(String(t)))
     .join(", ");
-  const nb = nearest(fr.la, fr.lo, B.filter((b) => b.l || b.v), (b) => b.la, (b) => b.lo);
-  const nbV = nearest(fr.la, fr.lo, B.filter((b) => b.v), (b) => b.la, (b) => b.lo);
+  const loadPick = loadBaseChoice(B, fr.la, fr.lo, (b) => !!(b.l || b.v));
+  const nb = loadPick ? { item: loadPick.base, d: loadPick.d } : null;
+  const nbVPick = loadBaseChoice(B, fr.la, fr.lo, (b) => !!b.v);
+  const nbV = nbVPick ? { item: nbVPick.base, d: nbVPick.d } : null;
   add("Size", fr.ac != null ? Math.round(fr.ac).toLocaleString() + " ac" : "Not yet reported");
   add("Contained", fr.pc != null ? Math.round(fr.pc) + "%" : null);
   add("Contained on", when(dt("ContainmentDateTime")));
@@ -1507,7 +1511,7 @@ function fireInfoHTML(fr: Fire) {
   add("GACC", v("GACC") ? esc(String(v("GACC"))) : null);
   add("Dispatch", v("POODispatchCenterID") ? esc(String(v("POODispatchCenterID"))) : null);
   add("Est. cost", v("EstimatedCostToDate") != null ? "$" + Math.round(+(v("EstimatedCostToDate") as number)).toLocaleString() : null);
-  if (nb) add("Nearest base", `${nb.item.c} · DTF ${Math.round(nb.d)} NM`);
+  if (nb) add("Nearest base", `${nb.item.c} · DTF ${Math.round(nb.d)} NM${loadPick && loadPick.note ? " · " + loadPick.note : ""}`);
   if (nbV && nbV.item && nb && nbV.item.c !== nb.item.c)
     add("Nearest VLAT base", `${nbV.item.c} · DTF ${Math.round(nbV.d)} NM`);
   if (mode === "fleet" && lastUpdate) {
@@ -1672,9 +1676,9 @@ function drawMap(_finderResults: RankedBase[] | null) {
       mode === "tac"
         ? `<br>${missing ? esc(missingText) : open === true ? "OPEN on MAP" : open === false ? "CLOSED on MAP" : "No MAP dates"}`
         : "";
-    const m = L.marker([b.la, b.lo], { icon: baseHouseIcon(open, selBase === b.c, !inScope, missing, small) })
+    const m = L.marker([b.la, b.lo], { icon: baseHouseIcon(open, selBase === b.c, !inScope, missing, small, !!b.off) })
       .bindTooltip(
-        `${esc(b.n)} (${esc(b.c)}) — ${esc(baseTypes(b).join(" / "))}${b.hl ? " · hot load" : ""} · ${esc(mapWord)}${tacNote}${mb.dates ? "<br>MAP " + esc(mb.dates) : ""}<br><span style="font-size:10px;color:#B2360F">🎃 ${clockAt(bst.pumpkin, b.la, b.lo)}${untilStr(bst.pumpkin) ? " (" + untilStr(bst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SR ${clockAt(bst.sunrise, b.la, b.lo)} · SS ${clockAt(bst.sunset, b.la, b.lo)}</span>`,
+        `${esc(b.n)} (${esc(b.c)}) — ${esc(baseTypes(b).join(" / "))}${b.hl ? " · hot load" : ""} · ${esc(mapWord)}${b.off ? " · Unavailable" : ""}${tacNote}${mb.dates ? "<br>MAP " + esc(mb.dates) : ""}<br><span style="font-size:10px;color:#B2360F">🎃 ${clockAt(bst.pumpkin, b.la, b.lo)}${untilStr(bst.pumpkin) ? " (" + untilStr(bst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SR ${clockAt(bst.sunrise, b.la, b.lo)} · SS ${clockAt(bst.sunset, b.la, b.lo)}</span>`,
       )
       .addTo(gBases);
     m.on("click", (e) => {
@@ -1729,7 +1733,7 @@ function drawMap(_finderResults: RankedBase[] | null) {
             (dst.lowConf ? " · low conf" : "")
         : "";
       const onRamp = st.c.code === "base" && !!st.c.base && (mode === "tac" || (!!st.c.lastSeen && (stackedAt.get(st.c.base.c) || 0) > 1));
-      let icon = acIcon(col, rot, selHex === st.fl.h, st.c.lastSeen || st.c.persisted ? "dim" : st.c.stale || st.c.code === "nosig", st.fl.t, a.icao, st.fl.sil, kindOf(st.fl) === "scooper");
+      let icon = acIcon(col, rot, selHex === st.fl.h, st.c.lastSeen || st.c.persisted ? "dim" : st.c.stale || st.c.code === "nosig", st.fl.t, a.icao, st.fl.sil, kindOf(st.fl) === "scooper", !!(st.fl.off || st.fl.ms === "ua"));
       if (onRamp && st.c.base) {
         const n = rampStack.get(st.c.base.c) ?? 0;
         rampStack.set(st.c.base.c, n + 1);
@@ -1737,7 +1741,7 @@ function drawMap(_finderResults: RankedBase[] | null) {
       }
       const m = L.marker([a.lat, a.lon], { icon })
         .bindTooltip(
-          `${esc(st.fl.id)} · ${esc(st.fl.r)} · ${esc(st.fl.t)}<br>${esc(st.c.label)}${off ? "<br><b>DAYS OFF</b>" : ""}${contractTip(st.fl, a.lat, a.lon)}${leadNeed(st.fl) ? "<br><b>" + esc(LEAD_LABEL[leadNeed(st.fl)!]) + "</b>" : ""}${st.c.lastSeen ? "" : " · " + alt + (typeof a.gs === "number" ? " · " + Math.round(a.gs) + " kt" : "")}${dstTxt}`,
+          `${esc(st.fl.id)} · ${esc(st.fl.r)} · ${esc(st.fl.t)}<br>${esc(st.c.label)}${st.fl.off || st.fl.ms === "ua" ? "<br><b>Unavailable</b>" : ""}${off ? "<br><b>DAYS OFF</b>" : ""}${contractTip(st.fl, a.lat, a.lon)}${leadNeed(st.fl) ? "<br><b>" + esc(LEAD_LABEL[leadNeed(st.fl)!]) + "</b>" : ""}${st.c.lastSeen ? "" : " · " + alt + (typeof a.gs === "number" ? " · " + Math.round(a.gs) + " kt" : "")}${dstTxt}`,
         )
         .addTo(gAc);
       m.on("click", (e) => {
@@ -1933,6 +1937,7 @@ function deckHTML() {
     }
   }
   return `<div class="card"><div class="bhead"><div class="bname">${esc(b.n)}<span class="code">${esc(b.c)}</span></div><div class="bhead-r"><span class="nowtz" title="Current local time at the base">${nowClock(b.la, b.lo)}</span><button class="deckclose" type="button" data-deckclose aria-label="Clear selected base">Clear ✕</button></div></div>
+    ${offCardHTML(b)}
     <div class="tags">${baseTypeTags(b)}${b.hl ? '<span class="t hot">Hot load</span>' : ""}${b.fl ? '<span class="t fnl">Fuel &amp; load</span>' : ""}<span class="t gacc">${esc(b.g)}</span>${mapTag(b)}</div>
     ${mapInfoHTML(b)}
     <div class="mstats"><span>PITS <b>${esc(b.p || "—")}</b></span><span>PARK <b>${esc(b.pk || "—")}</b></span><span>SIMUL <b>${esc(b.ls || "—")}</b></span><span>OFFLOAD <b>${esc(b.oc || "—")}</b></span></div>
@@ -1985,13 +1990,10 @@ function rampHereLabel(id: string): string {
 
 function customDelayHTML(ships: Tail[], distanceNm: number, spd: number): string {
   const bits = ships
-    .filter((tail) => !delayIsStandard(tail) || (tail.spd != null && tail.spd > 0 && tail.spd !== spd))
+    .filter((tail) => tail.spd != null && tail.spd > 0 && tail.spd !== spd)
     .map((tail) => {
-      const delay = delayMinutes(tail);
-      const tailSpd = tail.spd != null && tail.spd > 0 ? tail.spd : spd;
-      const min = (distanceNm / tailSpd) * 60 + delay;
-      const speedBit = tail.spd != null && tail.spd > 0 && tail.spd !== spd ? `, ${tail.spd} kt entered by editor` : "";
-      return `${esc(tail.id)}: ${delay} min delay, ETE ${fmtETE(min)}${speedBit}`;
+      const min = (distanceNm / tail.spd!) * 60 + ETE_ALLOW_MIN;
+      return `${esc(tail.id)}: ${tail.spd} kt entered by hand, ETE ${fmtETE(min)}`;
     });
   return bits.length ? `<div class="etedelay">${bits.join("<br>")}</div>` : "";
 }
@@ -2042,6 +2044,8 @@ function eteHTML(b: Base, d: number) {
         <button data-eteprof="repo" class="${repo ? "on" : ""}" aria-pressed="${repo}">Unloaded</button>
       </div>
     </div>
+    ${b.off ? `<div class="etenote">This base is unavailable. It stays on the list, below every available base.</div>` : ""}
+    ${seatDay && seatDay.skipNote ? `<div class="etenote">${esc(seatDay.skipNote)}</div>` : ""}
     ${repo ? "" : `<div class="etesun">At the ${fireName ? "fire" : "point"}: <b>Sunset ${fmtClock(sun.sunset, tz, true)}</b> · <b>Pumpkin ${fmtClock(dayEnd, tz, true)}</b>${untilStr(dayEnd) && untilStr(dayEnd) !== "passed" ? ` <span>(${untilStr(dayEnd)})</span>` : ""}</div>`}
     ${crossTz ? `<div class="etetz">${esc(b.c)} is on a different clock than the ${fireName ? "fire" : "point"} — legs below show <b>departure in ${esc(b.c)} time</b> and <b>arrival in ${fireName ? "fire" : "point"} time</b>.</div>` : ""}`;
   const dest = fireName ? esc(fireName) : "point";
@@ -2114,6 +2118,7 @@ function renderFinder() {
         <div class="rbar"><i style="width:${Math.max(6, (r.d / maxd) * 100).toFixed(0)}%"></i></div></div>
       <div class="bmain">
         <div class="bname">${esc(b.n)}<span class="code">${esc(b.c)}</span></div>
+        ${offTagHTML(b)}
         <div class="tags">${baseTypeTags(b)}${b.hl ? '<span class="t hot">Hot load</span>' : ""}${b.fl ? '<span class="t fnl">Fuel &amp; load</span>' : ""}<span class="t gacc">${esc(b.g)}</span>${b.bf ? '<span class="t bf">FAA coords</span>' : ""}${mapTag(b)}${deckCt}</div>
         <div class="mstats"><span>PITS <b>${esc(b.p || "—")}</b></span><span>PARK <b>${esc(b.pk || "—")}</b></span><span>SIMUL <b>${esc(b.ls || "—")}</b></span><span>OFFLOAD <b>${esc(b.oc || "—")}</b></span><span>ELEV <b>${b.el ?? "—"}</b></span></div>
         ${mapInfoHTML(b)}
@@ -2173,8 +2178,8 @@ function nextCrewHTML(t: Tail): string {
   return `<div class="ednote" id="edNextCrew">Next crew starts ${esc(monthDay(t.nextCrew.starts))}${line ? ": " + esc(line) : ""} <button type="button" class="edbtn" id="edCrewChange">Change</button> <button type="button" class="edbtn" id="edCrewDrop">Remove</button></div>`;
 }
 
-function saveButtons(kind: "fleet" | "base"): string {
-  return `<div class="sharebar"><button type="button" id="edSave">Save</button>${edNew ? "" : `<button type="button" id="edRemove">Remove</button>`}${!edNew && reallyEdited(kind, edKey) ? `<button type="button" id="edOriginal">Use original</button>` : ""}</div>`;
+function saveButtons(_kind: "fleet" | "base"): string {
+  return `<button type="button" class="edsave" id="edSave">Save</button>`;
 }
 
 function crewCardHTML(fl: Tail): string {
@@ -2747,10 +2752,10 @@ function renderFleet() {
         <button class="watchbtn${watching ? " on" : ""}" data-watchrow="${esc(s.fl.id)}" title="Add to custom watchlist">${watching ? "WATCHING" : "WATCH"}</button></div>
       <div class="amain">
         <div class="aline1">${seenCard ? seenCard.chips : `<span class="st ${s.c.code}">${untracked ? "NOT TRACKED" : s.c.code === "fire" ? "ON FIRE TRAFFIC" : s.c.code === "base" ? "AT BASE" : s.c.code === "air" ? "AIRBORNE" : s.c.code === "gndoff" ? "GND OFF-BASE" : "NO SIGNAL"}</span>`}
-        ${kindChip(s.fl)}${tankerMapTag(s.fl, s.a)}<span class="where">${esc(untracked ? NO_TRACKING : s.c.label)}</span></div>
+        ${kindChip(s.fl)}${tankerMapTag(s.fl, s.a)}${offTagHTML(s.fl)}<span class="where">${esc(untracked ? NO_TRACKING : s.c.label)}</span></div>
         <div class="adet">${det}</div>
         <div class="aop">${s.fl.r ? esc(s.fl.r) + " · " : ""}${esc(s.fl.t)} · ${esc(s.fl.o)}</div>
-        ${s.fl.hb ? `<div class="aop">${esc(homeBaseText(s.fl, B))}</div>` : ""}
+        ${offCardHTML(s.fl)}
         ${leadFlagHTML(s.fl)}
         ${crewCardHTML(s.fl)}
         ${tankerMapHTML(s.fl, s.a)}
@@ -2858,7 +2863,7 @@ function statusBits(status: TacBaseRow["status"]): { text: string; cls: string }
 
 function tacShipLine(s: TacShip, airport: boolean): string {
   const fl = F.find((f) => f.id === s.id);
-  return tacShipHTML(s, airport, fl ? leadFlagHTML(fl) : "");
+  return tacShipHTML(s, airport, (fl ? leadFlagHTML(fl) : "") + (fl ? offTagHTML(fl) : ""));
 }
 
 type LeadSeat = { id?: string; initials?: string; other?: boolean; known?: boolean; kind?: string };
@@ -2933,8 +2938,8 @@ function leadChangedDays() {
 function leadKind(): "qualified" | "trainee" | "asmTrainee" {
   const row = (leadPageData && leadPageData.row) || (edDraft as Tail | null);
   const q = (row && row.q) || {};
-  if (q.lead && q.training && row && row.trainFor === "asm") return "asmTrainee";
-  if (q.training && !q.lead) return "trainee";
+  if (q.asmT && !q.asm && q.lead) return "asmTrainee";
+  if ((q.leadT || q.training) && !q.lead) return "trainee";
   if (leadPageData && leadPageData.crew && traineeHere()) return "trainee";
   return "qualified";
 }
@@ -2983,9 +2988,9 @@ function leadEditorHTML(): string {
   const seatHTML = spec ? spec.seats.map((seat) => {
     const who = leadSeats[seat.key] || {};
     const options = seat.kind === "pilot"
-      ? `<option value="">Pick</option>${pilots.map((item) => `<option value="${esc(item.id)}"${who.id === item.id ? " selected" : ""}>${esc(item.leadShow || item.id)}</option>`).join("")}<option value="other"${who.other ? " selected" : ""}>Other</option>`
+      ? `<option value="">Pick</option>${pilots.map((item) => `<option value="${esc(item.id)}"${who.id === item.id ? " selected" : ""}>${esc(item.leadShow || leadShown({ id: item.id, k: "lead", leadRole: "leadplane" }))}</option>`).join("")}<option value="other"${who.other ? " selected" : ""}>Other</option>`
       : `<option value="">Pick</option>${aits.map((item) => `<option value="${esc(item)}"${who.initials === item && !who.other ? " selected" : ""}>${esc(item)}</option>`).join("")}<option value="other"${who.other ? " selected" : ""}>Other</option>`;
-    return `<div class="leadseat"><label>${esc(seatLabel(leadSetupPick, seat.key))}<select data-seat="${seat.key}" data-kind="${seat.kind}">${options}</select></label><input data-seat-other="${seat.key}" maxlength="3" placeholder="Initials" value="${esc(who.other ? who.initials || "" : "")}" ${who.other ? "" : "hidden"}></div>`;
+    return `<div class="leadseat"><label>${esc(seatLabel(leadSetupPick, seat.key))}<select data-seat="${seat.key}" data-kind="${seat.kind}">${options}</select></label><input data-seat-other="${seat.key}" maxlength="16" placeholder="Initials or a Lead number" value="${esc(who.other ? who.initials || who.id || "" : "")}" ${who.other ? "" : "hidden"}></div>`;
   }).join("") : "";
   const warn = seatWarning(leadSetupPick, leadSeats, Object.fromEntries(pilots.map((item) => [item.id, item])));
   const quals = QUAL_KEYS.filter((key) => row.q && row.q[key as keyof typeof row.q]).map((key) => `<span class="leadtag">${esc(QUAL_WORDS[key])}</span>`).join("") || "None entered";
@@ -2995,33 +3000,38 @@ function leadEditorHTML(): string {
   const statusWords = row.ms ? ((DAY_STATUS[row.ms] && DAY_STATUS[row.ms].words) || (STATUS[row.ms] && STATUS[row.ms].words) || row.ms) : "not set";
   const bases = [...B].sort((a, b) => a.n.localeCompare(b.n));
   const tails = [...new Set(F.filter((item) => item.k === "lead" && item.r).map((item) => item.r))].sort();
+  const mate = row.crewMate || withPilot;
+  const mateRow = mate ? F.find((item) => item.id === mate) || null : null;
   return `<form class="edform leadpage" id="edRecord">
     <div class="edstick">
-      <p id="leadBig" style="font-size:22px;font-weight:700;margin:0">${esc(shown)}</p>
-      <p class="ednote" id="leadSum">Today: ${esc(statusWords)} · ${esc(row.r || "no aircraft")} · ${esc(locMode === "set" ? locText : track)}${trainingFlight(leadSetupPick) ? " · Training flight" : ""}</p>
+      <div class="edtitle"><p id="leadBig">${esc(shown)}</p>
+      <p class="ednote" id="leadSum">Today: ${esc(statusWords)} · ${esc(row.r || "no aircraft")} · ${esc(locMode === "set" ? locText : track)}${trainingFlight(leadSetupPick) ? " · Training flight" : ""}</p></div>
+      <button type="button" class="edsave" id="edSave">Save</button>
       <div id="edErr" class="ederr"></div>
-      <div class="sharebar"><button type="button" id="edSave">Save</button></div>
     </div>
-    ${withPilot ? `<p class="ednote">${esc(other ? leadShown(other) : withPilot)} says you're flying together today. <button type="button" id="leadNotWith">Not with them</button></p>` : ""}
+    ${offSwitchHTML(row)}
+    ${mate ? `<p class="ednote">${esc(mateRow ? leadShown(mateRow) : mate)} says you're flying together today. <button type="button" id="leadNotWith">Not with them</button></p>` : ""}
     ${leadPageData.oldCrew ? `<p class="ednote">Old crew: ${esc([leadPageData.oldCrew.pic, leadPageData.oldCrew.aits, leadPageData.oldCrew.instructor, leadPageData.oldCrew.aitsTrainee].filter(Boolean).join(", "))}. Pick a setup. Nobody was dropped.</p>` : ""}
-    <div class="leadboxn"><span class="leadnum">1</span><div><b>My number</b><div>${esc(hyphenSpoken(t.id, row))}</div><p class="ednote">Pick a different Lead from the list.</p></div></div>
-    <div class="leadboxn"><span class="leadnum">2</span><div><b>Name</b><div class="twoin"><input id="leadFirst" maxlength="1" aria-label="First" value="${esc(String(profile.first || ""))}"><input id="leadLast" maxlength="1" aria-label="Last" value="${esc(String(profile.last || ""))}"></div><p class="ednote">Initials only until logins are ready.</p></div></div>
-    <div class="leadboxn"><span class="leadnum">3</span><div><b>Phone</b><input disabled placeholder="Comes with logins"></div></div>
-    <div class="leadboxn"><span class="leadnum">4</span><div><b>Email</b><input disabled placeholder="Comes with logins"></div></div>
-    <div class="leadboxn"><span class="leadnum">5</span><div><b>Organization or company</b><select id="leadOrg">${Object.entries(ORGS).map(([key, item]) => `<option value="${key}"${org === key ? " selected" : ""}>${esc(item.words)}</option>`).join("")}</select>
+    <div class="edcols"><div class="edcol">
+    <div class="edbox"><span class="ednum">1</span><div><h3>My number</h3><div id="leadMine">${esc(hyphenSpoken(t.id, row))}${row.withPilot && shown !== hyphenSpoken(t.id, row) ? `<div class="ednote">Flying today as ${esc(shown)}</div>` : ""}</div><p class="ednote">Pick a different Lead from the list.</p></div></div>
+    <div class="edbox"><span class="ednum">2</span><div><h3>Name</h3><div class="twoin"><input id="leadFirst" maxlength="1" aria-label="First" value="${esc(String(profile.first || ""))}"><input id="leadLast" maxlength="1" aria-label="Last" value="${esc(String(profile.last || ""))}"></div><p class="ednote">Initials only until logins are ready.</p></div></div>
+    <div class="edbox"><span class="ednum">3</span><div><h3>Phone</h3><input disabled placeholder="Comes with logins"></div></div>
+    <div class="edbox"><span class="ednum">4</span><div><h3>Email</h3><input disabled placeholder="Comes with logins"></div></div>
+    <div class="edbox"><span class="ednum">5</span><div><h3>Organization or company</h3><select id="leadOrg">${Object.entries(ORGS).map(([key, item]) => `<option value="${key}"${org === key ? " selected" : ""}>${esc(item.words)}</option>`).join("")}</select>
       <div id="leadCo" ${org === "contract" ? "" : "hidden"}><input id="leadCompany" maxlength="60" aria-label="Company name" value="${esc(String(profile.company || ""))}"><label>Flying for<select id="leadFly">${["fs", "blm", "cal", "ak"].map((key) => `<option value="${key}"${(profile.flyingFor || "fs") === key ? " selected" : ""}>${esc(ORGS[key].words)}</option>`).join("")}</select></label></div></div></div>
-    <div class="leadboxn"><span class="leadnum">6</span><div><b>Aircraft</b><select id="leadAir"><option value="auto">Automatic${row.r ? ": " + esc(row.r) : ""}</option>${tails.map((tail) => `<option value="${esc(tail)}">${esc(tail)}</option>`).join("")}<option value="none">No aircraft</option><option value="other">Other</option></select><input id="leadAirOther" placeholder="Type the N-number" hidden><p class="ednote" id="leadAirHelp">The last aircraft picked stays until you change it.</p></div></div>
-    <div class="leadboxn"><span class="leadnum">7</span><div><b>Location</b><select id="leadLoc"><option value="auto"${locMode === "auto" ? " selected" : ""}>Automatic</option>${bases.map((base) => `<option value="${esc(base.c)}"${locMode === "set" && locText === base.c ? " selected" : ""}>${esc(base.n)} (${esc(base.c)})</option>`).join("")}<option value="other"${locMode === "set" && locText && !bases.some((base) => base.c === locText) ? " selected" : ""}>Other</option></select><input id="leadLocOther" maxlength="40" value="${esc(locMode === "set" && locText && !bases.some((base) => base.c === locText) ? locText : "")}" ${locMode === "set" && locText && !bases.some((base) => base.c === locText) ? "" : "hidden"}><p class="ednote">A hand-set location is a note only. Tracking says ${esc(track)}.</p></div></div>
-    <div class="leadboxn"><span class="leadnum">8</span><div><b>Assigned GACC</b><select id="leadGacc"><option value=""${gaccMode === "auto" ? " selected" : ""}>Automatic: ${esc(autoGacc)}</option>${GACCS.map((g) => `<option value="${esc(g.code)}"${gaccMode === "set" && profile.gacc === g.code ? " selected" : ""}>${esc(g.name)}</option>`).join("")}<option value="other"${gaccMode === "set" && profile.gacc === "other" ? " selected" : ""}>Other</option></select></div></div>
-    <div class="leadboxn"><span class="leadnum">9</span><div><b>Who's on board</b>
+    <div class="edbox"><span class="ednum">6</span><div><h3>Quals</h3>${qualsTableHTML(row.q || {})}<p class="ednote">${leadPageData.qualsChanged ? "Quals last changed " + esc(monthDay(leadPageData.qualsChanged)) + "." : ""}</p></div></div>
+    <div class="edbox"><span class="ednum">7</span><div><h3>Aircraft</h3><select id="leadAir"><option value="auto">Automatic${row.r ? ": " + esc(row.r) : ""}</option>${tails.map((tail) => `<option value="${esc(tail)}">${esc(tail)}</option>`).join("")}<option value="none">No aircraft</option><option value="other">Other</option></select><input id="leadAirOther" placeholder="Type the N-number" hidden><p class="ednote" id="leadAirHelp">The last aircraft picked stays until you change it.</p></div></div>
+    <div class="edbox"><span class="ednum">8</span><div><h3>Location</h3><select id="leadLoc"><option value="auto"${locMode === "auto" ? " selected" : ""}>Automatic</option>${bases.map((base) => `<option value="${esc(base.c)}"${locMode === "set" && locText === base.c ? " selected" : ""}>${esc(base.n)} (${esc(base.c)})</option>`).join("")}<option value="other"${locMode === "set" && locText && !bases.some((base) => base.c === locText) ? " selected" : ""}>Other</option></select><input id="leadLocOther" maxlength="40" value="${esc(locMode === "set" && locText && !bases.some((base) => base.c === locText) ? locText : "")}" ${locMode === "set" && locText && !bases.some((base) => base.c === locText) ? "" : "hidden"}><p class="ednote">A hand-set location is a note only. Tracking says ${esc(track)}.</p></div></div>
+    <div class="edbox"><span class="ednum">9</span><div><h3>Assigned GACC</h3><select id="leadGacc"><option value=""${gaccMode === "auto" ? " selected" : ""}>Automatic: ${esc(autoGacc)}</option>${GACCS.map((g) => `<option value="${esc(g.code)}"${gaccMode === "set" && profile.gacc === g.code ? " selected" : ""}>${esc(g.name)}</option>`).join("")}<option value="other"${gaccMode === "set" && profile.gacc === "other" ? " selected" : ""}>Other</option></select></div></div>
+    </div><div class="edcol">
+    <div class="edbox"><span class="ednum">10</span><div><h3>Who's on board</h3>
       <select id="leadSetup">${leadPageData.oldCrew && !leadSetupPick ? `<option value="" selected>Pick a setup</option>` : ""}${leadChoices().map((item) => `<option value="${item.setup}"${leadSetupPick === item.setup ? " selected" : ""}>${esc(item.words)}</option>`).join("")}</select>
       <div id="leadSeats">${seatHTML}</div>
-      <p class="ednote">${esc(warn)}</p>
+      <p class="ednote" id="leadWarn">${esc(warn)}</p>
       <p class="ednote">An AITS picked from initials already in the app counts as qualified. An AITS typed through Other is not counted until someone else has saved them.</p>
       ${leadPageData.crew && leadPageData.crew.enteredDay ? `<p class="ednote">Crew entered ${esc(monthDay(leadPageData.crew.enteredDay))}.</p>` : ""}</div></div>
-    <div class="leadboxn"><span class="leadnum">10</span><div><b>Number shown on the aircraft</b><div id="leadWho">${canChoose ? pilotChoiceHTML(t.id) : `<span>${esc(shown)}</span>`}</div><p class="ednote">${trainerChooses ? "Your trainer chooses this." : canChoose ? "You are the qualified pilot, so you choose." : "Filled in from who is on board."}</p></div></div>
-    <div class="leadboxn"><span class="leadnum">11</span><div><b>Quals</b><div>${quals}</div><p class="ednote">Training for: ${esc(train)}.${leadPageData.qualsChanged ? " Quals last changed " + esc(monthDay(leadPageData.qualsChanged)) + "." : ""} Change quals in Aircraft details.</p></div></div>
-    <div class="leadboxn leaddays"><div class="leaddayshead"><span class="leadnum">12</span><b>My days</b></div><div>
+    <div class="edbox"><span class="ednum">11</span><div><h3>Number shown on the aircraft</h3><div id="leadWho">${kind === "qualified" ? pilotChoiceHTML(t.id) : `<span>${esc(shown)}</span>`}</div><p class="ednote">${trainerChooses || kind !== "qualified" ? "Your trainer chooses this." : "You choose what everyone sees."}</p></div></div>
+    <div class="edbox full leaddays"><div class="edboxhead"><span class="ednum">12</span><h3>My days</h3></div><div>
       <div class="twoin" id="leadStatuses">${Object.entries(DAY_STATUS).map(([key, item]) => `<button type="button" class="leadst" data-dayst="${key}" aria-pressed="${leadStatusPick === key ? "true" : "false"}" style="background:${item.color};color:#fff">${esc(item.words)}</button>`).join("")}<button type="button" class="leadst" data-dayst="" aria-pressed="${leadStatusPick === "" ? "true" : "false"}" style="border:1px dashed var(--ink)">Erase days</button></div>
       <p id="leadTip" class="leadtip"></p>
       <div id="leadAsk" class="twoin" hidden><button type="button" id="leadYes">Yes, do it</button><button type="button" id="leadNo">Cancel</button></div>
@@ -3030,33 +3040,64 @@ function leadEditorHTML(): string {
       <div class="leadcal" id="leadCal"></div>
       <button type="button" id="leadToday" style="width:100%">Go to today</button>
       <p class="ednote" id="leadDayMsg">${leadChangedDays().length ? "Not saved yet" : ""}</p></div></div>
-    <details class="leaddetails"><summary>Aircraft details</summary>
+    <details class="edbox full leaddetails"><summary><span class="ednum">13</span> Aircraft details</summary>
       <div class="edgrid">
         ${input("id", "Lead number", t.id)}
-        ${input("t", "Make and model", t.t)}
-        <label class="wide">Silhouette<br><span class="silrow"><select data-f="sil">${silOptions(t.sil)}</select><span id="edSilPrev"></span></span></label>
-        ${input("o", "Owner", t.o)}
-        <label>Home base<br>${note("A base code or plain text. Never used as a position.")}<input data-f="hb" maxlength="80" value="${esc(t.hb || "")}"></label>
-        <label>Source<br>${note("Where the data came from.")}<input data-f="src" maxlength="80" value="${esc(t.src || "")}"></label>
-        <label>Kind<br><select data-f="k">${KIND_ORDER.map((k) => `<option value="${k}"${t.k === k ? " selected" : ""}>${esc(KIND_LABEL[k as Tail["k"]])}</option>`).join("")}</select></label>
-        ${QUAL_KEYS.map((key) => `<label class="edcheck"><input type="checkbox" data-f="q_${key}"${t.q && t.q[key as keyof typeof t.q] ? " checked" : ""}> ${esc(QUAL_CODES[key])} · ${esc(QUAL_WORDS[key])}</label>`).join("")}
-        <label>Training for<br><select data-trainfor><option value="">Not set</option><option value="lead"${t.trainFor === "lead" ? " selected" : ""}>Leadplane</option><option value="asm"${t.trainFor === "asm" ? " selected" : ""}>ASM</option></select></label>
+        ${input("t", "Make and model", t.t, "", true)}
+        <label class="wide">Silhouette<span class="silrow"><select data-f="sil">${silOptions(t.sil)}</select><span id="edSilPrev"></span></span></label>
+        ${input("o", "Owner", t.o, "", true)}
+        <label>Kind<select data-f="k">${KIND_ORDER.map((k) => `<option value="${k}"${t.k === k ? " selected" : ""}>${esc(KIND_LABEL[k as Tail["k"]])}</option>`).join("")}</select></label>
         <label class="edcheck"><input type="checkbox" data-f="leadMatch"${t.leadMatch === false ? "" : " checked"}> Use in Lead/ASM matching</label>
         ${input("h", "ADS-B hex", t.h, note("Matches the live feed. Blank means no position."))}
-        <label>Cruise speed (kts TAS)<br><span id="edSpdNote" class="ednote"></span><input data-f="spd" value="${t.spd != null ? esc(String(t.spd)) : ""}"></label>
-        <label>Delay before takeoff (min)<br><input data-f="delay" inputmode="decimal" placeholder="10 (standard)" value="${t.delay != null ? esc(String(t.delay)) : ""}"></label>
+        <label>Cruise speed (kts TAS)<span id="edSpdNote" class="ednote"></span><input data-f="spd" value="${t.spd != null ? esc(String(t.spd)) : ""}"></label>
       </div>
-      <div class="sharebar">${edNew ? "" : `<button type="button" id="edRemove">Remove</button>`}${!edNew && reallyEdited("fleet", edKey) ? `<button type="button" id="edOriginal">Use original</button>` : ""}</div>
     </details>
+    </div></div>
+    <div class="edend"><button type="button" class="edsave" id="edSaveBottom">Save</button><div id="edErrBottom" class="ederr"></div>${edNew ? "" : `<button type="button" class="edquiet" id="edRemove">Remove from Tanker TV</button>`}</div>
     <input type="hidden" data-f="r" value="${esc(t.r)}">
     <input type="hidden" data-f="g" value="${esc(String(t.g || 0))}">
+    <input type="hidden" data-f="hb" value="${esc(t.hb || "")}">
+    <input type="hidden" data-f="src" value="${esc(t.src || "")}">
   </form>`;
+}
+
+function offSwitchHTML(row: { off?: boolean; offWhy?: string; offUntil?: string }): string {
+  return `<div class="edoff"><label class="edcheck"><input type="checkbox" id="edOff"${row.off ? " checked" : ""}> Unavailable</label>
+    <div class="edwhy" id="edOffWhy" ${row.off ? "" : "hidden"}><label>Why? You can leave this blank.<textarea id="edOffText" maxlength="500">${esc(row.offWhy || edOffKept)}</textarea></label>
+    <p class="ednote" id="edOffLeft"></p>
+    <p class="ednote">Shows on the card until you uncheck the box. Everyone in Tanker TV can see it.</p>
+    ${row.offUntil ? `<p class="ednote">Ends ${esc(monthDay(row.offUntil))}</p>` : ""}</div></div>`;
+}
+
+let edOffKept = "";
+let saveFromBottom = false;
+
+function qualsTableHTML(q: Tail["q"]): string {
+  const rows: [string, string, string][] = [["lead", "Leadplane", "leadT"], ["asm", "ATP/ASM", "asmT"], ["maffs", "MAFFS", "maffsT"], ["evaluator", "Mission evaluator", "evaluatorT"], ["finalEvaluator", "Mission final evaluator", "finalEvaluatorT"]];
+  const body = rows.map(([key, words, tkey]) => `<div class="qrow"><span>${esc(words)}</span><button type="button" data-q="${key}" data-qt="q" aria-pressed="${q && q[key as keyof typeof q] ? "true" : "false"}">Q</button><button type="button" data-q="${tkey}" data-qt="t" aria-pressed="${q && q[tkey as keyof typeof q] ? "true" : "false"}" aria-label="${esc(words)}, trainee">T</button></div>`).join("");
+  const anyT = !!(q && (q.leadT || q.asmT || q.maffsT || q.evaluatorT || q.finalEvaluatorT));
+  return `<div class="qtable"><div class="qrow qhead"><span></span><span>Qualified</span><span>Trainee</span></div>${body}</div>
+    <div class="edchecks"><label class="edcheck"><input type="checkbox" data-f="q_stateInstructorOnly"${q && q.stateInstructorOnly ? " checked" : ""}> Instructor for state pilots only</label>
+    <label class="edcheck"><input type="checkbox" data-f="q_training"${q && (q.training || anyT) ? " checked" : ""} ${anyT ? "disabled" : ""}> In training</label>
+    <label class="edcheck"><input type="checkbox" data-f="q_recurrentDue"${q && q.recurrentDue ? " checked" : ""}> Recurrent training due</label></div>
+    <p class="ednote">In training turns on by itself when any T is picked.</p>`;
 }
 
 function hyphenSpoken(id: string, row: Tail) {
   const num = id.replace(/^[A-Z]-/i, "");
   const spoken = num.length >= 2 ? num[0] + "-" + num.slice(1) : num;
   return "Lead " + spoken + (row.leadTrainee ? "T" : "");
+}
+
+function leadProfiles() {
+  const profiles: Record<string, { org?: string; flyingFor?: string }> = {};
+  for (const item of leadPageData?.fleet || []) profiles[item.id] = { org: defaultOrg(item.id) };
+  if (leadPageData) profiles[leadPageData.id] = { org: String(leadPageData.profile.org || defaultOrg(leadPageData.id)), flyingFor: String(leadPageData.profile.flyingFor || "fs") };
+  return profiles;
+}
+
+function previewCrew() {
+  return { setup: leadSetupPick, seats: leadSeats, shown: leadShownPick };
 }
 
 function autoGaccName(code: string) {
@@ -3066,16 +3107,13 @@ function autoGaccName(code: string) {
 }
 
 function pilotChoiceHTML(id: string) {
-  const spec = SETUPS.find((item) => item.id === leadSetupPick);
-  if (!spec) return "";
-  return spec.seats.filter((seat) => seat.kind === "pilot").map((seat) => {
-    const who = leadSeats[seat.key] && leadSeats[seat.key].id;
-    if (!who) return "";
-    const pick = leadShownPick || id;
-    const pilot = F.find((item) => item.id === who);
-    const words = pilot ? leadShown({ ...pilot, leadShow: "" }) : who;
-    return `<label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="radio" name="leadShow" value="${esc(who)}"${pick === who ? " checked" : ""}> ${esc(words)}</label>`;
-  }).join("");
+  const crew = previewCrew();
+  const choices = shownChoices(crew, leadProfiles());
+  if (!choices.length) return `<span>${esc(leadShown({ id, k: "lead", leadRole: "leadplane" }))}</span>`;
+  const counted = countLead(crew, Object.fromEntries((leadPageData?.fleet || []).map((item) => [item.id, item])));
+  const auto = automaticShown(crew, counted.role);
+  const pick = leadShownPick && choices.some((row) => row.value === leadShownPick || row.id === leadShownPick) ? leadShownPick : auto;
+  return choices.map((row) => `<label class="edcheck"><input type="radio" name="leadShow" value="${esc(row.value)}"${pick === row.value || pick === row.id ? " checked" : ""}> ${esc(row.words)}</label>`).join("");
 }
 
 function paintLeadTip() {
@@ -3184,8 +3222,131 @@ function readLeadSeats() {
     if (sel.value === "other") leadSeats[key] = { other: true, initials: (other && other.value) || "", kind };
     else if (kind === "aits") leadSeats[key] = { initials: sel.value, known: !!sel.value, kind: "aits" };
     else leadSeats[key] = { id: sel.value, kind: "pilot" };
+    if (sel.value === "other" && other && other.value) {
+      const parsed = parseTypedNumber(other.value, F.filter((row) => row.k === "lead"));
+      if (parsed.id && kind === "pilot") leadSeats[key] = { id: parsed.id, kind: "pilot", other: !!parsed.unknown, initials: parsed.unknown ? parsed.id : "" };
+      else if (parsed.initials) leadSeats[key] = { other: true, initials: parsed.initials, kind };
+    }
     if (other) other.hidden = sel.value !== "other";
   });
+}
+
+function previewLeadNow() {
+  if (!document.getElementById("leadBig") || !leadPageData) return;
+  readLeadSeats();
+  const org = (document.getElementById("leadOrg") as HTMLSelectElement | null)?.value || defaultOrg(edKey || "");
+  const fly = (document.getElementById("leadFly") as HTMLSelectElement | null)?.value || "fs";
+  const profiles = leadProfiles();
+  profiles[edKey || ""] = { org, flyingFor: fly };
+  const crew = previewCrew();
+  const roster = Object.fromEntries((leadPageData.fleet || []).map((item) => [item.id, { ...item, q: item.id === edKey ? readQualButtons() : item.q }]));
+  const counted = countLead(crew, roster);
+  if (!leadShownPick) leadShownPick = automaticShown(crew, counted.role);
+  const shownIdNow = String(leadShownPick).split(":")[0] || edKey || "";
+  const words = shownCall({ ...crew, shown: leadShownPick }, shownIdNow, profiles, counted.role);
+  const big = document.getElementById("leadBig");
+  if (big) big.textContent = words;
+  const mine = document.getElementById("leadMine");
+  if (mine && edKey) {
+    const own = hyphenSpoken(edKey, { leadTrainee: false } as Tail);
+    mine.innerHTML = esc(own) + (shownIdNow !== edKey ? `<div class="ednote">Flying today as ${esc(words)}</div>` : "");
+  }
+  const who = document.getElementById("leadWho");
+  if (who && leadKind() === "qualified") who.innerHTML = pilotChoiceHTML(edKey || "");
+  const warn = document.getElementById("leadWarn");
+  if (warn) warn.textContent = seatWarning(leadSetupPick, leadSeats, roster);
+  const sum = document.getElementById("leadSum");
+  if (sum) sum.textContent = sum.textContent.replace(/ · Training flight$/, "") + (trainingFlight(leadSetupPick) ? " · Training flight" : "");
+}
+
+function bindEditorLook() {
+  const off = document.getElementById("edOff") as HTMLInputElement | null;
+  const why = document.getElementById("edOffWhy");
+  const text = document.getElementById("edOffText") as HTMLTextAreaElement | null;
+  const left = document.getElementById("edOffLeft");
+  const paintLeft = () => {
+    if (!left || !text) return;
+    const remain = 500 - text.value.length;
+    left.textContent = remain <= 80 ? remain + " characters left" : "";
+  };
+  if (text) {
+    if (text.value) edOffKept = text.value;
+    text.oninput = () => { edOffKept = text.value; paintLeft(); editorDirty = true; };
+    paintLeft();
+  }
+  if (off && why) off.onchange = () => {
+    why.hidden = !off.checked;
+    if (off.checked && text && !text.value && edOffKept) text.value = edOffKept;
+    editorDirty = true;
+  };
+  document.querySelectorAll<HTMLButtonElement>("#edForm [data-q]").forEach((btn) => {
+    btn.onclick = () => {
+      const key = btn.dataset.q || "";
+      const on = btn.getAttribute("aria-pressed") === "true";
+      const row = btn.parentElement;
+      row?.querySelectorAll("button").forEach((other) => other.setAttribute("aria-pressed", "false"));
+      btn.setAttribute("aria-pressed", on ? "false" : "true");
+      const anyT = [...document.querySelectorAll<HTMLButtonElement>("#edForm [data-qt=t]")].some((item) => item.getAttribute("aria-pressed") === "true");
+      const training = document.querySelector('#edForm [data-f="q_training"]') as HTMLInputElement | null;
+      if (training) {
+        if (anyT) training.checked = true;
+        training.disabled = anyT;
+      }
+      editorDirty = true;
+      previewLeadNow();
+      void key;
+    };
+  });
+  const idBox = document.querySelector('#edForm [data-f="id"]') as HTMLInputElement | null;
+  if (idBox) idBox.onblur = () => {
+    const kind = fieldVal("k") || ((edDraft as Tail | null)?.k || "");
+    if (kind === "lead" || isLeadPage(edDraft as Tail)) {
+      const parsed = parseTypedNumber(idBox.value, F.filter((row) => row.k === "lead"));
+      if (parsed.choices && parsed.choices.length > 1) {
+        const pick = window.prompt("Which Lead? " + parsed.choices.join(", "), parsed.choices[0]);
+        if (pick) idBox.value = pick;
+      } else if (parsed.id) idBox.value = parsed.id;
+      const taken = F.some((row) => row.id === idBox.value && row.id !== edKey);
+      if (taken) showEdErr(idBox.value + " is already on the roster.");
+    } else idBox.value = tidyCallSign(idBox.value, kind === "aa" ? "aa" : "tail");
+  };
+  const nBox = document.querySelector('#edForm [data-f="r"]') as HTMLInputElement | null;
+  if (nBox) nBox.onblur = () => {
+    nBox.value = tidyCallSign(nBox.value, "n");
+    applyKnownTail();
+    if (nBox.value) void lookupReg();
+    else paintCruiseNote();
+  };
+  document.querySelectorAll<HTMLInputElement>("[data-seat-other]").forEach((box) => {
+    box.onblur = () => {
+      const parsed = parseTypedNumber(box.value, F.filter((row) => row.k === "lead"));
+      if (parsed.choices && parsed.choices.length > 1) {
+        const pick = window.prompt("Which Lead? " + parsed.choices.join(", "), parsed.choices[0]);
+        if (pick) box.value = pick;
+      } else if (parsed.id) box.value = parsed.id;
+      readLeadSeats();
+      leadShownPick = "";
+      previewLeadNow();
+    };
+  });
+  const fly = document.getElementById("leadFly");
+  if (fly) fly.addEventListener("change", () => previewLeadNow());
+  const undo = document.getElementById("edUndoMove");
+  if (undo) undo.onclick = () => undoBaseEditorMove();
+  for (const name of ["la", "lo"]) {
+    const box = document.querySelector(`#edForm [data-f="${name}"]`) as HTMLInputElement | null;
+    if (box) box.onchange = () => {
+      noteBaseEditorTyped();
+      const faa = document.querySelector('#edForm [data-f="bf"]') as HTMLInputElement | null;
+      if (faa) faa.checked = false;
+      const note = document.getElementById("edFaaNote");
+      if (note) note.hidden = false;
+    };
+  }
+  document.querySelectorAll<HTMLInputElement>("[data-jala],[data-jalo]").forEach((box) => {
+    box.onchange = () => syncBaseEditorMapFromTyped();
+  });
+  previewLeadNow();
 }
 
 function bindLeadPage() {
@@ -3193,7 +3354,7 @@ function bindLeadPage() {
   paintLeadCal();
   const org = document.getElementById("leadOrg") as HTMLSelectElement | null;
   const co = document.getElementById("leadCo");
-  if (org && co) org.onchange = () => { co.hidden = org.value !== "contract"; editorDirty = true; };
+  if (org && co) org.onchange = () => { co.hidden = org.value !== "contract"; editorDirty = true; previewLeadNow(); };
   const setup = document.getElementById("leadSetup") as HTMLSelectElement | null;
   if (setup) setup.onchange = () => {
     rememberLeadTyping();
@@ -3204,7 +3365,7 @@ function bindLeadPage() {
     renderEditor();
   };
   document.querySelectorAll<HTMLSelectElement>("[data-seat]").forEach((sel) => {
-    sel.onchange = () => { rememberLeadTyping(); readLeadSeats(); editorDirty = true; renderEditor(); };
+    sel.onchange = () => { rememberLeadTyping(); readLeadSeats(); leadShownPick = ""; editorDirty = true; renderEditor(); };
   });
   const loc = document.getElementById("leadLoc") as HTMLSelectElement | null;
   const locOther = document.getElementById("leadLocOther") as HTMLInputElement | null;
@@ -3306,7 +3467,8 @@ function renderTac() {
         ? `<button type="button" class="tacplus" data-tacplus="${esc(row.base.code)}" aria-expanded="${open ? "true" : "false"}" aria-label="${open ? "Hide" : "Show"} tankers at ${esc(row.base.code)}">${open ? "−" : "+"}</button>`
         : `<span class="tacplus blank" aria-hidden="true"></span>`;
       const ships = open ? `<ul class="tacships">${row.ships.map((s) => tacShipLine(s, false)).join("")}</ul>` : "";
-      return `<div class="tacbase"><div class="tacbaserow">${plus}<button type="button" class="sheetbase" data-tacbase="${esc(row.base.code)}">${esc(row.base.name)}</button><span class="mono">${esc(row.base.code)}</span><span class="${st.cls}">${st.text}</span><span class="taccounts">${esc(presentCountText(row.ships))}</span></div>${ships}</div>`;
+      const liveBase = B.find((item) => item.c === row.base.code);
+      return `<div class="tacbase"><div class="tacbaserow">${plus}<button type="button" class="sheetbase" data-tacbase="${esc(row.base.code)}">${esc(row.base.name)}</button><span class="mono">${esc(row.base.code)}</span>${liveBase ? offTagHTML(liveBase) : ""}<span class="${st.cls}">${st.text}</span><span class="taccounts">${esc(presentCountText(row.ships))}</span></div>${ships}</div>`;
     };
     const bases = g.bases.map(baseRow);
     const seatsOpen = tacSeats.get(g.gacc) ?? g.seatsOpen;
@@ -3368,7 +3530,7 @@ function edToast(msg: string) {
 }
 
 function setSaveButtons(disabled: boolean) {
-  for (const id of ["edSave", "edRemove", "edOriginal"]) {
+  for (const id of ["edSave", "edSaveBottom", "edRemove"]) {
     const btn = document.getElementById(id) as HTMLButtonElement | null;
     if (btn) btn.disabled = disabled;
   }
@@ -3684,17 +3846,21 @@ function readTail(keepEmpty = false): { tail: Tail } | { error: string } {
     if (tail.nia && fieldOn("aktp")) tail.aktp = true;
   }
   const spdRaw = fieldVal("spd").trim();
-  if (spdRaw) tail.spd = Number(spdRaw);
+  const ete = eteRowFor({ k, t: fieldVal("t") });
+  const typical = typicalCruiseKt(fieldVal("t"));
+  if (spdRaw && Number.isFinite(Number(spdRaw)) && !(typical != null && spdRaw === String(typical) && (edDraft as Tail).spd == null)) tail.spd = Number(spdRaw);
   const delayRaw = fieldVal("delay").trim();
   if (delayRaw) tail.delay = Number(delayRaw);
-    if (k === "lead") {
+  if (k === "lead") {
     tail.leadMatch = fieldOn("leadMatch");
-    const q: Record<string, boolean> = {};
-    for (const key of QUAL_KEYS) q[key] = fieldOn("q_" + key);
-    tail.q = q as Tail["q"];
-    const train = document.querySelector('#edForm [data-trainfor]') as HTMLSelectElement | null;
-    tail.trainFor = train && (train.value === "lead" || train.value === "asm") ? train.value : "";
+    tail.q = readQualButtons();
+    tail.trainFor = "";
   }
+  const off = readOff();
+  tail.off = off.off;
+  tail.offWhy = off.offWhy;
+  if ((edDraft as Tail).offSince) tail.offSince = (edDraft as Tail).offSince;
+  if ((edDraft as Tail).offUntil) tail.offUntil = (edDraft as Tail).offUntil;
   if (maps.ranges.length) tail.mp = maps.ranges;
   const sc = readContracts(keepEmpty);
   if (sc.length) tail.sc = sc;
@@ -3735,8 +3901,8 @@ function readBase(keepEmpty = false): { base: Base } | { error: string } {
     n: fieldVal("n"),
     c: fieldVal("c").toUpperCase(),
     g: fieldVal("g"),
-    la: Number(fieldVal("la")),
-    lo: westLon(Number(fieldVal("lo"))),
+    la: fieldVal("la") ? Number(fieldVal("la")) : Number.NaN,
+    lo: fieldVal("lo") ? westLon(Number(fieldVal("lo"))) : Number.NaN,
     el: Number(fieldVal("el")),
     v: fieldOn("v"),
     l: fieldOn("l"),
@@ -3761,13 +3927,38 @@ function readBase(keepEmpty = false): { base: Base } | { error: string } {
   if (src) base.src = src;
   const ja = readJettison(false);
   if (ja.length) base.ja = ja;
+  if (baseMapMovedByHand()) base.bf = false;
+  const off = readOff();
+  base.off = off.off;
+  base.offWhy = off.offWhy;
+  if ((edDraft as Base).offSince) base.offSince = (edDraft as Base).offSince;
   return { base };
+}
+
+function readQualButtons(): Tail["q"] {
+  const q: Record<string, boolean> = {};
+  for (const key of QUAL_KEYS) q[key] = false;
+  document.querySelectorAll<HTMLButtonElement>("#edForm [data-q]").forEach((btn) => {
+    if (btn.getAttribute("aria-pressed") === "true" && btn.dataset.q) q[btn.dataset.q] = true;
+  });
+  q.training = fieldOn("q_training") || !!(q.leadT || q.asmT || q.maffsT || q.evaluatorT || q.finalEvaluatorT);
+  q.recurrentDue = fieldOn("q_recurrentDue");
+  q.stateInstructorOnly = fieldOn("q_stateInstructorOnly");
+  q.contractAtp = false;
+  return q as Tail["q"];
+}
+
+function readOff(): { off: boolean; offWhy: string } {
+  const on = !!(document.getElementById("edOff") as HTMLInputElement | null)?.checked;
+  const why = ((document.getElementById("edOffText") as HTMLTextAreaElement | null)?.value || edOffKept).slice(0, 500);
+  return { off: on, offWhy: on ? why : "" };
 }
 
 let jaFarOk = false;
 function jaRow(p: { la: number; lo: number }): string {
   const v = (n: number) => (Number.isFinite(n) ? String(n) : "");
-  return `<div class="mprow" data-ja><input data-jala inputmode="decimal" placeholder="Latitude" aria-label="Jettison latitude" value="${v(p.la)}"><input data-jalo inputmode="decimal" placeholder="Longitude" aria-label="Jettison longitude" value="${v(p.lo)}"><button type="button" class="edbtn" data-jadel>Remove</button></div>`;
+  const n = document.querySelectorAll("#edForm [data-ja]").length + 1;
+  return `<div class="mprow" data-ja><span class="janum">${n}</span><input data-jala inputmode="decimal" placeholder="Latitude" aria-label="Jettison latitude" value="${v(p.la)}"><input data-jalo inputmode="decimal" placeholder="Longitude" aria-label="Jettison longitude" value="${v(p.lo)}"><button type="button" data-jadel>Remove</button></div>`;
 }
 function readJettison(keepEmpty: boolean): { la: number; lo: number }[] {
   const out: { la: number; lo: number }[] = [];
@@ -4053,18 +4244,21 @@ function renderEditor(keepForm = false) {
     edKind === "fleet"
       ? fleetRows.map(
           (t) =>
-            `<button type="button" class="editem${edKey === t.id && !edNew ? " on" : ""}" data-edkey="${esc(t.id)}"><b>${esc(t.id)}</b><small>${esc(t.r || "no N-number")} · ${esc(t.t || t.k)} · ${esc(KIND_LABEL[t.k] || t.k)}</small></button>`,
+            `<button type="button" class="editem${edKey === t.id && !edNew ? " on" : ""}" data-edkey="${esc(t.id)}"><b>${esc(t.k === "lead" ? leadShown(t) : t.id)}</b><small>${esc(t.r || "no N-number")} · ${esc(t.t || t.k)} · ${esc(KIND_LABEL[t.k] || t.k)}</small></button>`,
         )
       : baseRows.map(
           (b) =>
             `<button type="button" class="editem${edKey === b.c && !edNew ? " on" : ""}" data-edkey="${esc(b.c)}"><b>${esc(b.n)}</b><small>${esc(b.c)} · ${esc(b.g)}</small></button>`,
         );
   $("edList").innerHTML = items.length ? items.join("") : `<div class="edempty">Nothing matches.</div>`;
-  if (!keepForm || !document.getElementById("edRecord")) {
+    if (!keepForm || !document.getElementById("edRecord")) {
+    destroyBaseEditorMap();
     $("edForm").innerHTML = edFormHTML();
     paintSilPreview();
     rememberShape();
     bindLeadPage();
+    bindEditorLook();
+    if (edKind === "base") mountBaseEditorMap();
   } else if (edKind === "fleet" && edDraft) {
     const line = document.getElementById("edUpdated");
     if (line) line.outerHTML = updatedLine(edDraft as Tail) || `<div id="edUpdated"></div>`;
@@ -4120,6 +4314,19 @@ function fleetSaveBody(key: string, tail: Tail, name: string, version: number) {
   return body;
 }
 
+function offCardHTML(row: { off?: boolean; offWhy?: string; offSince?: string; ms?: string }): string {
+  if (!row.off && row.ms !== "ua") return "";
+  const why = row.off ? String(row.offWhy || "").trim() : "";
+  const since = row.offSince ? "Since " + monthDay(row.offSince) : "";
+  return `<div class="offcard"><b>Unavailable</b>${why ? esc(why) : ""}${since ? `<small>${esc(since)}</small>` : ""}</div>`;
+}
+
+function offTagHTML(row: { off?: boolean; offWhy?: string; ms?: string }): string {
+  if (!row.off && row.ms !== "ua") return "";
+  const why = String(row.offWhy || "").trim();
+  return `<details class="offtag"><summary>Unavailable</summary>${why ? `<div>${esc(why)}</div>` : ""}</details>`;
+}
+
 function statusText(fl: Tail, flying = false): string {
   if (!fl.ms) return "";
   const words = fl.ms === "tvl" ? "Traveling" : (STATUS[fl.ms] || {}).words || "";
@@ -4130,82 +4337,86 @@ function statusText(fl: Tail, flying = false): string {
   return text;
 }
 
+function statusChoices(t: Tail): string {
+  const codes = STATUS_ORDER.filter((code) => code !== "ua");
+  return [["", "Automatic (from MAP and days off)"], ...codes.map((code) => [code, code === "tvl" ? "Travel" : STATUS[code].words])].map(([code, words]) => `<option value="${code}"${(t.ms === "ua" ? "" : t.ms || "") === code ? " selected" : ""}>${esc(words)}</option>`).join("");
+}
+
+function edEndHTML(): string {
+  return `<div class="edend"><button type="button" class="edsave" id="edSaveBottom">Save</button><div id="edErrBottom" class="ederr"></div>${edNew ? "" : `<button type="button" class="edquiet" id="edRemove">Remove from Tanker TV</button>`}</div>`;
+}
+
 function edFormHTML(): string {
   if (!edDraft) return `<div class="edform edempty">Pick a row, or add one.</div>`;
   if (edKind === "fleet") {
     const t = edDraft as Tail;
     if (isLeadPage(t) && !edNew) return leadEditorHTML();
     const tailKind = t.k === "lead" || t.k === "aa";
+    const crewOn = !!(POSITIONS[t.k] || t.k === "vlat");
     return `<form class="edform" id="edRecord">
       <div class="edstick">
-      <h2>${esc(edNew ? "New aircraft" : t.id)}</h2>
-      ${updatedLine(t) || `<div id="edUpdated"></div>`}
-      <div id="edErr" class="ederr"></div>
-      ${saveButtons("fleet")}
+        <div class="edtitle"><h2>${esc(edNew ? "New aircraft" : (t.k === "lead" ? leadShown(t) : t.id))}</h2>
+        ${updatedLine(t) || `<div id="edUpdated"></div>`}</div>
+        <button type="button" class="edsave" id="edSave">Save</button>
+        <div id="edErr" class="ederr"></div>
       </div>
-      <div class="edsec"><h3>Status</h3>
+      ${offSwitchHTML(t)}
+      <div class="edcols"><div class="edcol">
+      <div class="edbox"><span class="ednum">1</span><div><h3>Aircraft details</h3>
       <div class="edgrid">
-        <label>Status<br><select data-status>${[["", "Automatic (from MAP and days off)"], ...STATUS_ORDER.map((code) => [code, code === "tvl" ? "Travel" : STATUS[code].words])].map(([code, words]) => `<option value="${code}"${(t.ms || "") === code ? " selected" : ""}>${esc(words)}</option>`).join("")}</select></label>
-        <label>Until<br><input data-until type="date" value="${esc(t.statusUntil || "")}"></label>
-      </div></div>
-      <div id="edCrew" class="edsec"${POSITIONS[t.k] || t.k === "vlat" ? "" : " hidden"}>
-        <h3>Crew</h3>
-        <div class="ednote">Initials only. Leave a box empty if you do not know.</div>
-        ${crewBoxesHTML(t.k, t.onboard || {})}
-        <label>Starts on<br><input data-crew-starts type="date" value="${esc(phoneDay())}"></label>
-        ${nextCrewHTML(t)}
-        <div class="sharebar"><button type="button" id="edCrewClear">Clear all</button></div>
-      </div>
-      <div id="edTail" class="edsec"${tailKind ? "" : " hidden"}>
-        <h3>Tail</h3>
-        <label>N-number<br><span class="nlook"><input data-f="r" value="${esc(t.r)}"><button type="button" id="edLookup">Look up</button></span></label>
-      </div>
-      <div class="edsec"><h3>MAP and days off</h3>
-        <div class="edsub">Federal MAP</div>
-        <div class="ednote">MAP windows decide On MAP and Off MAP.</div>
-        <div id="edMaps">${mapRows(t.mp)}</div>
-        <button type="button" class="edbtn" data-mpadd>Add MAP window</button>
-        <div class="edsub" style="margin-top:12px">State contract</div>
-        <div id="edContracts">${(t.sc || []).map(scRow).join("")}</div>
-        <button type="button" class="edbtn" data-scadd>Add state contract</button>
-        <div class="ednote" style="margin-top:8px">Days off</div>
-        ${daysOffEditorHTML(t)}
-      </div>
-      <div class="edsec"><h3>Aircraft details</h3>
-      <div class="edgrid">
-        ${input("id", "Tanker number", t.id)}
-        ${tailKind ? "" : `<label>N-number<br><span class="nlook"><input data-f="r" value="${esc(t.r)}"><button type="button" id="edLookup">Look up</button></span></label>`}
-        ${input("t", "Make and model", t.t)}
-        <label class="wide">Silhouette<br><span class="silrow"><select data-f="sil">${silOptions(t.sil)}</select><span id="edSilPrev"></span></span></label>
-        ${input("o", "Owner", t.o)}
-        <label>Home base<br>${note("A base code or plain text. Never used as a position.")}<input data-f="hb" maxlength="80" value="${esc(t.hb || "")}"></label>
-        <label>Source<br>${note("Where the data came from.")}<input data-f="src" maxlength="80" value="${esc(t.src || "")}"></label>
-        <label>Kind<br><select data-f="k">${KIND_ORDER.map((k) => `<option value="${k}"${t.k === k ? " selected" : ""}>${esc(KIND_LABEL[k as Tail["k"]])}</option>`).join("")}</select></label>
+        ${input("id", t.k === "aa" ? "Air attack number" : "Tanker number", t.id)}
+        <label class="wide">N-number<span class="nlook"><input data-f="r" value="${esc(t.r)}"><button type="button" id="edLookup">Look up</button></span></label>
+        ${input("t", "Make and model", t.t, "", true)}
+        <label class="wide">Silhouette<span class="silrow"><select data-f="sil">${silOptions(t.sil)}</select><span id="edSilPrev"></span></span></label>
+        ${input("o", "Owner", t.o, "", true)}
+        <label>Kind<select data-f="k">${KIND_ORDER.map((k) => `<option value="${k}"${t.k === k ? " selected" : ""}>${esc(KIND_LABEL[k as Tail["k"]])}</option>`).join("")}</select></label>
         <label class="edcheck"><input type="checkbox" data-f="v"${t.v ? " checked" : ""}> VLAT flag</label>
       </div>
-      <div id="edMaffs" class="edchecks" style="margin-top:8px"${t.k === "lat" ? "" : " hidden"}>
-        <label class="edcheck"><input type="checkbox" data-f="mf"${t.mf ? " checked" : ""}> MAFFS</label>
+      <div id="edMaffs" class="edchecks"${t.k === "lat" ? "" : " hidden"}>
+        <label class="edcheck wide"><input type="checkbox" data-f="mf"${t.mf ? " checked" : ""}> MAFFS</label>
       </div>
-      <div id="edLock" class="ednote" style="margin-top:8px"${t.k === "vlat" || t.mf ? "" : " hidden"}>Lead/ASM is required for every ${t.k === "vlat" ? "VLAT" : "MAFFS"} drop. The Non-IA toggles stay off.</div>
-      <div id="edNia" class="edchecks" style="margin-top:8px"${t.k === "lat" && !t.mf ? "" : " hidden"}>
-        <label class="edcheck"><input type="checkbox" data-f="nia"${t.nia ? " checked" : ""}> Non-IA Rated Airtanker (Lead/ASM Required)</label>
-        <label class="edcheck" id="edAktp"${t.nia ? "" : " hidden"}><input type="checkbox" data-f="aktp"${t.aktp ? " checked" : ""}> AKTP on board (right seat)</label>
+      <div id="edLock" class="ednote"${t.k === "vlat" || t.mf ? "" : " hidden"}>Lead/ASM is required for every ${t.k === "vlat" ? "VLAT" : "MAFFS"} drop. The Non-IA toggles stay off.</div>
+      <div id="edNia" class="edchecks"${t.k === "lat" && !t.mf ? "" : " hidden"}>
+        <label class="edcheck wide"><input type="checkbox" data-f="nia"${t.nia ? " checked" : ""}> Non-IA Rated Airtanker (Lead/ASM Required)</label>
+        <label class="edcheck wide" id="edAktp"${t.nia ? "" : " hidden"}><input type="checkbox" data-f="aktp"${t.aktp ? " checked" : ""}> AKTP on board (right seat)</label>
       </div>
-      <div id="edSpd" class="edgrid" style="margin-top:8px">
-        <label>Cruise speed (kts TAS)<br><span id="edSpdNote" class="ednote"></span><input data-f="spd" value="${t.spd != null ? esc(String(t.spd)) : ""}"></label>
-        <label>Delay before takeoff (min)<br><input data-f="delay" inputmode="decimal" placeholder="10 (standard)" value="${t.delay != null ? esc(String(t.delay)) : ""}"></label>
+      <div id="edSpd">
+        <label>Cruise speed (kts TAS)<input data-f="spd" value="${t.spd != null ? esc(String(t.spd)) : ""}"><span id="edSpdNote" class="ednote"></span></label>
       </div>
-      <div id="edLead" class="edgrid" style="margin-top:8px"${t.k === "lead" ? "" : " hidden"}>
-        ${QUAL_KEYS.map((key) => `<label class="edcheck"><input type="checkbox" data-f="q_${key}"${t.q && t.q[key as keyof typeof t.q] ? " checked" : ""}> ${esc(QUAL_CODES[key])} · ${esc(QUAL_WORDS[key])}</label>`).join("")}
-        <label>Training for<br><select data-trainfor><option value="">Not set</option><option value="lead"${t.trainFor === "lead" ? " selected" : ""}>Leadplane</option><option value="asm"${t.trainFor === "asm" ? " selected" : ""}>ASM</option></select></label>
-        <label class="edcheck"><input type="checkbox" data-f="leadMatch"${t.leadMatch === false ? "" : " checked"}> Use in Lead/ASM matching</label>
-        <div class="ednote">${esc(supervisionLabel(t))}${todayRole(t) === "training" ? " · " + esc(TRAINING_NOTE) : ""}</div>
-      </div>
-      <div class="edgrid" style="margin-top:8px">
+      <div id="edLead"${t.k === "lead" ? "" : " hidden"}>${qualsTableHTML(t.q || {})}<label class="edcheck"><input type="checkbox" data-f="leadMatch"${t.leadMatch === false ? "" : " checked"}> Use in Lead/ASM matching</label></div>
+      <div class="edgrid">
         ${input("h", "ADS-B hex", t.h, note("Matches the live feed. Blank means no position."))}
         ${input("g", "Gallons", String(t.g), note("Used on ETE and the ramp line."))}
       </div>
+      <input type="hidden" data-f="hb" value="${esc(t.hb || "")}">
+      <input type="hidden" data-f="src" value="${esc(t.src || "")}">
+      <input type="hidden" data-f="delay" value="${t.delay != null ? esc(String(t.delay)) : ""}">
+      </div></div>
+      <div id="edCrew" class="edbox full"${crewOn ? "" : " hidden"}><div class="edboxhead"><span class="ednum">2</span><h3>Crew</h3></div>
+        <div class="ednote">Initials only. Leave a box empty if you do not know.</div>
+        ${crewBoxesHTML(t.k, t.onboard || {})}
+        <label>Starts on<input data-crew-starts type="date" value="${esc(phoneDay())}"></label>
+        ${nextCrewHTML(t)}
+        <button type="button" id="edCrewClear">Clear all</button>
       </div>
+      </div><div class="edcol">
+      <div class="edbox"><span class="ednum">${crewOn ? "3" : "2"}</span><div><h3>MAP and days off</h3>
+        <div class="edsub">Federal MAP</div>
+        <div class="ednote">MAP windows decide On MAP and Off MAP.</div>
+        <div id="edMaps">${mapRows(t.mp)}</div>
+        <button type="button" data-mpadd>Add MAP window</button>
+        <div class="edsub">State contract</div>
+        <div id="edContracts">${(t.sc || []).map(scRow).join("")}</div>
+        <button type="button" data-scadd>Add state contract</button>
+        <div class="edsub">Days off</div>
+        ${daysOffEditorHTML(t)}
+      </div></div>
+      <div class="edbox full"><div class="edboxhead"><span class="ednum">${crewOn ? "4" : "3"}</span><h3>Status</h3></div>
+        <label>Status<select data-status>${statusChoices(t)}</select></label>
+        <label>Until<input data-until type="date" value="${esc(t.statusUntil || "")}"></label>
+      </div>
+      </div></div>
+      ${edEndHTML()}
     </form>`;
   }
   const b = edDraft as Base;
@@ -4220,22 +4431,44 @@ function edFormHTML(): string {
     ["hr", "HR flag", b.hr, "Stored on the base. The board does not show it."],
     ["bf", "FAA coordinates", b.bf, "Shown as a tag when the point was backfilled from FAA data."],
   ];
+  const ja = (b.ja || []).map((p, i) => `<div class="mprow" data-ja><span class="janum">${i + 1}</span><input data-jala inputmode="decimal" placeholder="Latitude" aria-label="Jettison latitude" value="${Number.isFinite(p.la) ? String(p.la) : ""}"><input data-jalo inputmode="decimal" placeholder="Longitude" aria-label="Jettison longitude" value="${Number.isFinite(p.lo) ? String(p.lo) : ""}"><button type="button" data-jadel>Remove</button></div>`).join("");
   return `<form class="edform" id="edRecord">
     <div class="edstick">
-    <h2>${esc(edNew ? "New base" : b.c)}</h2>
-    <div id="edErr" class="ederr"></div>
-    ${saveButtons("base")}
+      <div class="edtitle"><h2>${esc(edNew ? "New base" : b.c)}</h2><p class="ednote">${esc(b.n || "")}</p></div>
+      <button type="button" class="edsave" id="edSave">Save</button>
+      <div id="edErr" class="ederr"></div>
     </div>
-    <div class="edsec"><h3>Name and place</h3><div class="edgrid">
+    ${offSwitchHTML(b)}
+    <div class="edcols"><div class="edcol">
+    <div class="edbox"><span class="ednum">1</span><div><h3>Name and place</h3><div class="edgrid">
       ${input("n", "Name", b.n, "", true)}
       ${input("c", "Code", b.c)}
-      <label>Region<br><select data-f="g">${GACCS.map((g) => `<option value="${g.code}"${b.g === g.code ? " selected" : ""}>${esc(g.name)}</option>`).join("")}</select></label>
-      ${input("la", "Latitude", Number.isFinite(b.la) ? String(b.la) : "", note("Used for the map and distance. Not printed on the card."))}
-      ${input("lo", "Longitude", Number.isFinite(b.lo) ? String(b.lo) : "", note("West can be typed without a minus sign."))}
-      ${input("el", "Elevation, ft", String(b.el))}
+      <label class="wide">Region<select data-f="g">${GACCS.map((g) => `<option value="${g.code}"${b.g === g.code ? " selected" : ""}>${esc(g.name)}</option>`).join("")}</select></label>
+      ${input("el", "Elevation, ft", Number.isFinite(b.el) ? String(b.el) : "")}
+      <div class="latlon">${input("la", "Latitude", Number.isFinite(b.la) ? String(b.la) : "")}${input("lo", "Longitude", Number.isFinite(b.lo) ? String(b.lo) : "")}</div>
+    </div>
+    <div id="edBaseMap" class="edmap" role="application" aria-label="Base map"></div>
+    <div class="edmapbar"><p class="ednote">${esc(L.Browser.mobile ? "One finger scrolls the page. Two fingers move the map. One finger on a marker drags it." : "Drag the house to the base, or tap the spot. Drag a number to move a jettison area.")}</p><button type="button" id="edUndoMove">Undo move</button></div>
+    <p class="ednote" id="edElevNote" hidden>Check the elevation too</p>
+    <p class="ednote" id="edFaaNote" hidden>FAA coordinates turned off because the house was set by hand.</p>
+    <div class="edsub">Retardant jettison areas</div>
+    <div class="ednote">Up to 5 points. West longitude can be typed without a minus sign.</div>
+    <div id="edJa">${ja}</div>
+    <button type="button" data-jaadd>Add jettison area</button>
+    <div id="edJaFar">${jaFarHTML(b)}</div>
+    <label class="wide">Source${note("Where the data came from and its date.")}<input data-f="src" maxlength="80" value="${esc(b.src || "")}"></label>
     </div></div>
-    <div class="edsec"><h3>What the base can do</h3><div class="edchecks">${checks.map(([name, label, on, hint]) => `<label class="edcheck"><input type="checkbox" data-f="${name}"${on ? " checked" : ""}>${label}<br><span class="ednote">${hint}</span></label>`).join("")}</div></div>
-    <div class="edsec"><h3>Ramp, shown on the base card</h3><div class="edgrid">
+    </div><div class="edcol">
+    <div class="edbox"><span class="ednum">2</span><div><h3>MAP</h3>
+      <div class="ednote">Open or closed on the Tac Report comes from these dates.</div>
+      <div id="edMaps">${mapRows(b.mp)}</div>
+      <button type="button" data-mpadd>Add MAP window</button>
+    </div></div>
+    <div class="edbox"><span class="ednum">3</span><div><h3>Capabilities</h3>
+      <div class="edsub">What the base can do</div>
+      <div class="edchecks">${checks.map(([name, label, on, hint]) => `<label class="edcheck"><input type="checkbox" data-f="${name}"${on ? " checked" : ""}>${label}<span class="ednote">${hint}</span></label>`).join("")}</div>
+      <div class="edsub">Ramp</div>
+      <div class="edgrid">
       ${input("p", "Pits", b.p)}
       ${input("pk", "Parking", b.pk)}
       ${input("ls", "Simultaneous loads", b.ls)}
@@ -4244,19 +4477,10 @@ function edFormHTML(): string {
       ${input("rf", "Ramp frequency", b.rf)}
       ${input("d", "Dispatch", b.d, "", true)}
       ${input("hz", "Hazards", b.hz, "", true)}
+      </div>
     </div></div>
-    <div class="edsec"><h3>Jettison area and source</h3>
-      <div class="ednote">Up to 5 points. West longitude can be typed without a minus sign.</div>
-      <div id="edJa">${(b.ja || []).map(jaRow).join("")}</div>
-      <button type="button" class="edbtn" data-jaadd>Add jettison point</button>
-      <div id="edJaFar">${jaFarHTML(b)}</div>
-      <div class="edgrid" style="margin-top:8px"><label class="wide">Source<br>${note("Where the data came from and its date.")}<input data-f="src" maxlength="80" value="${esc(b.src || "")}"></label></div>
-    </div>
-    <div class="edsec"><h3>MAP</h3>
-      <div class="ednote">Open or closed on the Tac Report comes from these dates.</div>
-      <div id="edMaps">${mapRows(b.mp)}</div>
-      <button type="button" class="edbtn" data-mpadd>Add MAP window</button>
-    </div>
+    </div></div>
+    ${edEndHTML()}
   </form>`;
 }
 
@@ -4289,15 +4513,28 @@ function shapeNow(): string {
 
 function paintCruiseNote() {
   const note = document.getElementById("edSpdNote");
+  const box = document.querySelector('#edForm [data-f="spd"]') as HTMLInputElement | null;
   if (!note) return;
   const typed = fieldVal("spd").trim();
-  const typical = typicalCruiseKt(fieldVal("t")) ?? cruiseTas(shapeNow());
+  const typical = typicalCruiseKt(fieldVal("t"));
   const ete = eteRowFor({ k: fieldVal("k") as Tail["k"], t: fieldVal("t") });
-  if (typed && typical != null && typed === String(typical)) note.textContent = "typical";
-  else if (typed) note.textContent = "entered by editor";
-  else if (typical != null) note.textContent = "typical";
-  else if (ete) note.textContent = `Uses ${ete.fire} loaded / ${ete.repo == null ? "no unloaded speed" : ete.repo + " unloaded"}`;
-  else note.textContent = "Model not recognized. Speed left blank.";
+  if (!fieldVal("r") && !fieldVal("t")) {
+    note.textContent = "Add an N-number to fill this in";
+    if (box && !typed) box.value = "";
+    return;
+  }
+  if (ete && !typed) {
+    note.textContent = "Filled in from the model";
+    if (box) box.value = `${ete.fire} loaded, ${ete.repo == null ? "no unloaded" : ete.repo + " unloaded"}`;
+    return;
+  }
+  if (typed && typical != null && typed === String(typical)) note.textContent = "Typical for this model";
+  else if (typed && !/loaded/i.test(typed)) note.textContent = "Entered by hand";
+  else if (typical != null) {
+    note.textContent = "Typical for this model";
+    if (box && !typed) box.value = String(typical);
+  } else if (ete) note.textContent = "Filled in from the model";
+  else note.textContent = "Lookup failed or the model is not known. Speed left blank.";
 }
 
 function rememberShape() {
@@ -4351,13 +4588,13 @@ async function lookupReg() {
     if (fill.spd == null) {
       const kind = fieldVal("k") as Tail["k"];
       const ete = eteRowFor({ k: kind, t: fill.label }) || eteRowFor({ k: kind, t: fieldVal("t") });
-      const miss = ete ? `Uses ${ete.fire} loaded / ${ete.repo == null ? "no unloaded speed" : ete.repo + " unloaded"}` : "Model not recognized. Speed left blank.";
+      if (!ete && spdEl && !(edDraft as Tail | null)?.spd) spdEl.value = "";
+      const miss = ete ? "" : "Lookup failed or the model is not known. Speed left blank.";
       note = note ? note + " " + miss : miss;
-    }
-    else if (spdEl) {
+    } else if (spdEl) {
       const typed = spdEl.value.trim();
-      if (!typed) spdEl.value = String(fill.spd);
-      else if (typed !== String(fill.spd) && window.confirm(`Replace the typed speed ${typed} with ${fill.spd}?`)) spdEl.value = String(fill.spd);
+      const hand = typed && typed !== String(fill.spd) && !/loaded/i.test(typed) && (edDraft as Tail | null)?.spd != null;
+      if (!hand) spdEl.value = String(fill.spd);
     }
     if (errEl) errEl.textContent = note;
     paintSilPreview();
@@ -4373,6 +4610,8 @@ async function lookupReg() {
 function showEdErr(msg: string) {
   const errEl = document.getElementById("edErr");
   if (errEl) errEl.textContent = msg;
+  const bottom = document.getElementById("edErrBottom");
+  if (bottom) bottom.textContent = saveFromBottom ? msg : "";
   edToast(msg);
 }
 
@@ -4580,9 +4819,28 @@ async function saveEditor(forcedVersion?: number) {
     setSaveButtons(true);
     edToast("Saving...");
     const key = edNew ? read.base.c : edKey || read.base.c;
+    const savedBase = edNew ? null : B.find((row) => row.c === edKey);
+    let confirmMove = false;
+    if (savedBase && Number.isFinite(savedBase.la) && Number.isFinite(read.base.la)) {
+      const moved = distNM(savedBase.la, savedBase.lo, read.base.la, read.base.lo);
+      if (moved > 1) {
+        if (!window.confirm(`This moves ${read.base.c} ${moved.toFixed(1)} NM. Tanker ETAs and distances to every fire will change. Save it?`)) return;
+        confirmMove = true;
+        const elev = document.getElementById("edElevNote");
+        if (elev) elev.hidden = false;
+      }
+    }
     let result: { status: number; body: Record<string, unknown> };
     try {
-      result = await postRoster("/api/roster/save", { kind: "base", key, version: forcedVersion ?? saveVersion("base", key, edNew), record: read.base, name, ...(jaFarOk ? { jaFar: true } : {}) });
+      result = await postRoster("/api/roster/save", { kind: "base", key, version: forcedVersion ?? saveVersion("base", key, edNew), record: read.base, name, confirmMove, ...(jaFarOk ? { jaFar: true } : {}) });
+      if (result.status === 409 && result.body.confirmMove) {
+        if (!window.confirm(String(result.body.error || "Save this move?"))) {
+          saveBusy = false;
+          setSaveButtons(false);
+          return;
+        }
+        result = await postRoster("/api/roster/save", { kind: "base", key, version: forcedVersion ?? saveVersion("base", key, edNew), record: read.base, name, confirmMove: true, ...(jaFarOk ? { jaFar: true } : {}) });
+      }
     } finally {
       saveBusy = false;
       setSaveButtons(false);
@@ -6444,7 +6702,7 @@ function bind() {
   $("edAdd").addEventListener("click", () => (jaFarOk = false), true);
   $("editorUI").addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
-    if (target.closest("#edForm") && !target.closest("#edSave") && !target.closest("#edRemove") && !target.closest("#edOriginal")) editorDirty = true;
+    if (target.closest("#edForm") && !target.closest("#edSave") && !target.closest("#edSaveBottom") && !target.closest("#edRemove")) editorDirty = true;
   });
   $("edName").addEventListener("change", () => {
     localStorage.setItem(EDITOR_NAME_KEY, (($("edName") as HTMLInputElement).value || "").trim().slice(0, 40));
@@ -6683,13 +6941,19 @@ function bind() {
     if (t.closest("[data-jaadd]")) {
       const box = $("edJa");
       if (box.children.length >= JA_MAX) showEdErr("A base can have at most 5 jettison points.");
-      else box.insertAdjacentHTML("beforeend", jaRow({ la: Number.NaN, lo: Number.NaN }));
+      else {
+        const mid = baseEditorMapCenter();
+        box.insertAdjacentHTML("beforeend", jaRow(mid ? { la: Number(mid.la.toFixed(6)), lo: Number(mid.lo.toFixed(6)) } : { la: Number.NaN, lo: Number.NaN }));
+        syncBaseEditorMapFromTyped();
+      }
       return;
     }
     if (t.closest("[data-jadel]")) {
       t.closest("[data-ja]")?.remove();
+      [...document.querySelectorAll("#edJa .janum")].forEach((el, index) => { el.textContent = String(index + 1); });
       jaFarOk = false;
       paintJaFar();
+      syncBaseEditorMapFromTyped();
       return;
     }
     if (t.closest("#groupUndoNo")) {
@@ -6746,7 +7010,10 @@ function bind() {
       rosterLogOffset += 50;
       void paintRosterLog();
     }
-    if (t.closest("#edSave")) void saveEditor();
+    if (t.closest("#edSave") || t.closest("#edSaveBottom")) {
+      saveFromBottom = !!t.closest("#edSaveBottom");
+      void saveEditor();
+    }
     if (t.closest("#keepTheirs")) {
       pendingConflict = null;
       rosterConflict = "";
@@ -6806,39 +7073,6 @@ function bind() {
       openVersion = pending.version;
       void saveEditor(pending.version);
     }
-    if (t.closest("#edOriginal") && edKey) {
-      if (!window.confirm("Use the original record? This replaces the shared edit for everyone.")) return;
-      const original = edKind === "fleet" ? BUNDLED_F.find((row) => row.id === edKey) : BUNDLED_B.find((row) => row.c === edKey);
-      if (!original) {
-        showEdErr("There is no original record. Use Remove to take it off the roster.");
-        return;
-      }
-      const name = editorName();
-      if (!name) {
-        showEdErr("Type your name before the first save.");
-        return;
-      }
-      void postRoster("/api/roster/restore", { kind: edKind === "fleet" ? "fleet" : "base", key: edKey, version: openVersion, name }).then((result) => {
-        if (result.status === 409) {
-          pendingConflict = { kind: edKind === "fleet" ? "fleet" : "base", key: edKey || "", record: (edDraft || original) as Tail | Base, version: Number(result.body.version || 0), current: (result.body.current as Tail | Base) || null };
-          showEdErr("Someone else changed this. Choose Keep theirs or Save mine anyway.");
-          render();
-          return;
-        }
-        if (result.status !== 200 || result.body.ok !== true) {
-          showEdErr("Not saved. " + String(result.body.error || "The server did not save it."));
-          return;
-        }
-        applyRoster(result.body.bases as Base[], result.body.fleet as Tail[], result.body.versions as { fleet: Record<string, number>; bases: Record<string, number> }, Number(result.body.rev));
-        const found = edKind === "fleet" ? F.find((row) => row.id === edKey) : B.find((row) => row.c === edKey);
-        edDraft = found ? structuredClone(found) : null;
-        openVersion = recordVersion(edKind === "fleet" ? "fleet" : "base", edKey);
-        editorDirty = false;
-        edToast("Saved for everyone.");
-        void paintRosterLog(true);
-        render();
-      });
-    }
     if (t.closest("[data-undo]")) {
       const id = (t.closest("[data-undo]") as HTMLElement).dataset.undo;
       const name = editorName();
@@ -6879,7 +7113,11 @@ function bind() {
     }
     if (t.closest("#edRemove")) {
       const label = edKind === "fleet" ? edKey : edKey;
-      if (!label || !window.confirm(`Remove ${label} from the roster?`)) return;
+      if (!label) return;
+      const words = edKind === "fleet"
+        ? `This takes ${label} off the map and lists for everyone. Its flight history stays. You can bring it back with Undo in Recent changes.`
+        : `This takes ${label} off the map and lists for everyone. You can bring it back with Undo in Recent changes.`;
+      if (!window.confirm(words)) return;
       const name = editorName();
       if (!name) {
         showEdErr("Type your name before the first save.");

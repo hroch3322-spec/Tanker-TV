@@ -1,13 +1,18 @@
 /** Crew numbers, qualifications, who is on board, and editor status. No personal names. */
 import { hexForNNumber } from "./roster-rules.mjs";
 
-export const QUAL_KEYS = ["lead", "maffs", "asm", "evaluator", "finalEvaluator", "training", "recurrentDue", "contractAtp", "stateInstructorOnly"];
+export const QUAL_KEYS = ["lead", "maffs", "asm", "evaluator", "finalEvaluator", "leadT", "maffsT", "asmT", "evaluatorT", "finalEvaluatorT", "training", "recurrentDue", "contractAtp", "stateInstructorOnly"];
 export const QUAL_WORDS = {
   lead: "Leadplane",
   maffs: "MAFFS",
   asm: "ATP/ASM",
   evaluator: "Mission evaluator",
   finalEvaluator: "Mission final evaluator",
+  leadT: "Leadplane trainee",
+  maffsT: "MAFFS trainee",
+  asmT: "ATP/ASM trainee",
+  evaluatorT: "Mission evaluator trainee",
+  finalEvaluatorT: "Mission final evaluator trainee",
   training: "In training",
   recurrentDue: "Recurrent training due",
   contractAtp: "Contract ATP",
@@ -115,6 +120,11 @@ export function emptyQuals() {
     asm: false,
     evaluator: false,
     finalEvaluator: false,
+    leadT: false,
+    maffsT: false,
+    asmT: false,
+    evaluatorT: false,
+    finalEvaluatorT: false,
     training: false,
     recurrentDue: false,
     contractAtp: false,
@@ -134,6 +144,26 @@ export function cleanQuals(raw) {
   return { q };
 }
 
+export function anyTraineeQual(q) {
+  return !!(q && (q.leadT || q.asmT || q.maffsT || q.evaluatorT || q.finalEvaluatorT));
+}
+
+/** Move old Training for and Contract ATP onto Q and T. Who counts must stay the same. */
+export function migrateLeadQuals(q, trainFor) {
+  const next = { ...emptyQuals(), ...(q || {}) };
+  if (trainFor === "lead" && !next.lead) next.leadT = true;
+  if (trainFor === "asm" && !next.asm) next.asmT = true;
+  if (next.contractAtp && !next.asm) next.asm = true;
+  if (next.contractAtp) next.contractAtp = false;
+  if (anyTraineeQual(next)) next.training = true;
+  if (next.lead && next.leadT) next.leadT = false;
+  if (next.asm && next.asmT) next.asmT = false;
+  if (next.maffs && next.maffsT) next.maffsT = false;
+  if (next.evaluator && next.evaluatorT) next.evaluatorT = false;
+  if (next.finalEvaluator && next.finalEvaluatorT) next.finalEvaluatorT = false;
+  return next;
+}
+
 export function hasAits(onboard) {
   const aits = onboard && (onboard.aits || (onboard.positions && onboard.positions.aits));
   if (Array.isArray(aits)) return aits.some((row) => String(row || "").trim());
@@ -144,11 +174,10 @@ export function todayRole(fl) {
   if (!fl || fl.k !== "lead") return null;
   if (fl.role === "hlco") return "hlco";
   const q = fl.q || {};
-  const training = !!q.training;
   const aits = hasAits(fl.onboard) || hasAits(fl);
-  if (training) return "training";
   if (q.asm && aits) return "asm";
   if (q.lead) return "leadplane";
+  if (q.training || anyTraineeQual(q)) return "training";
   return "unknown";
 }
 
@@ -559,7 +588,7 @@ export function planCrewImport(file, current) {
       plan.added.push({ ...row, record: checked.record });
       return;
     }
-    const sameQ = JSON.stringify(live.q || emptyQuals()) === JSON.stringify(checked.record.q);
+    const sameQ = JSON.stringify(migrateLeadQuals(live.q, live.trainFor)) === JSON.stringify(migrateLeadQuals(checked.record.q, checked.record.trainFor));
     const sameTail = !checked.record.tail || String(live.r || "").toUpperCase() === checked.record.tail;
     const liveNames = live.onboard || {};
     const sameNames = ["pilot", "instructor", "aits", "aitsTrainee", "manager", "managerTrainee", "fo", "fe", "mech", "atgs"].every((key) => {

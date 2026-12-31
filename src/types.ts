@@ -30,6 +30,9 @@ export type Base = {
   bf: boolean;
   /** 2026 MAP windows from the Fixed Wing Daily Report Airtanker Base MAP (YYYY-MM-DD). */
   mp?: [string, string][];
+  off?: boolean;
+  offWhy?: string;
+  offSince?: string;
 };
 
 export type FleetKind = "lat" | "vlat" | "seat" | "scooper" | "lead" | "aa" | "recon";
@@ -68,12 +71,22 @@ export type Tail = {
     recurrentDue?: boolean;
     contractAtp?: boolean;
     stateInstructorOnly?: boolean;
+    leadT?: boolean;
+    asmT?: boolean;
+    maffsT?: boolean;
+    evaluatorT?: boolean;
+    finalEvaluatorT?: boolean;
   };
+  off?: boolean;
+  offWhy?: string;
+  offSince?: string;
+  offUntil?: string;
   trainFor?: "" | "lead" | "asm";
   leadShow?: string;
   leadRole?: string;
   leadWhy?: string;
   withPilot?: string;
+  crewMate?: string;
   leadTrainee?: boolean;
   /** Who is on board today. Initials only. Served only after sign-in. */
   onboard?: Record<string, string | string[]>;

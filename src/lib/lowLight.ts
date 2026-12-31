@@ -11,18 +11,27 @@ const MIN = 60000;
 const shift = (d: Date | null, m: number) => (d ? new Date(d.getTime() + m * MIN) : null);
 
 export type LightWindow = { start: Date; end: Date; event: "Sunrise" | "Sunset" | null; at: Date | null };
-export type DayLight = { start: Date; cutoff: Date; windows: LightWindow[]; tz: string; place?: string; alaska?: boolean; takeoff?: Date; land?: Date; sunrise?: Date | null; sunset?: Date | null; base?: Spot & { nm: number } };
+export type DayLight = { start: Date; cutoff: Date; windows: LightWindow[]; tz: string; place?: string; alaska?: boolean; takeoff?: Date; land?: Date; sunrise?: Date | null; sunset?: Date | null; base?: Spot & { nm: number }; skipNote?: string };
 
-type Spot = { c: string; n: string; la: number; lo: number; s?: boolean };
+type Spot = { c: string; n: string; la: number; lo: number; s?: boolean; off?: boolean };
 
-/** SEATs use the sun at the nearest base that can load one. */
+/** SEATs use the sun at the nearest base that can load one. Unavailable bases are skipped unless they are the only choice. */
 export function seatLight(bases: Spot[], fire: [number, number], when: Date, zoneOf: (la: number, lo: number) => string, alaskaAt: (la: number, lo: number) => boolean): DayLight | null {
-  const hit = nearest(fire[0], fire[1], bases.filter((b) => b.s && Number.isFinite(b.la) && Number.isFinite(b.lo)), (b) => b.la, (b) => b.lo);
+  const able = bases.filter((b) => b.s && Number.isFinite(b.la) && Number.isFinite(b.lo));
+  const open = able.filter((b) => !b.off);
+  const pool = open.length ? open : able;
+  const hit = nearest(fire[0], fire[1], pool, (b) => b.la, (b) => b.lo);
   if (!hit) return null;
+  const skipped = !open.length ? null : nearest(fire[0], fire[1], able.filter((b) => b.off), (b) => b.la, (b) => b.lo);
+  const skipNote = !open.length && hit.item.off
+    ? `${hit.item.n} (${hit.item.c}) is unavailable and is the only base that can load a SEAT.`
+    : skipped && skipped.d < hit.d
+      ? `${skipped.item.n} (${skipped.item.c}) is closer but unavailable, so SEAT times use ${hit.item.n} (${hit.item.c}).`
+      : "";
   const { la, lo, n, c } = hit.item;
   const sun = solarTimes(la, lo, when, zoneOf(la, lo));
   const alaska = alaskaAt(la, lo);
-  const where = { base: { ...hit.item, nm: hit.d }, place: `${n} (${c})`, alaska, sunrise: sun.sunrise, sunset: sun.sunset };
+  const where = { base: { ...hit.item, nm: hit.d }, place: `${n} (${c})`, alaska, sunrise: sun.sunrise, sunset: sun.sunset, skipNote };
   // Flight is limited to official daylight. In Alaska drops must also be inside civil twilight.
   const flight = dayLight(sun, false);
   if (!flight) {

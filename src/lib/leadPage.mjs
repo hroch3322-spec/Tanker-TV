@@ -78,9 +78,9 @@ export function leadShown(fl) {
 export function aloneRole(fl) {
   const q = (fl && fl.q) || {};
   const trainFor = (fl && fl.trainFor) || "";
-  if (q.training && !trainFor) return { role: "", why: "In training with Training for not set is not counted." };
-  if (!q.lead && (q.training || trainFor)) return { role: "", why: "A trainee with no trainer on board is never counted." };
   if (q.lead) return { role: "leadplane", why: "" };
+  if (q.training && !q.leadT && !q.asmT && !trainFor) return { role: "", why: "In training with no qualified Leadplane is not counted." };
+  if (!q.lead && (q.training || q.leadT || q.asmT || trainFor)) return { role: "", why: "A trainee with no trainer on board is never counted." };
   return { role: "", why: "The pilot does not have the Leadplane qual." };
 }
 
@@ -88,7 +88,7 @@ export function shownCall(crew, shown, profiles, countedRole) {
   const id = shown || "";
   const profile = (profiles && profiles[id]) || { org: defaultOrg(id) };
   const trainee = crew ? traineeSeat(crew.setup, crew.seats, id) : false;
-  const role = countedRole === "asm" || (crew && crew.setup >= 4) ? "asm" : "leadplane";
+  const role = shownStyle(crew, countedRole) === "asm" ? "asm" : "leadplane";
   return leadShown({ id, k: "lead", leadRole: role, leadTrainee: trainee, leadOrg: profile });
 }
 
@@ -102,7 +102,7 @@ function isEvaluator(q) {
 }
 
 function isAtp(q) {
-  return !!(q && (q.asm || q.contractAtp));
+  return !!(q && q.asm);
 }
 
 export function seatWarning(setup, seats, roster) {
@@ -171,8 +171,90 @@ export function qualifiedId(setup, seats) {
 
 export function shownId(crew) {
   if (!crew) return "";
-  if ((crew.setup === 3 || crew.setup === 7) && crew.shown) return crew.shown;
+  if (crew.shown && String(crew.shown).includes(":")) return String(crew.shown).split(":")[0];
+  if (crew.shown && /^[A-Z]-\d+$/i.test(String(crew.shown))) return String(crew.shown);
   return qualifiedId(crew.setup, crew.seats) || "";
+}
+
+export function aitsFilled(crew) {
+  if (!crew) return false;
+  const setup = Number(crew.setup);
+  const seats = crew.seats || {};
+  const seat = setup === 5 ? seats.extra : setup === 4 || setup === 7 ? seats.right : null;
+  return !!(seat && (String(seat.initials || "").trim() || seat.id));
+}
+
+export function shownStyle(crew, countedRole) {
+  const raw = crew && crew.shown ? String(crew.shown) : "";
+  if (raw.endsWith(":lead")) return "lead";
+  if (raw.endsWith(":asm")) return "asm";
+  if (aitsFilled(crew)) return "asm";
+  return countedRole === "asm" ? "asm" : "lead";
+}
+
+export function automaticShown(crew, countedRole) {
+  const id = qualifiedId(crew && crew.setup, crew && crew.seats) || "";
+  if (!id) return "";
+  return id + ":" + shownStyle({ ...crew, shown: "" }, countedRole);
+}
+
+export function shownChoices(crew, profiles) {
+  if (!crew || !crew.setup) return [];
+  const setup = Number(crew.setup);
+  const seats = crew.seats || {};
+  const qualified = qualifiedId(setup, seats);
+  const trainee = setup === 2 ? seats.right && seats.right.id : setup === 3 || setup === 7 ? seats.left && seats.left.id : "";
+  const ids = [qualified, trainee].filter(Boolean);
+  const asm = setup >= 4;
+  const out = [];
+  const add = (id, style) => {
+    const profile = (profiles && profiles[id]) || { org: defaultOrg(id) };
+    const traineeSeatOn = traineeSeat(setup, seats, id);
+    const words = leadShown({ id, k: "lead", leadRole: style === "asm" ? "asm" : "leadplane", leadTrainee: traineeSeatOn, leadOrg: profile });
+    const value = id + ":" + style;
+    if (!out.some((row) => row.words === words)) out.push({ value, id, style, words });
+  };
+  for (const id of ids) {
+    if (asm) add(id, "asm");
+    add(id, "lead");
+  }
+  return out;
+}
+
+export function parseTypedNumber(raw, leads) {
+  const text = String(raw || "").trim();
+  if (!text) return { text: "" };
+  const plain = text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const compact = plain.replace(/\s+/g, "");
+  const digits = (compact.match(/(\d+)$/) || [])[1] || "";
+  if (!digits) return { initials: text };
+  const n = String(Number(digits));
+  const letter = /^(k|kilo)|kilo|blm/.test(compact) || /\bkilo\b|\bblm\b/.test(plain) ? "K" : /^(c|charlie)|charlie|cal fire/.test(compact) || /\bcharlie\b/.test(plain) ? "C" : /^(a|alpha)|alpha|alaska/.test(compact) || /\balpha\b|\balaska\b/.test(plain) ? "A" : /^(l|lead|bravo)|lead|bravo|forest/.test(compact) || /\blead\b|\bbravo\b/.test(plain) ? "L" : "";
+  const known = (leads || []).filter((row) => {
+    const match = /^([A-Z])-(\d+)$/i.exec(row.id || row);
+    if (!match) return false;
+    if (String(Number(match[2])) !== n) return false;
+    return !letter || match[1].toUpperCase() === letter;
+  }).map((row) => row.id || row);
+  if (known.length === 1) return { id: known[0] };
+  if (known.length > 1) return { choices: known };
+  const idLetter = letter || "L";
+  return { id: idLetter + "-" + digits, unknown: true };
+}
+
+/** Tidy a tanker, air attack, or N-number. Leave other call signs as typed. */
+export function tidyCallSign(raw, kind) {
+  const text = String(raw || "").trim();
+  if (!text) return "";
+  if (kind === "n") {
+    const up = text.toUpperCase().replace(/\s+/g, "");
+    if (/^N?[0-9][0-9A-Z]*$/.test(up)) return up.startsWith("N") ? up : "N" + up;
+    return text;
+  }
+  const compact = text.toUpperCase().replace(/\s+/g, "");
+  if (/^T-?\d+$/.test(compact)) return "T-" + compact.replace(/^T-?/, "");
+  if (kind === "aa" && /^AA-?[0-9A-Z]+$/.test(compact)) return compact.startsWith("AA-") || !/^AA\d/.test(compact) ? compact : compact;
+  return text;
 }
 
 export function cleanLetter(value) {
@@ -289,6 +371,7 @@ export function convertOldCrew(onboard, id) {
   const trainee = String(onboard.aitsTrainee || "").trim();
   if (!aits && !instructor && !trainee) return { setup: 1, seats: { left: { id, initials: pic } }, certain: true };
   if (aits && !instructor && !trainee) return { setup: 4, seats: { left: { id, initials: pic }, right: { initials: aits, kind: "aits", known: true } }, certain: true };
+  if (aits && trainee && !instructor) return { setup: 5, seats: { left: { id, initials: pic }, right: { initials: trainee, kind: "aits", known: true }, extra: { initials: aits, kind: "aits", known: true } }, certain: true };
   return { certain: false, onboard: { pic, aits, instructor, aitsTrainee: trainee } };
 }
 
