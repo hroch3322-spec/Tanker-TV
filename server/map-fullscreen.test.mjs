@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startTestServer } from "./test-server.mjs";
 
-const CHROME = ["/usr/local/bin/google-chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((path) => existsSync(path));
+const CHROME = ["/usr/local/bin/google-chrome", "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"].find((path) => existsSync(path));
 const ROOT = new URL("..", import.meta.url).pathname;
 
 describe("map full screen", () => {
@@ -106,7 +106,7 @@ describe("map full screen", () => {
     return { evalExpr, send, close: () => ws.close() };
   }
 
-  it("shows the full screen button under the layers button", async () => {
+  it.skipIf(!CHROME)("shows the full screen button under the layers button", async () => {
     const port = await boot();
     const page = await open(port);
     const info = await page.evalExpr(`(() => {
@@ -124,7 +124,7 @@ describe("map full screen", () => {
     page.close();
   });
 
-  it("keeps every marker on its latitude and longitude", async () => {
+  it.skipIf(!CHROME)("keeps every marker on its latitude and longitude", async () => {
     const port = await boot();
     const page = await open(port);
     async function measure() {
@@ -177,7 +177,7 @@ describe("map full screen", () => {
     page.close();
   }, 40000);
 
-  it("falls back to filling the window when browser full screen is off", async () => {
+  it.skipIf(!CHROME)("falls back to filling the window when browser full screen is off", async () => {
     const port = await boot();
     const page = await open(port);
     await page.evalExpr(`(() => {
