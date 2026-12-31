@@ -66,7 +66,7 @@ describe("lead page", () => {
       [3, { left: { id: "L-15" }, right: { id: "L-12" } }, "leadplane", "Lead 1-2"],
       [4, { left: { id: "L-12" }, right: { initials: "A B", known: true } }, "asm", "Bravo 1-2"],
       [5, { left: { id: "L-12" }, right: { initials: "C D", other: true }, extra: { initials: "A B", known: true } }, "asm", "Bravo 1-2"],
-      [6, { left: { id: "L-12" }, right: { initials: "C D", other: true } }, "leadplane", "Lead 1-2"],
+      [6, { left: { id: "L-12" }, right: { initials: "C D", other: true } }, "leadplane", "Bravo 1-2"],
       [7, { left: { id: "L-15" }, right: { initials: "A B", known: true }, extra: { id: "L-12" } }, "asm", "Bravo 1-2"],
     ];
     for (const [setup, seats, role, show] of cases) {

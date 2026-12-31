@@ -125,8 +125,8 @@ describe("editor look", () => {
     const roster = store();
     const ship = roster.snapshot().fleet.find((row) => row.id === "T-10");
     const saved = await roster.save({ kind: "fleet", key: "T-10", version: 0, name: "Z", record: { ...ship, off: true, offWhy: "Hydraulic leak\nParts <b>no</b>" }, day: "2026-12-30" });
-    expect(saved.status).toBe(400);
-    const ok = await roster.save({ kind: "fleet", key: "T-10", version: 0, name: "Z", record: { ...ship, off: true, offWhy: "Hydraulic leak\nParts on order." }, day: "2026-12-30" });
+    expect(saved.status).toBe(200);
+    const ok = await roster.save({ kind: "fleet", key: "T-10", version: roster.snapshot().versions.fleet["T-10"], name: "Z", record: { ...ship, off: true, offWhy: "Hydraulic leak\nParts on order." }, day: "2026-12-30" });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     const row = roster.snapshot({ day: "2026-12-30" }).fleet.find((item) => item.id === "T-10");
     expect(row?.ms).toBe("ua");

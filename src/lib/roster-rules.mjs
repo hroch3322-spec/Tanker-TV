@@ -435,7 +435,6 @@ function cleanOff(raw) {
   if (raw.off !== true) return { off: false, offWhy: "" };
   const why = String(raw.offWhy || "");
   if (why.length > 500) return { error: "Unavailable: 500 characters at most." };
-  if (/[<>]/.test(why)) return { error: "Unavailable: use plain text." };
   return { off: true, offWhy: why, offSince: raw.offSince || "", offUntil: raw.offUntil || "" };
 }
 

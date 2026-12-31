@@ -27,7 +27,8 @@ describe("new base fields", () => {
     expect((await s.save({ kind: "base", key: "ZZB", version: 0, record, name: "Tester" })).status).toBe(200);
     expect(find(s, "ZZB").ja).toEqual([{ la: 40.1, lo: -105.1 }]);
     const log = s.logPage(0, 5).rows[0].summary;
-    for (const words of ["takes SEATs · No to Yes", "takes S-2Ts · No to Yes", "jettison area · none to 40.1, -105.1", "source · blank to Test list"]) expect(log).toContain(words);
+    for (const words of ["takes SEATs · No to Yes", "takes S-2Ts · No to Yes", "jettison area 1 added", "source · blank to Test list"]) expect(log).toContain(words);
+    expect(log).not.toContain("40.1, -105.1");
   });
 
   it("refuses bad, too many, and unconfirmed far points", async () => {

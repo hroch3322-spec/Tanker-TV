@@ -560,6 +560,10 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
 .edform .edgrid label{display:block}
 .edform .edgrid label.wide{grid-column:1/-1}
 .edform .edchecks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:8px}
+.edform #leadWho{display:grid;gap:8px}
+.edform #edCrewClear{margin-top:12px}
+.edform #edSpdNote{display:block;margin-bottom:8px}
+.edform .edcheck + .edcheck{margin-top:8px}
 .edform .edcheck{display:grid;grid-template-columns:22px minmax(0,1fr);gap:0 10px;align-items:center;min-height:46px;padding:8px 12px;border:1px solid var(--edge);border-radius:8px;background:#fff;cursor:pointer;font-size:14px;font-weight:500}
 .edform .edcheck input{width:20px;height:20px;margin:0;accent-color:var(--ink)}
 .edform .edcheck .ednote{grid-column:2;margin:2px 0 0}

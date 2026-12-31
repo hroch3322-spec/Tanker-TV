@@ -20,6 +20,7 @@ export function shownCall(crew: object, shown: string, profiles: object, counted
 export function shownChoices(crew: object, profiles: object): { value: string; id: string; style: string; words: string }[];
 export function shownStyle(crew: object, countedRole: string): string;
 export function automaticShown(crew: object, countedRole: string): string;
+export function openShownPick(saved: string, crew: object, countedRole: string): string;
 export function parseTypedNumber(raw: string, leads: object[]): { id?: string; choices?: string[]; unknown?: boolean; initials?: string; text?: string };
 export function tidyCallSign(raw: string, kind: string): string;
 export function aitsFilled(crew: object): boolean;

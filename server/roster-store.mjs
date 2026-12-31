@@ -127,13 +127,17 @@ export function createRosterStore(opts) {
   function migrateEditorLook() {
     if (overlay.editorLookMoved) return;
     overlay.crews = overlay.crews || {};
-    for (const [id, crew] of Object.entries(overlay.crews)) {
-      if (!crew) continue;
+    const crewIds = new Set([...Object.keys(overlay.crews), ...bundledFleet.filter((row) => row.k === "lead").map((row) => row.id)]);
+    for (const id of crewIds) {
+      const crew = overlay.crews[id] || { cs: id, kind: "lead", q: (bundledFleet.find((row) => row.id === id) || {}).q || {} };
+      const wasContract = !!(crew.q && crew.q.contractAtp);
       const next = migrateLeadQuals(crew.q, crew.trainFor);
       crew.q = next;
-      if (next.contractAtp) {
+      overlay.crews[id] = crew;
+      if (wasContract) {
         const profile = (overlay.leads[id] && overlay.leads[id].record) || { org: defaultOrg(id), days: {}, dayRev: {} };
-        if (!profile.orgSet) {
+        const chosen = profile.org && profile.org !== defaultOrg(id) ? profile.org : "";
+        if (!chosen) {
           profile.org = "contract";
           profile.flyingFor = defaultOrg(id);
           overlay.leads[id] = { v: (overlay.leads[id] && overlay.leads[id].v) || 1, record: profile };
@@ -390,7 +394,6 @@ export function createRosterStore(opts) {
             next.r = "";
             next.h = "";
             next.leadRole = "";
-            next.leadShow = leadShown({ id: row.id, k: "lead", leadRole: "leadplane", leadTrainee: next.leadTrainee, leadOrg: profile || { org: defaultOrg(row.id) } });
             delete next.role;
           } else if (counted.role === "asm" || counted.role === "leadplane") next.role = counted.role;
           else delete next.role;
@@ -790,7 +793,7 @@ export function createRosterStore(opts) {
     if (before && !after) return `${label} · removed`;
     if (kind === "fleet" && before && after && before.id !== after.id) return `${before.id} · renamed to ${after.id}`;
     if (kind === "base" && before && after && before.c !== after.c) return `${before.c} · code changed to ${after.c}`;
-    const fields = changedFields(before, after);
+    const fields = changedFields(before, after).filter((field) => !/^(off|offWhy|offSince|offUntil|latitude|longitude|jettison area) · /.test(field));
     return `${label} · ${fields.join("; ") || "changed"}`;
   }
 
@@ -913,7 +916,8 @@ export function createRosterStore(opts) {
             crew.q = migrateLeadQuals(rec.q, rec.trainFor);
             if (rec.q && rec.q.contractAtp) {
               const profile = (nextOverlay.leads[rec.cs] && nextOverlay.leads[rec.cs].record) || { org: defaultOrg(rec.cs), days: {}, dayRev: {} };
-              if (!profile.orgSet) {
+              const chosen = profile.org && profile.org !== defaultOrg(rec.cs) ? profile.org : "";
+              if (!chosen) {
                 profile.org = "contract";
                 profile.flyingFor = defaultOrg(rec.cs);
                 nextOverlay.leads[rec.cs] = { v: (nextOverlay.leads[rec.cs] && nextOverlay.leads[rec.cs].v) || 1, record: profile };
@@ -1178,9 +1182,12 @@ export function createRosterStore(opts) {
         }
         if (statusWrite) nextOverlay.status[key] = { v: nextOverlay.rev, record: statusWrite };
         const bits = [];
-        if (fleetChanged) {
+        const otherFields = beforeRecord && record ? changedFields(beforeRecord, record).filter((field) => !/^(off|offWhy|offSince|offUntil|latitude|longitude|jettison area) · /.test(field)) : [];
+        const onlyOff = beforeRecord && record && (!!beforeRecord.off !== !!record.off || String(beforeRecord.offWhy || "") !== String(record.offWhy || "")) && otherFields.length === 0;
+        if (fleetChanged && !onlyOff) {
           const moved = moveSummary(kind, beforeRecord, record);
-          bits.push(moved ? summary(kind, beforeRecord, record) + "; " + moved.replace(/^[^·]+ · /, "") : summary(kind, beforeRecord, record));
+          if (moved && otherFields.length === 0) bits.push(moved);
+          else bits.push(moved ? summary(kind, beforeRecord, record) + "; " + moved.replace(/^[^·]+ · /, "") : summary(kind, beforeRecord, record));
         }
         if (beforeRecord && record && !!beforeRecord.off !== !!record.off) bits.push(record.off ? `${kind === "base" ? record.c : record.id} · Unavailable${record.offWhy ? ": " + record.offWhy : ""}` : `${kind === "base" ? record.c : record.id} · Unavailable removed`);
         else if (record && record.off && beforeRecord && String(beforeRecord.offWhy || "") !== String(record.offWhy || "")) bits.push(`${kind === "base" ? record.c : record.id} · Unavailable${record.offWhy ? ": " + record.offWhy : ""}`);

@@ -180,7 +180,7 @@ export function aitsFilled(crew) {
   if (!crew) return false;
   const setup = Number(crew.setup);
   const seats = crew.seats || {};
-  const seat = setup === 5 ? seats.extra : setup === 4 || setup === 7 ? seats.right : null;
+  const seat = setup === 5 ? seats.extra : setup === 4 || setup === 6 || setup === 7 ? seats.right : null;
   return !!(seat && (String(seat.initials || "").trim() || seat.id));
 }
 
@@ -196,6 +196,16 @@ export function automaticShown(crew, countedRole) {
   const id = qualifiedId(crew && crew.setup, crew && crew.seats) || "";
   if (!id) return "";
   return id + ":" + shownStyle({ ...crew, shown: "" }, countedRole);
+}
+
+/** The box 11 value to open on. A saved pick wins. A bare id gets the automatic style. */
+export function openShownPick(saved, crew, countedRole) {
+  const raw = String(saved || "");
+  const auto = automaticShown(crew, countedRole);
+  if (!raw) return auto;
+  if (raw.includes(":")) return raw;
+  const style = shownStyle({ ...crew, shown: "" }, countedRole);
+  return raw + ":" + style;
 }
 
 export function shownChoices(crew, profiles) {

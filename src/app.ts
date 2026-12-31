@@ -51,7 +51,7 @@ import {
 } from "./lib/leadAsm";
 import { canBeGreen, crewAgeText, maffsQualified, monthDay, phoneDay, POSITIONS, QUAL_CODES, QUAL_KEYS, QUAL_WORDS, STATUS, STATUS_ORDER, supervisionLabel, todayRole, TRAINING_NOTE } from "./lib/crews.mjs";
 import { callSignOnDay } from "./lib/crews.mjs";
-import { DAY_STATUS, ORGS, SETUPS, automaticShown, countLead, dayWords, defaultOrg, defaultSeats, eachDay, isLeadPage, leadShown, monthTitle, parseTypedNumber, qualifiedId, seatLabel, seatWarning, shownCall, shownChoices, tidyCallSign, trainingFlight } from "./lib/leadPage.mjs";
+import { DAY_STATUS, ORGS, SETUPS, automaticShown, countLead, dayWords, defaultOrg, defaultSeats, eachDay, isLeadPage, leadShown, monthTitle, openShownPick, parseTypedNumber, qualifiedId, seatLabel, seatWarning, shownCall, shownChoices, tidyCallSign, trainingFlight } from "./lib/leadPage.mjs";
 import { baseEditorMapCenter, baseMapMovedByHand, destroyBaseEditorMap, mountBaseEditorMap, noteBaseEditorTyped, syncBaseEditorMapFromTyped, undoBaseEditorMove } from "./lib/editorMap";
 import { loadBaseChoice } from "./lib/baseTypes";
 import {
@@ -2747,12 +2747,12 @@ function renderFleet() {
     const watching = customIds.has(s.fl.id);
     h += `<div class="arow ${selHex === s.fl.h ? "sel" : ""}" data-h="${s.fl.h}" data-id="${esc(s.fl.id)}">
         <div class="tno"><div class="n">${esc(s.fl.id)}</div><div class="cls">${esc(classLine(s.fl))}</div>
-        ${statusText(s.fl, !!(s.a && s.a.alt !== "ground" && s.c.code !== "base" && s.c.code !== "gndoff")) ? `<div class="cls">${esc(statusText(s.fl, !!(s.a && s.a.alt !== "ground" && s.c.code !== "base" && s.c.code !== "gndoff")))}</div>` : ""}
+        ${fleetStatusText(s.fl, !!(s.a && s.a.alt !== "ground" && s.c.code !== "base" && s.c.code !== "gndoff")) ? `<div class="cls">${esc(fleetStatusText(s.fl, !!(s.a && s.a.alt !== "ground" && s.c.code !== "base" && s.c.code !== "gndoff")))}</div>` : ""}
         <button class="histbtn" data-hh="${s.fl.h || ""}" data-id="${esc(s.fl.id)}">HIST</button>
         <button class="watchbtn${watching ? " on" : ""}" data-watchrow="${esc(s.fl.id)}" title="Add to custom watchlist">${watching ? "WATCHING" : "WATCH"}</button></div>
       <div class="amain">
         <div class="aline1">${seenCard ? seenCard.chips : `<span class="st ${s.c.code}">${untracked ? "NOT TRACKED" : s.c.code === "fire" ? "ON FIRE TRAFFIC" : s.c.code === "base" ? "AT BASE" : s.c.code === "air" ? "AIRBORNE" : s.c.code === "gndoff" ? "GND OFF-BASE" : "NO SIGNAL"}</span>`}
-        ${kindChip(s.fl)}${tankerMapTag(s.fl, s.a)}${offTagHTML(s.fl)}<span class="where">${esc(untracked ? NO_TRACKING : s.c.label)}</span></div>
+        ${kindChip(s.fl)}${tankerMapTag(s.fl, s.a)}<span class="where">${esc(untracked ? NO_TRACKING : s.c.label)}</span></div>
         <div class="adet">${det}</div>
         <div class="aop">${s.fl.r ? esc(s.fl.r) + " · " : ""}${esc(s.fl.t)} · ${esc(s.fl.o)}</div>
         ${offCardHTML(s.fl)}
@@ -2920,7 +2920,8 @@ async function loadLeadPage(id: string) {
   const startCrew = page.crew || page.suggested;
   leadSetupPick = startCrew && startCrew.setup ? startCrew.setup : page.oldCrew ? 0 : 1;
   leadSeats = startCrew && startCrew.seats ? structuredClone(startCrew.seats) : leadSetupPick ? defaultSeats(leadSetupPick, id, leadKind()) : {};
-  leadShownPick = (page.crew && page.crew.shown) || (startCrew ? qualifiedId(startCrew.setup || 1, startCrew.seats || {}) : "") || "";
+  const counted = startCrew ? countLead({ setup: leadSetupPick, seats: leadSeats }, Object.fromEntries((page.fleet || []).map((item) => [item.id, item]))) : { role: "" };
+  leadShownPick = startCrew ? openShownPick((page.crew && page.crew.shown) || startCrew.shown || "", { setup: leadSetupPick, seats: leadSeats, shown: "" }, counted.role) : "";
   leadCrewBase = JSON.stringify({ setup: leadSetupPick, seats: leadSeats, shown: leadShownPick });
   leadMonth = phoneDay().slice(0, 7);
 }
@@ -3013,7 +3014,7 @@ function leadEditorHTML(): string {
     ${mate ? `<p class="ednote">${esc(mateRow ? leadShown(mateRow) : mate)} says you're flying together today. <button type="button" id="leadNotWith">Not with them</button></p>` : ""}
     ${leadPageData.oldCrew ? `<p class="ednote">Old crew: ${esc([leadPageData.oldCrew.pic, leadPageData.oldCrew.aits, leadPageData.oldCrew.instructor, leadPageData.oldCrew.aitsTrainee].filter(Boolean).join(", "))}. Pick a setup. Nobody was dropped.</p>` : ""}
     <div class="edcols"><div class="edcol">
-    <div class="edbox"><span class="ednum">1</span><div><h3>My number</h3><div id="leadMine">${esc(hyphenSpoken(t.id, row))}${row.withPilot && shown !== hyphenSpoken(t.id, row) ? `<div class="ednote">Flying today as ${esc(shown)}</div>` : ""}</div><p class="ednote">Pick a different Lead from the list.</p></div></div>
+    <div class="edbox"><span class="ednum">1</span><div><h3>My number</h3><div id="leadMine">${esc(boxOneOwn(t.id, row, shown))}${String(leadShownPick).split(":")[0] && String(leadShownPick).split(":")[0] !== t.id ? `<div class="ednote">Flying today as ${esc(shown)}</div>` : ""}</div><p class="ednote">Pick a different Lead from the list.</p></div></div>
     <div class="edbox"><span class="ednum">2</span><div><h3>Name</h3><div class="twoin"><input id="leadFirst" maxlength="1" aria-label="First" value="${esc(String(profile.first || ""))}"><input id="leadLast" maxlength="1" aria-label="Last" value="${esc(String(profile.last || ""))}"></div><p class="ednote">Initials only until logins are ready.</p></div></div>
     <div class="edbox"><span class="ednum">3</span><div><h3>Phone</h3><input disabled placeholder="Comes with logins"></div></div>
     <div class="edbox"><span class="ednum">4</span><div><h3>Email</h3><input disabled placeholder="Comes with logins"></div></div>
@@ -3089,6 +3090,13 @@ function hyphenSpoken(id: string, row: Tail) {
   return "Lead " + spoken + (row.leadTrainee ? "T" : "");
 }
 
+function boxOneOwn(id: string, row: Tail, shown: string) {
+  const own = hyphenSpoken(id, row);
+  const shownId = String(leadShownPick || "").split(":")[0];
+  if (shownId && shownId !== id) return own;
+  return shown && shown !== own && !shown.endsWith("T") ? shown : own;
+}
+
 function leadProfiles() {
   const profiles: Record<string, { org?: string; flyingFor?: string }> = {};
   for (const item of leadPageData?.fleet || []) profiles[item.id] = { org: defaultOrg(item.id) };
@@ -3112,8 +3120,8 @@ function pilotChoiceHTML(id: string) {
   if (!choices.length) return `<span>${esc(leadShown({ id, k: "lead", leadRole: "leadplane" }))}</span>`;
   const counted = countLead(crew, Object.fromEntries((leadPageData?.fleet || []).map((item) => [item.id, item])));
   const auto = automaticShown(crew, counted.role);
-  const pick = leadShownPick && choices.some((row) => row.value === leadShownPick || row.id === leadShownPick) ? leadShownPick : auto;
-  return choices.map((row) => `<label class="edcheck"><input type="radio" name="leadShow" value="${esc(row.value)}"${pick === row.value || pick === row.id ? " checked" : ""}> ${esc(row.words)}</label>`).join("");
+  const pick = openShownPick(leadShownPick, crew, counted.role) || auto;
+  return choices.map((row) => `<label class="edcheck"><input type="radio" name="leadShow" value="${esc(row.value)}"${pick === row.value ? " checked" : ""}> ${esc(row.words)}</label>`).join("");
 }
 
 function paintLeadTip() {
@@ -3248,7 +3256,7 @@ function previewLeadNow() {
   if (big) big.textContent = words;
   const mine = document.getElementById("leadMine");
   if (mine && edKey) {
-    const own = hyphenSpoken(edKey, { leadTrainee: false } as Tail);
+    const own = boxOneOwn(edKey, { leadTrainee: false } as Tail, words);
     mine.innerHTML = esc(own) + (shownIdNow !== edKey ? `<div class="ednote">Flying today as ${esc(words)}</div>` : "");
   }
   const who = document.getElementById("leadWho");
@@ -4327,6 +4335,11 @@ function offTagHTML(row: { off?: boolean; offWhy?: string; ms?: string }): strin
   return `<details class="offtag"><summary>Unavailable</summary>${why ? `<div>${esc(why)}</div>` : ""}</details>`;
 }
 
+function fleetStatusText(fl: Tail, flying = false): string {
+  if (fl.off || fl.ms === "ua") return flying ? "Unavailable, but it's flying now" : "";
+  return statusText(fl, flying);
+}
+
 function statusText(fl: Tail, flying = false): string {
   if (!fl.ms) return "";
   const words = fl.ms === "tvl" ? "Traveling" : (STATUS[fl.ms] || {}).words || "";
@@ -4456,7 +4469,7 @@ function edFormHTML(): string {
     <div id="edJa">${ja}</div>
     <button type="button" data-jaadd>Add jettison area</button>
     <div id="edJaFar">${jaFarHTML(b)}</div>
-    <label class="wide">Source${note("Where the data came from and its date.")}<input data-f="src" maxlength="80" value="${esc(b.src || "")}"></label>
+    <label class="wide">Source<input data-f="src" maxlength="80" value="${esc(b.src || "")}">${note("Where the data came from and its date.")}</label>
     </div></div>
     </div><div class="edcol">
     <div class="edbox"><span class="ednum">2</span><div><h3>MAP</h3>
