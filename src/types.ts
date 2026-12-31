@@ -74,6 +74,7 @@ export type Tail = {
   leadRole?: string;
   leadWhy?: string;
   withPilot?: string;
+  leadTrainee?: boolean;
   /** Who is on board today. Initials only. Served only after sign-in. */
   onboard?: Record<string, string | string[]>;
   /** Saved status code for today, when one was saved and its Until date has not passed. */

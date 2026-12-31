@@ -51,7 +51,7 @@ import {
 } from "./lib/leadAsm";
 import { canBeGreen, crewAgeText, maffsQualified, monthDay, phoneDay, POSITIONS, QUAL_CODES, QUAL_KEYS, QUAL_WORDS, STATUS, STATUS_ORDER, supervisionLabel, todayRole, TRAINING_NOTE } from "./lib/crews.mjs";
 import { callSignOnDay } from "./lib/crews.mjs";
-import { DAY_STATUS, ORGS, SETUPS, defaultOrg, eachDay, isLeadPage, leadShown } from "./lib/leadPage.mjs";
+import { DAY_STATUS, ORGS, SETUPS, defaultOrg, eachDay, isLeadPage, leadShown, qualifiedId, seatWarning } from "./lib/leadPage.mjs";
 import {
   FLEET_FILTERS,
   KIND_GROUP,
@@ -506,8 +506,8 @@ function destETA(a: AcRec, fl: Tail, hex: string): Dest | null {
   return best;
 }
 
-let mode: "finder" | "fleet" | "tac" | "leads" | "editor" = "finder";
-let boardMode: "finder" | "fleet" | "tac" | "leads" = "finder";
+let mode: "finder" | "fleet" | "tac" | "editor" = "finder";
+let boardMode: "finder" | "fleet" | "tac" = "finder";
 let rosterAssigns: { cs: string; h: string; r: string; from: string; to: string | null }[] = [];
 let askEditor = false;
 let editorOk = false;
@@ -2861,82 +2861,249 @@ function tacShipLine(s: TacShip, airport: boolean): string {
   return tacShipHTML(s, airport, fl ? leadFlagHTML(fl) : "");
 }
 
-let leadPick = "";
-let leadPageData: { id: string; version: number; profile: Record<string, unknown>; crew: { setup?: number; seats?: Record<string, { id?: string; initials?: string }>; shown?: string; enteredDay?: string; members?: string[] } | null; fleet: { id: string; r?: string; q?: Tail["q"] }[]; qualsChanged?: string } | null = null;
-let leadDirty = false;
+type LeadSeat = { id?: string; initials?: string; other?: boolean; known?: boolean; kind?: string };
+type LeadCrew = { id?: string; setup?: number; seats?: Record<string, LeadSeat>; shown?: string; enteredDay?: string; members?: string[]; fromOld?: boolean };
+type LeadPageData = {
+  id: string;
+  version: number;
+  fleetVersion?: number;
+  profile: Record<string, unknown>;
+  crew: LeadCrew | null;
+  suggested?: LeadCrew | null;
+  oldCrew?: { pic?: string; aits?: string; instructor?: string; aitsTrainee?: string } | null;
+  aits?: string[];
+  fleet: { id: string; r?: string; h?: string; q?: Tail["q"]; trainFor?: string; leadShow?: string; withPilot?: string }[];
+  qualsChanged?: string;
+  row?: Tail;
+};
+let leadPageData: LeadPageData | null = null;
+let leadLoading = "";
 let leadMonth = phoneDay().slice(0, 7);
 let leadStatusPick = "av";
 let leadRangeStart = "";
-let leadUndo: { day: string; status: string; version: number; was?: string }[][] = [];
-let leadRedo: { day: string; status: string; version: number; was?: string }[][] = [];
+let leadDays: Record<string, string> = {};
+let leadBaseDays: Record<string, string> = {};
+let leadUndo: Record<string, string>[] = [];
+let leadRedo: Record<string, string>[] = [];
+let leadSetupPick = 1;
+let leadSeats: Record<string, LeadSeat> = {};
+let leadShownPick = "";
+let leadAskDays: string[] | null = null;
 
-function rememberLead(id: string) {
-  try { localStorage.setItem("atv_lead", id); } catch { /* private mode */ }
-}
-function recalledLead() {
-  try { return localStorage.getItem("atv_lead") || ""; } catch { return ""; }
+function leadOpen(): boolean {
+  const row = edDraft && edKind === "fleet" ? (edDraft as Tail) : null;
+  return !!row && isLeadPage(row);
 }
 
 async function loadLeadPage(id: string) {
-  const r = await apiFetch("/api/lead?id=" + encodeURIComponent(id) + "&day=" + encodeURIComponent(phoneDay()), { cache: "no-store" });
+  const r = await apiFetch("/api/lead?id=" + encodeURIComponent(id) + "&day=" + encodeURIComponent(phoneDay()), { cache: "no-store", headers: editorHeaders() });
+  if (r.status === 401) {
+    lockEditorSession();
+    throw new Error("lead");
+  }
   if (!r.ok) throw new Error("lead");
-  leadPageData = await r.json();
-  leadPick = id;
-  rememberLead(id);
+  const page = (await r.json()) as LeadPageData;
+  leadPageData = page;
+  const days = (page.profile.days || {}) as Record<string, string>;
+  leadDays = { ...days };
+  leadBaseDays = { ...days };
+  leadUndo = [];
+  leadRedo = [];
+  leadRangeStart = "";
+  leadAskDays = null;
+  const startCrew = page.crew || page.suggested;
+  leadSetupPick = startCrew && startCrew.setup ? startCrew.setup : 1;
+  leadSeats = startCrew && startCrew.seats ? structuredClone(startCrew.seats) : { left: { id } };
+  leadShownPick = (page.crew && page.crew.shown) || "";
+  leadMonth = phoneDay().slice(0, 7);
 }
 
-function renderLeads() {
-  const box = $("leadsUI");
-  const leads = F.filter((row) => isLeadPage(row)).sort((a, b) => compareIds(a.id, b.id));
-  if (!leadPick || !leads.some((row) => row.id === leadPick)) leadPick = recalledLead() || (leads[0] && leads[0].id) || "";
-  if (leadPick && (!leadPageData || leadPageData.id !== leadPick)) {
-    box.innerHTML = `<div class="card">Loading ${esc(leadPick)}…</div>`;
-    void loadLeadPage(leadPick).then(() => renderLeads()).catch(() => { box.innerHTML = `<div class="card">The Lead page could not be loaded.</div>`; });
-    return;
+function leadChangedDays() {
+  const keys = new Set([...Object.keys(leadDays), ...Object.keys(leadBaseDays)]);
+  const rev = ((leadPageData && leadPageData.profile.dayRev) || {}) as Record<string, number>;
+  const out = [];
+  for (const day of keys) {
+    if ((leadDays[day] || "") !== (leadBaseDays[day] || "")) out.push({ day, status: leadDays[day] || "", version: Number(rev[day] || 0) });
   }
-  const row = F.find((item) => item.id === leadPick);
-  const profile = (leadPageData && leadPageData.profile) || {};
+  return out;
+}
+
+function leadKind(): "qualified" | "trainee" | "asmTrainee" {
+  const row = (leadPageData && leadPageData.row) || (edDraft as Tail | null);
+  const q = (row && row.q) || {};
+  if (q.lead && q.training && row && row.trainFor === "asm") return "asmTrainee";
+  if (q.training && !q.lead) return "trainee";
+  if (leadPageData && leadPageData.crew && traineeHere()) return "trainee";
+  return "qualified";
+}
+
+function traineeHere() {
   const crew = leadPageData && leadPageData.crew;
-  const setup = crew && crew.setup ? SETUPS.find((item) => item.id === crew.setup) : null;
-  const unlocked = editorUnlocked();
-  const org = String(profile.org || defaultOrg(leadPick));
-  const shown = row ? leadShown(row) : leadPick;
-  box.innerHTML = `<div class="card leadpage">
-    <div class="leadstick"><p style="font-size:22px;font-weight:700;margin:0">${esc(shown)}</p>
-    <p class="ednote">Today: ${esc(row && row.ms ? ((STATUS[row.ms] && STATUS[row.ms].words) || row.ms) : "not set")} · ${esc(row && row.r ? row.r : "no aircraft")}${crew && crew.setup && crew.setup !== 1 ? " · Training flight" : ""}</p>
-    ${unlocked ? `<button type="button" id="leadSave">Save</button>` : `<button type="button" id="leadUnlock">Unlock to make changes</button>`}
-    <div id="leadErr" class="ederr"></div></div>
-    <div class="leadboxn"><span class="leadnum">1</span><div><b>My number</b><select id="leadWho">${leads.map((item) => `<option value="${esc(item.id)}"${item.id === leadPick ? " selected" : ""}>${esc(item.id)}</option>`).join("")}</select><div>${esc(shown)}</div></div></div>
-    <div class="leadboxn"><span class="leadnum">2</span><div><b>Name</b><div class="twoin"><input id="leadFirst" maxlength="1" aria-label="First" value="${esc(String(profile.first || ""))}" ${unlocked ? "" : "disabled"}><input id="leadLast" maxlength="1" aria-label="Last" value="${esc(String(profile.last || ""))}" ${unlocked ? "" : "disabled"}></div><p class="ednote">Initials only until logins are ready.</p></div></div>
+  const id = edKey || "";
+  if (!crew || !crew.setup || !crew.seats) return false;
+  const spec = SETUPS.find((item) => item.id === crew.setup);
+  return !!spec && spec.seats.some((seat) => seat.trainee && crew.seats && crew.seats[seat.key] && crew.seats[seat.key].id === id);
+}
+
+function leadChoices(): { setup: number; words: string }[] {
+  const kind = leadKind();
+  if (kind === "trainee") return [{ setup: 1, words: "No trainer with me today" }, { setup: 2, words: "I'm watching" }, { setup: 3, words: "I'm flying" }];
+  if (kind === "asmTrainee") return [{ setup: 1, words: "Just me" }, { setup: 7, words: "ASM, I'm the pilot trainee" }];
+  return SETUPS.map((item) => ({ setup: item.id, words: item.id + ". " + item.name }));
+}
+
+function defaultSeats(setup: number, id: string) {
+  const spec = SETUPS.find((item) => item.id === setup);
+  const seats: Record<string, LeadSeat> = {};
+  if (!spec) return seats;
+  const kind = leadKind();
+  for (const seat of spec.seats) {
+    if (seat.kind === "aits") seats[seat.key] = { initials: "", kind: "aits" };
+    else seats[seat.key] = { id: "", kind: "pilot" };
+  }
+  if (kind === "trainee" && setup === 2) seats.right = { id, kind: "pilot" };
+  else if (kind === "trainee" && setup === 3) seats.left = { id, kind: "pilot" };
+  else if (kind === "asmTrainee" && setup === 7) seats.left = { id, kind: "pilot" };
+  else if (spec.seats[0]) seats[spec.seats[0].key] = { id, kind: "pilot" };
+  if (setup === 3 && spec.seats[1]) seats.right = seats.right && seats.right.id ? seats.right : { id: kind === "trainee" ? "" : id, kind: "pilot" };
+  if (setup === 7) seats.extra = kind === "asmTrainee" ? { id: "", kind: "pilot" } : { id, kind: "pilot" };
+  return seats;
+}
+
+function leadEditorHTML(): string {
+  const t = edDraft as Tail;
+  if (!leadPageData || leadPageData.id !== t.id) {
+    if (leadLoading !== t.id) {
+      leadLoading = t.id;
+      void loadLeadPage(t.id).then(() => { leadLoading = ""; renderEditor(); }).catch(() => { leadLoading = ""; });
+    }
+    return `<form class="edform" id="edRecord"><div class="edstick"><h2>${esc(t.id)}</h2><div id="edErr" class="ederr"></div>${saveButtons("fleet")}</div><p class="ednote">Loading the Lead page…</p></form>`;
+  }
+  const profile = leadPageData.profile;
+  const row = F.find((item) => item.id === t.id) || t;
+  const shown = leadShown(row);
+  const org = String(profile.org || defaultOrg(t.id));
+  const locMode = profile.locMode === "set" ? "set" : "auto";
+  const locText = String(profile.locText || "");
+  const seen = lastSeenFor(row);
+  const track = seen ? lastSeenLabel(seen, seen.code ? (B.find((base) => base.c === seen.code) || {}).n : null) : "Tracking has no place yet.";
+  const gaccMode = profile.gaccMode === "set" ? "set" : "auto";
+  const autoGacc = autoGaccName(locMode === "set" ? locText : (seen && seen.code) || "");
+  const spec = SETUPS.find((item) => item.id === leadSetupPick);
+  const kind = leadKind();
+  const trainerChooses = (leadSetupPick === 3 || leadSetupPick === 7) && (kind === "trainee" || kind === "asmTrainee");
+  const qualified = spec ? qualifiedId(leadSetupPick, leadSeats) : t.id;
+  const canChoose = (leadSetupPick === 3 || leadSetupPick === 7) && qualified === t.id;
+  const pilots = leadPageData.fleet;
+  const aits = leadPageData.aits || [];
+  const seatHTML = spec ? spec.seats.map((seat) => {
+    const who = leadSeats[seat.key] || {};
+    const options = seat.kind === "pilot"
+      ? `<option value="">Pick</option>${pilots.map((item) => `<option value="${esc(item.id)}"${who.id === item.id ? " selected" : ""}>${esc(item.leadShow || item.id)}</option>`).join("")}<option value="other"${who.other ? " selected" : ""}>Other</option>`
+      : `<option value="">Pick</option>${aits.map((item) => `<option value="${esc(item)}"${who.initials === item && !who.other ? " selected" : ""}>${esc(item)}</option>`).join("")}<option value="other"${who.other ? " selected" : ""}>Other</option>`;
+    return `<div class="leadseat"><label>${esc(seat.seat)} · ${esc(seat.role)}<select data-seat="${seat.key}" data-kind="${seat.kind}">${options}</select></label><input data-seat-other="${seat.key}" maxlength="3" placeholder="Initials" value="${esc(who.other ? who.initials || "" : "")}" ${who.other ? "" : "hidden"}></div>`;
+  }).join("") : "";
+  const warn = seatWarning(leadSetupPick, leadSeats, Object.fromEntries(pilots.map((item) => [item.id, item])));
+  const quals = QUAL_KEYS.filter((key) => row.q && row.q[key as keyof typeof row.q]).map((key) => QUAL_WORDS[key]).join(", ") || "None entered";
+  const train = row.trainFor === "asm" ? "ASM" : row.trainFor === "lead" ? "Leadplane" : "Not set";
+  const withPilot = row.withPilot || (leadPageData.row && leadPageData.row.withPilot) || "";
+  const other = withPilot ? (F.find((item) => item.id === withPilot) || null) : null;
+  const statusWords = row.ms ? ((DAY_STATUS[row.ms] && DAY_STATUS[row.ms].words) || (STATUS[row.ms] && STATUS[row.ms].words) || row.ms) : "not set";
+  const bases = [...B].sort((a, b) => a.n.localeCompare(b.n));
+  const tails = [...new Set(F.filter((item) => item.k === "lead" && item.r).map((item) => item.r))].sort();
+  return `<form class="edform leadpage" id="edRecord">
+    <div class="edstick">
+      <p id="leadBig" style="font-size:22px;font-weight:700;margin:0">${esc(shown)}</p>
+      <p class="ednote" id="leadSum">Today: ${esc(statusWords)} · ${esc(row.r || "no aircraft")} · ${esc(locMode === "set" ? locText : track)}${leadSetupPick !== 1 ? " · Training flight" : ""}</p>
+      <div id="edErr" class="ederr"></div>
+      ${saveButtons("fleet")}
+    </div>
+    ${withPilot ? `<p class="ednote">${esc(other ? leadShown(other) : withPilot)} says you're flying together today. <button type="button" id="leadNotWith">Not with them</button></p>` : ""}
+    ${leadPageData.oldCrew ? `<p class="ednote">Old crew: ${esc([leadPageData.oldCrew.pic, leadPageData.oldCrew.aits, leadPageData.oldCrew.instructor, leadPageData.oldCrew.aitsTrainee].filter(Boolean).join(", "))}. Pick a setup. Nobody was dropped.</p>` : ""}
+    <div class="leadboxn"><span class="leadnum">1</span><div><b>My number</b><div>${esc(hyphenSpoken(t.id, row))}</div><p class="ednote">Pick a different Lead from the list.</p></div></div>
+    <div class="leadboxn"><span class="leadnum">2</span><div><b>Name</b><div class="twoin"><input id="leadFirst" maxlength="1" aria-label="First" value="${esc(String(profile.first || ""))}"><input id="leadLast" maxlength="1" aria-label="Last" value="${esc(String(profile.last || ""))}"></div><p class="ednote">Initials only until logins are ready.</p></div></div>
     <div class="leadboxn"><span class="leadnum">3</span><div><b>Phone</b><input disabled placeholder="Comes with logins"></div></div>
     <div class="leadboxn"><span class="leadnum">4</span><div><b>Email</b><input disabled placeholder="Comes with logins"></div></div>
-    <div class="leadboxn"><span class="leadnum">5</span><div><b>Organization or company</b><select id="leadOrg" ${unlocked ? "" : "disabled"}>${Object.entries(ORGS).map(([key, item]) => `<option value="${key}"${org === key ? " selected" : ""}>${esc(item.words)}</option>`).join("")}</select>
-      <div id="leadCo" ${org === "contract" ? "" : "hidden"}><input id="leadCompany" maxlength="60" aria-label="Company name" value="${esc(String(profile.company || ""))}" ${unlocked ? "" : "disabled"}><label>Flying for<select id="leadFly">${["fs", "blm", "cal", "ak"].map((key) => `<option value="${key}"${profile.flyingFor === key ? " selected" : ""}>${esc(ORGS[key].words)}</option>`).join("")}</select></label></div></div></div>
-    <div class="leadboxn"><span class="leadnum">6</span><div><b>Aircraft</b><select id="leadAir" ${unlocked ? "" : "disabled"}><option value="auto">Automatic${row && row.r ? ": " + esc(row.r) : ""}</option>${F.filter((item) => item.k === "lead" && item.r).map((item) => `<option value="${esc(item.r)}">${esc(item.r)}</option>`).join("")}<option value="none">No aircraft</option><option value="other">Other</option></select><input id="leadAirOther" placeholder="Type the N-number" hidden></div></div>
-    <div class="leadboxn"><span class="leadnum">7</span><div><b>Location</b><select id="leadLoc" ${unlocked ? "" : "disabled"}><option value="auto">Automatic</option>${B.slice(0, 40).map((base) => `<option value="${esc(base.c)}">${esc(base.n)} (${esc(base.c)})</option>`).join("")}<option value="other">Other</option></select><input id="leadLocOther" maxlength="40" hidden><p class="ednote">A hand-set location is a note only. Tracking still shows separately.</p></div></div>
-    <div class="leadboxn"><span class="leadnum">8</span><div><b>Assigned GACC</b><select id="leadGacc" ${unlocked ? "" : "disabled"}><option value="">Automatic</option>${GACCS.map((g) => `<option value="${esc(g.code)}">${esc(g.name)}</option>`).join("")}<option value="other">Other</option></select></div></div>
-    <div class="leadboxn"><span class="leadnum">9</span><div><b>Who's on board</b>${row && row.withPilot ? `<p>Lead ${esc(row.withPilot)} says you're flying together today. <button type="button" id="leadNotWith">Not with them</button></p>` : ""}
-      <select id="leadSetup" ${unlocked ? "" : "disabled"}>${SETUPS.map((item) => `<option value="${item.id}"${crew && crew.setup === item.id ? " selected" : ""}>${item.id}. ${esc(item.name)}</option>`).join("")}</select>
-      <div id="leadSeats">${setup ? setup.seats.map((seat) => `<label>${esc(seat.seat)} · ${esc(seat.role)}<select data-seat="${seat.key}" ${unlocked ? "" : "disabled"}><option value="">Pick</option>${seat.kind === "pilot" ? leads.map((item) => `<option value="${esc(item.id)}"${crew && crew.seats && crew.seats[seat.key] && crew.seats[seat.key].id === item.id ? " selected" : ""}>${esc(item.id)}</option>`).join("") : ""}<option value="other">Other</option></select></label>`).join("") : `<p class="ednote">Pick a setup.</p>`}</div></div></div>
-    <div class="leadboxn"><span class="leadnum">10</span><div><b>Number shown on the aircraft</b><div>${esc(shown)}</div><p class="ednote">${crew && (crew.setup === 3 || crew.setup === 7) ? "The qualified pilot chooses this." : "Filled in from who is on board."}</p></div></div>
-    <div class="leadboxn"><span class="leadnum">11</span><div><b>Quals</b><div>${QUAL_KEYS.filter((key) => row && row.q && row.q[key as keyof typeof row.q]).map((key) => `<span class="ednote">${esc(QUAL_WORDS[key])}</span>`).join(" · ") || "None entered"}</div><p class="ednote">Entered in the Editor${leadPageData && leadPageData.qualsChanged ? " · " + esc(leadPageData.qualsChanged) : ""}</p></div></div>
+    <div class="leadboxn"><span class="leadnum">5</span><div><b>Organization or company</b><select id="leadOrg">${Object.entries(ORGS).map(([key, item]) => `<option value="${key}"${org === key ? " selected" : ""}>${esc(item.words)}</option>`).join("")}</select>
+      <div id="leadCo" ${org === "contract" ? "" : "hidden"}><input id="leadCompany" maxlength="60" aria-label="Company name" value="${esc(String(profile.company || ""))}"><label>Flying for<select id="leadFly">${["fs", "blm", "cal", "ak"].map((key) => `<option value="${key}"${(profile.flyingFor || "fs") === key ? " selected" : ""}>${esc(ORGS[key].words)}</option>`).join("")}</select></label></div></div></div>
+    <div class="leadboxn"><span class="leadnum">6</span><div><b>Aircraft</b><select id="leadAir"><option value="auto">Automatic${row.r ? ": " + esc(row.r) : ""}</option>${tails.map((tail) => `<option value="${esc(tail)}">${esc(tail)}</option>`).join("")}<option value="none">No aircraft</option><option value="other">Other</option></select><input id="leadAirOther" placeholder="Type the N-number" hidden><p class="ednote" id="leadAirHelp">The last aircraft picked stays until you change it.</p></div></div>
+    <div class="leadboxn"><span class="leadnum">7</span><div><b>Location</b><select id="leadLoc"><option value="auto"${locMode === "auto" ? " selected" : ""}>Automatic</option>${bases.map((base) => `<option value="${esc(base.c)}"${locMode === "set" && locText === base.c ? " selected" : ""}>${esc(base.n)} (${esc(base.c)})</option>`).join("")}<option value="other"${locMode === "set" && locText && !bases.some((base) => base.c === locText) ? " selected" : ""}>Other</option></select><input id="leadLocOther" maxlength="40" value="${esc(locMode === "set" && locText && !bases.some((base) => base.c === locText) ? locText : "")}" ${locMode === "set" && locText && !bases.some((base) => base.c === locText) ? "" : "hidden"}><p class="ednote">A hand-set location is a note only. Tracking says ${esc(track)}.</p></div></div>
+    <div class="leadboxn"><span class="leadnum">8</span><div><b>Assigned GACC</b><select id="leadGacc"><option value=""${gaccMode === "auto" ? " selected" : ""}>Automatic: ${esc(autoGacc)}</option>${GACCS.map((g) => `<option value="${esc(g.code)}"${gaccMode === "set" && profile.gacc === g.code ? " selected" : ""}>${esc(g.name)}</option>`).join("")}<option value="other"${gaccMode === "set" && profile.gacc === "other" ? " selected" : ""}>Other</option></select></div></div>
+    <div class="leadboxn"><span class="leadnum">9</span><div><b>Who's on board</b>
+      <select id="leadSetup">${leadChoices().map((item) => `<option value="${item.setup}"${leadSetupPick === item.setup ? " selected" : ""}>${esc(item.words)}</option>`).join("")}</select>
+      <div id="leadSeats">${seatHTML}</div>
+      <p class="ednote">${esc(warn)}</p>
+      <p class="ednote">An AITS picked from initials already in the app counts as qualified. An AITS typed through Other is not counted until someone else has saved them.</p>
+      ${leadPageData.crew && leadPageData.crew.enteredDay ? `<p class="ednote">Crew entered ${esc(leadPageData.crew.enteredDay)}.</p>` : ""}</div></div>
+    <div class="leadboxn"><span class="leadnum">10</span><div><b>Number shown on the aircraft</b><div id="leadWho">${canChoose ? pilotChoiceHTML(t.id) : `<span>${esc(shown)}</span>`}</div><p class="ednote">${trainerChooses ? "Your trainer chooses this." : canChoose ? "You are the qualified pilot, so you choose." : "Filled in from who is on board."}</p></div></div>
+    <div class="leadboxn"><span class="leadnum">11</span><div><b>Quals</b><div>${esc(quals)}</div><p class="ednote">Training for: ${esc(train)}.${leadPageData.qualsChanged ? " Quals last changed " + esc(leadPageData.qualsChanged) + "." : ""} Change quals in Aircraft details.</p></div></div>
     <div class="leadboxn"><span class="leadnum">12</span><div><b>My days</b>
-      <div class="twoin" id="leadStatuses">${Object.entries(DAY_STATUS).map(([key, item]) => `<button type="button" class="leadst" data-dayst="${key}" style="background:${item.color};color:#fff;min-height:44px">${esc(item.words)}</button>`).join("")}<button type="button" class="leadst" data-dayst="" style="min-height:44px;border:1px dashed var(--ink)">Erase days</button></div>
-      <p id="leadTip"><b>${esc(DAY_STATUS[leadStatusPick] ? DAY_STATUS[leadStatusPick].words : "Erase days")}: tap the first day.</b></p>
+      <div class="twoin" id="leadStatuses">${Object.entries(DAY_STATUS).map(([key, item]) => `<button type="button" class="leadst" data-dayst="${key}" aria-pressed="${leadStatusPick === key ? "true" : "false"}" style="background:${item.color};color:#fff">${esc(item.words)}</button>`).join("")}<button type="button" class="leadst" data-dayst="" aria-pressed="${leadStatusPick === "" ? "true" : "false"}" style="border:1px dashed var(--ink)">Erase days</button></div>
+      <p id="leadTip" class="leadtip"></p>
+      <div id="leadAsk" class="twoin" hidden><button type="button" id="leadYes">Yes, do it</button><button type="button" id="leadNo">Cancel</button></div>
       <div class="twoin"><button type="button" id="leadUndo">Undo</button><button type="button" id="leadRedo">Redo</button></div>
-      <div style="display:flex;gap:4px;align-items:center"><button type="button" id="leadYearBack" aria-label="Back a year">«</button><button type="button" id="leadMonthBack" aria-label="Back a month">‹</button><span style="flex:1;text-align:center">${esc(leadMonth)}</span><button type="button" id="leadMonthNext" aria-label="Next month">›</button><button type="button" id="leadYearNext" aria-label="Next year">»</button></div>
+      <div style="display:flex;gap:4px;align-items:center"><button type="button" id="leadYearBack" aria-label="Back a year">«</button><button type="button" id="leadMonthBack" aria-label="Back a month">‹</button><span id="leadMonth" style="flex:1;text-align:center">${esc(leadMonth)}</span><button type="button" id="leadMonthNext" aria-label="Next month">›</button><button type="button" id="leadYearNext" aria-label="Next year">»</button></div>
       <div class="leadcal" id="leadCal"></div>
-      <button type="button" id="leadToday" style="width:100%;min-height:44px">Go to today</button>
-      <p class="ednote" id="leadDayMsg"></p></div></div>
-  </div>`;
-  paintLeadCal();
-  bindLeadPage();
+      <button type="button" id="leadToday" style="width:100%">Go to today</button>
+      <p class="ednote" id="leadDayMsg">${leadChangedDays().length ? "Not saved yet" : ""}</p></div></div>
+    <details class="leaddetails"><summary>Aircraft details</summary>
+      <div class="edgrid">
+        ${input("id", "Lead number", t.id)}
+        ${input("t", "Make and model", t.t)}
+        <label class="wide">Silhouette<br><span class="silrow"><select data-f="sil">${silOptions(t.sil)}</select><span id="edSilPrev"></span></span></label>
+        ${input("o", "Owner", t.o)}
+        <label>Home base<br>${note("A base code or plain text. Never used as a position.")}<input data-f="hb" maxlength="80" value="${esc(t.hb || "")}"></label>
+        <label>Source<br>${note("Where the data came from.")}<input data-f="src" maxlength="80" value="${esc(t.src || "")}"></label>
+        <label>Kind<br><select data-f="k">${KIND_ORDER.map((k) => `<option value="${k}"${t.k === k ? " selected" : ""}>${esc(KIND_LABEL[k as Tail["k"]])}</option>`).join("")}</select></label>
+        ${QUAL_KEYS.map((key) => `<label class="edcheck"><input type="checkbox" data-f="q_${key}"${t.q && t.q[key as keyof typeof t.q] ? " checked" : ""}> ${esc(QUAL_CODES[key])} · ${esc(QUAL_WORDS[key])}</label>`).join("")}
+        <label>Training for<br><select data-trainfor><option value="">Not set</option><option value="lead"${t.trainFor === "lead" ? " selected" : ""}>Leadplane</option><option value="asm"${t.trainFor === "asm" ? " selected" : ""}>ASM</option></select></label>
+        <label class="edcheck"><input type="checkbox" data-f="leadMatch"${t.leadMatch === false ? "" : " checked"}> Use in Lead/ASM matching</label>
+        ${input("h", "ADS-B hex", t.h, note("Matches the live feed. Blank means no position."))}
+        <label>Cruise speed (kts TAS)<br><span id="edSpdNote" class="ednote"></span><input data-f="spd" value="${t.spd != null ? esc(String(t.spd)) : ""}"></label>
+        <label>Delay before takeoff (min)<br><input data-f="delay" inputmode="decimal" placeholder="10 (standard)" value="${t.delay != null ? esc(String(t.delay)) : ""}"></label>
+      </div>
+    </details>
+    <input type="hidden" data-f="r" value="${esc(t.r)}">
+    <input type="hidden" data-f="g" value="${esc(String(t.g || 0))}">
+  </form>`;
+}
+
+function hyphenSpoken(id: string, row: Tail) {
+  const num = id.replace(/^[A-Z]-/i, "");
+  const spoken = num.length >= 2 ? num[0] + "-" + num.slice(1) : num;
+  return "Lead " + spoken + (row.leadTrainee ? "T" : "");
+}
+
+function autoGaccName(code: string) {
+  const base = B.find((item) => item.c === code);
+  const gacc = base ? GACCS.find((item) => item.code === base.g) : null;
+  return gacc ? gacc.name : "Not known";
+}
+
+function pilotChoiceHTML(id: string) {
+  const spec = SETUPS.find((item) => item.id === leadSetupPick);
+  if (!spec) return "";
+  return spec.seats.filter((seat) => seat.kind === "pilot").map((seat) => {
+    const who = leadSeats[seat.key] && leadSeats[seat.key].id;
+    if (!who) return "";
+    const pick = leadShownPick || id;
+    return `<label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="radio" name="leadShow" value="${esc(who)}"${pick === who ? " checked" : ""}> ${esc(who)}</label>`;
+  }).join("");
+}
+
+function paintLeadTip() {
+  const tip = document.getElementById("leadTip");
+  if (!tip) return;
+  const item = leadStatusPick ? DAY_STATUS[leadStatusPick] : null;
+  tip.textContent = leadRangeStart ? ((item ? item.words : "Erase days") + " from " + leadRangeStart + ". Now tap the last day, or tap it again for just one day.") : ((item ? item.words : "Erase days") + ": tap the first day.");
+  tip.style.background = item ? item.color : "transparent";
+  tip.style.color = item ? "#fff" : "var(--ink)";
+  document.querySelectorAll<HTMLButtonElement>("[data-dayst]").forEach((btn) => btn.setAttribute("aria-pressed", (btn.dataset.dayst || "") === leadStatusPick ? "true" : "false"));
 }
 
 function paintLeadCal() {
   const cal = document.getElementById("leadCal");
-  if (!cal || !leadPageData) return;
-  const days = (leadPageData.profile.days || {}) as Record<string, string>;
+  if (!cal) return;
   const [year, month] = leadMonth.split("-").map(Number);
   const first = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
   const count = new Date(Date.UTC(year, month, 0)).getUTCDate();
@@ -2945,25 +3112,124 @@ function paintLeadCal() {
   const today = phoneDay();
   for (let dayNum = 1; dayNum <= count; dayNum++) {
     const iso = leadMonth + "-" + String(dayNum).padStart(2, "0");
-    const status = days[iso] || "";
+    const status = leadDays[iso] || "";
     const item = DAY_STATUS[status];
-    html += `<button type="button" data-leadday="${iso}" style="min-height:44px;background:${item ? item.color : "#fff"};color:${item ? "#fff" : "var(--ink)"};border:1px solid var(--line)">${dayNum}<small>${iso === today ? "Today" : item ? item.code : ""}</small></button>`;
+    html += `<button type="button" data-leadday="${iso}" style="min-height:44px;background:${item ? item.color : "#fff"};color:${item ? "#fff" : "var(--ink)"};border:1px ${item ? "solid " + item.color : "dashed var(--line)"}">${dayNum}<small>${iso === today ? "Today" : item ? item.code : ""}</small></button>`;
   }
   cal.innerHTML = html;
+  const label = document.getElementById("leadMonth");
+  if (label) label.textContent = leadMonth;
+  const undo = document.getElementById("leadUndo");
+  const redo = document.getElementById("leadRedo");
+  if (undo) undo.textContent = "Undo" + (leadUndo.length ? " (" + leadUndo.length + ")" : "");
+  if (redo) redo.textContent = "Redo" + (leadRedo.length ? " (" + leadRedo.length + ")" : "");
+  cal.querySelectorAll<HTMLButtonElement>("[data-leadday]").forEach((btn) => {
+    btn.onclick = () => tapLeadDay(btn.dataset.leadday || "");
+  });
+  paintLeadTip();
+}
+
+function pushLeadDays() {
+  leadUndo.push({ ...leadDays });
+  if (leadUndo.length > 50) leadUndo.shift();
+  leadRedo = [];
+  editorDirty = true;
+  const msg = document.getElementById("leadDayMsg");
+  if (msg) msg.textContent = leadChangedDays().length ? "Not saved yet" : "";
+  paintLeadCal();
+}
+
+function tapLeadDay(day: string) {
+  if (leadAskDays) return;
+  if (!leadRangeStart) {
+    leadRangeStart = day;
+    paintLeadTip();
+    return;
+  }
+  const days = eachDay(leadRangeStart, day);
+  leadRangeStart = "";
+  if (days.length > 31) {
+    leadAskDays = days;
+    const ask = document.getElementById("leadAsk");
+    const tip = document.getElementById("leadTip");
+    if (ask) ask.hidden = false;
+    if (tip) tip.textContent = "That changes " + days.length + " days. Are you sure?";
+    return;
+  }
+  applyLeadDays(days);
+}
+
+function applyLeadDays(days: string[]) {
+  leadAskDays = null;
+  const ask = document.getElementById("leadAsk");
+  if (ask) ask.hidden = true;
+  leadUndo.push({ ...leadDays });
+  if (leadUndo.length > 50) leadUndo.shift();
+  leadRedo = [];
+  for (const day of days) {
+    if (leadStatusPick) leadDays[day] = leadStatusPick;
+    else delete leadDays[day];
+  }
+  editorDirty = true;
+  const msg = document.getElementById("leadDayMsg");
+  if (msg) msg.textContent = leadChangedDays().length ? "Not saved yet" : "";
+  paintLeadCal();
+}
+
+function stepLeadDays(redo: boolean) {
+  const from = redo ? leadRedo : leadUndo;
+  const to = redo ? leadUndo : leadRedo;
+  const last = from.pop();
+  if (!last) return;
+  to.push({ ...leadDays });
+  leadDays = { ...last };
+  editorDirty = true;
+  paintLeadCal();
+  const msg = document.getElementById("leadDayMsg");
+  if (msg) msg.textContent = leadChangedDays().length ? "Not saved yet" : "";
+}
+
+function readLeadSeats() {
+  document.querySelectorAll<HTMLSelectElement>("[data-seat]").forEach((sel) => {
+    const key = sel.dataset.seat || "";
+    const kind = sel.dataset.kind || "pilot";
+    const other = document.querySelector<HTMLInputElement>(`[data-seat-other="${key}"]`);
+    if (sel.value === "other") leadSeats[key] = { other: true, initials: (other && other.value) || "", kind };
+    else if (kind === "aits") leadSeats[key] = { initials: sel.value, known: !!sel.value, kind: "aits" };
+    else leadSeats[key] = { id: sel.value, kind: "pilot" };
+    if (other) other.hidden = sel.value !== "other";
+  });
 }
 
 function bindLeadPage() {
-  const who = document.getElementById("leadWho") as HTMLSelectElement | null;
-  if (who) who.onchange = () => { leadDirty = false; leadPageData = null; leadPick = who.value; renderLeads(); };
-  const unlock = document.getElementById("leadUnlock");
-  if (unlock) unlock.onclick = () => showEditorGate();
-  const save = document.getElementById("leadSave");
-  if (save) save.onclick = () => void saveLeadPage();
-  document.querySelectorAll("[data-dayst]").forEach((btn) => {
-    (btn as HTMLButtonElement).onclick = () => { leadStatusPick = (btn as HTMLElement).dataset.dayst || ""; leadRangeStart = ""; };
+  if (!document.getElementById("leadSetup")) return;
+  paintLeadCal();
+  const org = document.getElementById("leadOrg") as HTMLSelectElement | null;
+  const co = document.getElementById("leadCo");
+  if (org && co) org.onchange = () => { co.hidden = org.value !== "contract"; editorDirty = true; };
+  const setup = document.getElementById("leadSetup") as HTMLSelectElement | null;
+  if (setup) setup.onchange = () => {
+    rememberLeadTyping();
+    leadSetupPick = Number(setup.value) || 1;
+    leadSeats = defaultSeats(leadSetupPick, edKey || "");
+    leadShownPick = "";
+    editorDirty = true;
+    renderEditor();
+  };
+  document.querySelectorAll<HTMLSelectElement>("[data-seat]").forEach((sel) => {
+    sel.onchange = () => { readLeadSeats(); editorDirty = true; };
   });
-  document.querySelectorAll("[data-leadday]").forEach((btn) => {
-    (btn as HTMLButtonElement).onclick = () => void tapLeadDay((btn as HTMLElement).dataset.leadday || "");
+  const loc = document.getElementById("leadLoc") as HTMLSelectElement | null;
+  const locOther = document.getElementById("leadLocOther") as HTMLInputElement | null;
+  if (loc && locOther) loc.onchange = () => { locOther.hidden = loc.value !== "other"; editorDirty = true; };
+  const air = document.getElementById("leadAir") as HTMLSelectElement | null;
+  const airOther = document.getElementById("leadAirOther") as HTMLInputElement | null;
+  if (air && airOther) air.onchange = () => { airOther.hidden = air.value !== "other"; editorDirty = true; };
+  document.querySelectorAll<HTMLInputElement>("input[name=leadShow]").forEach((radio) => {
+    radio.onchange = () => { leadShownPick = radio.value; editorDirty = true; };
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-dayst]").forEach((btn) => {
+    btn.onclick = () => { leadStatusPick = btn.dataset.dayst || ""; leadRangeStart = ""; paintLeadTip(); };
   });
   const shift = (months: number) => {
     const [y, m] = leadMonth.split("-").map(Number);
@@ -2983,88 +3249,58 @@ function bindLeadPage() {
   if (todayBtn) todayBtn.onclick = () => { leadMonth = phoneDay().slice(0, 7); paintLeadCal(); };
   const undo = document.getElementById("leadUndo");
   const redo = document.getElementById("leadRedo");
-  if (undo) undo.onclick = () => void undoLeadDays(false);
-  if (redo) redo.onclick = () => void undoLeadDays(true);
+  if (undo) undo.onclick = () => stepLeadDays(false);
+  if (redo) redo.onclick = () => stepLeadDays(true);
+  const yes = document.getElementById("leadYes");
+  const no = document.getElementById("leadNo");
+  if (yes) yes.onclick = () => { if (leadAskDays) applyLeadDays(leadAskDays); };
+  if (no) no.onclick = () => { leadAskDays = null; const ask = document.getElementById("leadAsk"); if (ask) ask.hidden = true; paintLeadTip(); };
   const notWith = document.getElementById("leadNotWith");
-  if (notWith) notWith.onclick = () => void saveLeadPage(true);
+  if (notWith) notWith.onclick = () => void endLeadCrew();
 }
 
-async function saveLeadPage(notWithThem = false) {
-  if (!leadPageData) return;
-  const seats: Record<string, { id?: string; initials?: string }> = {};
-  document.querySelectorAll<HTMLSelectElement>("[data-seat]").forEach((sel) => { seats[sel.dataset.seat || ""] = { id: sel.value === "other" ? "" : sel.value }; });
-  const body = {
-    key: leadPick,
-    version: leadPageData.version,
-    name: editorName() || "Z",
+async function endLeadCrew() {
+  if (!leadPageData || !edKey) return;
+  const result = await postRoster("/api/roster/lead", { key: edKey, version: leadPageData.version, name: editorName() || "Z", day: phoneDay(), notWithThem: true });
+  if (result.status !== 200) {
+    showEdErr(String(result.body.error || "Not saved."));
+    return;
+  }
+  leadPageData = null;
+  await loadSharedRoster();
+  await loadLeadPage(edKey);
+  renderEditor();
+}
+
+function leadSaveBody(name: string, moveTail = false, confirmJoin = false) {
+  readLeadSeats();
+  const loc = (document.getElementById("leadLoc") as HTMLSelectElement).value;
+  const locOther = (document.getElementById("leadLocOther") as HTMLInputElement).value;
+  const gacc = (document.getElementById("leadGacc") as HTMLSelectElement).value;
+  const air = (document.getElementById("leadAir") as HTMLSelectElement).value;
+  const row = edDraft as Tail;
+  const seen = lastSeenFor(row);
+  return {
+    key: edKey,
+    version: leadPageData ? leadPageData.version : 0,
+    name,
     day: phoneDay(),
     first: (document.getElementById("leadFirst") as HTMLInputElement).value,
     last: (document.getElementById("leadLast") as HTMLInputElement).value,
     org: (document.getElementById("leadOrg") as HTMLSelectElement).value,
     company: (document.getElementById("leadCompany") as HTMLInputElement | null)?.value || "",
     flyingFor: (document.getElementById("leadFly") as HTMLSelectElement | null)?.value || "fs",
-    aircraft: (document.getElementById("leadAir") as HTMLSelectElement).value,
+    aircraft: air,
     otherTail: (document.getElementById("leadAirOther") as HTMLInputElement).value,
-    locMode: (document.getElementById("leadLoc") as HTMLSelectElement).value === "auto" ? "auto" : "set",
-    locText: (document.getElementById("leadLoc") as HTMLSelectElement).value,
-    gaccMode: (document.getElementById("leadGacc") as HTMLSelectElement).value ? "set" : "auto",
-    gacc: (document.getElementById("leadGacc") as HTMLSelectElement).value,
-    crew: { setup: Number((document.getElementById("leadSetup") as HTMLSelectElement).value), seats },
-    notWithThem,
+    locMode: loc === "auto" ? "auto" : "set",
+    locText: loc === "other" ? locOther : loc === "auto" ? "" : loc,
+    locSeen: seen ? String(seen.code || seen.place || "") : "",
+    gaccMode: gacc ? "set" : "auto",
+    gacc,
+    crew: { id: leadPageData && leadPageData.crew && leadPageData.crew.id, setup: leadSetupPick, seats: leadSeats, shown: leadShownPick, confirmJoin },
+    days: leadChangedDays(),
+    moveTail,
   };
-  const result = await postRoster("/api/roster/lead", body);
-  if (result.status === 409 && result.body.moveTail) {
-    if (!window.confirm(String(result.body.error || "Move this tail?"))) return;
-    const again = await postRoster("/api/roster/lead", { ...body, moveTail: true });
-    if (again.status !== 200) { const err = document.getElementById("leadErr"); if (err) err.textContent = String(again.body.error || "Not saved."); return; }
-  } else if (result.status !== 200) {
-    const err = document.getElementById("leadErr");
-    if (err) err.textContent = String(result.body.error || "Not saved.");
-    return;
-  }
-  leadDirty = false;
-  leadPageData = null;
-  await loadSharedRoster();
-  renderLeads();
-}
-
-async function tapLeadDay(day: string) {
-  if (!editorUnlocked()) return;
-  if (!leadRangeStart) { leadRangeStart = day; return; }
-  const days = eachDay(leadRangeStart, day);
-  leadRangeStart = "";
-  if (days.length > 31 && !window.confirm("That changes " + days.length + " days. Are you sure?")) return;
-  const before = (leadPageData && leadPageData.profile.days || {}) as Record<string, string>;
-  await saveLeadDays(days.map((item) => ({ day: item, status: leadStatusPick, version: Number(((leadPageData && leadPageData.profile.dayRev) as Record<string, number> || {})[item] || 0), was: before[item] || "" })));
-}
-
-async function saveLeadDays(days: { day: string; status: string; version: number; was?: string }[]) {
-  const msg = document.getElementById("leadDayMsg");
-  const result = await postRoster("/api/roster/lead-days", { key: leadPick, name: editorName() || "Z", day: phoneDay(), days });
-  if (result.status !== 200) {
-    if (msg) msg.textContent = "Not saved. Try again.";
-    return;
-  }
-  if (msg) msg.textContent = "Saved";
-  leadUndo.push(days);
-  if (leadUndo.length > 50) leadUndo.shift();
-  leadRedo = [];
-  leadPageData = null;
-  await loadLeadPage(leadPick);
-  paintLeadCal();
-}
-
-async function undoLeadDays(redo: boolean) {
-  const stack = redo ? leadRedo : leadUndo;
-  const other = redo ? leadUndo : leadRedo;
-  const last = stack.pop();
-  if (!last || !leadPageData) return;
-  const days = (leadPageData.profile.days || {}) as Record<string, string>;
-  const rev = (leadPageData.profile.dayRev || {}) as Record<string, number>;
-  const put = last.map((item) => ({ day: item.day, status: redo ? item.status : (item.was || ""), version: Number(rev[item.day] || 0), was: item.status }));
-  other.push(last);
-  await saveLeadDays(put);
-  void days;
 }
 
 function renderTac() {
@@ -3249,6 +3485,10 @@ async function loadSharedRoster(quiet = false) {
             openVersion = liveVersion;
             if (edKind === "fleet") loadDaysOffEditor(found as Tail);
           }
+        }
+        if (leadOpen()) {
+          leadPageData = null;
+          void loadLeadPage(edKey).then(() => renderEditor());
         }
       }
       render();
@@ -3837,6 +4077,7 @@ function renderEditor(keepForm = false) {
     $("edForm").innerHTML = edFormHTML();
     paintSilPreview();
     rememberShape();
+    bindLeadPage();
   } else if (edKind === "fleet" && edDraft) {
     const line = document.getElementById("edUpdated");
     if (line) line.outerHTML = updatedLine(edDraft as Tail) || `<div id="edUpdated"></div>`;
@@ -3906,6 +4147,7 @@ function edFormHTML(): string {
   if (!edDraft) return `<div class="edform edempty">Pick a row, or add one.</div>`;
   if (edKind === "fleet") {
     const t = edDraft as Tail;
+    if (isLeadPage(t) && !edNew) return leadEditorHTML();
     const tailKind = t.k === "lead" || t.k === "aa";
     return `<form class="edform" id="edRecord">
       <div class="edstick">
@@ -3921,8 +4163,8 @@ function edFormHTML(): string {
       </div></div>
       <div id="edCrew" class="edsec"${POSITIONS[t.k] || t.k === "vlat" ? "" : " hidden"}>
         <h3>Crew</h3>
-        ${t.k === "lead" ? `<div class="ednote">Crew is edited on the Leads page. <button type="button" class="edbtn" data-openlead="${esc(t.id)}">Open ${esc(t.id)}</button></div>` : `<div class="ednote">Initials only. Leave a box empty if you do not know.</div>
-        ${crewBoxesHTML(t.k, t.onboard || {})}`}
+        <div class="ednote">Initials only. Leave a box empty if you do not know.</div>
+        ${crewBoxesHTML(t.k, t.onboard || {})}
         <label>Starts on<br><input data-crew-starts type="date" value="${esc(phoneDay())}"></label>
         ${nextCrewHTML(t)}
         <div class="sharebar"><button type="button" id="edCrewClear">Clear all</button></div>
@@ -4181,6 +4423,82 @@ function saveVersion(kind: "fleet" | "base", key: string | null, adding: boolean
   return recordVersion(kind, key);
 }
 
+function rememberLeadTyping() {
+  if (!leadPageData || !document.getElementById("leadFirst")) return;
+  const profile = leadPageData.profile;
+  profile.first = (document.getElementById("leadFirst") as HTMLInputElement).value;
+  profile.last = (document.getElementById("leadLast") as HTMLInputElement).value;
+  profile.org = (document.getElementById("leadOrg") as HTMLSelectElement).value;
+  profile.company = (document.getElementById("leadCompany") as HTMLInputElement | null)?.value || "";
+  profile.flyingFor = (document.getElementById("leadFly") as HTMLSelectElement | null)?.value || "fs";
+  const loc = (document.getElementById("leadLoc") as HTMLSelectElement).value;
+  profile.locMode = loc === "auto" ? "auto" : "set";
+  profile.locText = loc === "other" ? (document.getElementById("leadLocOther") as HTMLInputElement).value : loc === "auto" ? "" : loc;
+  const gacc = (document.getElementById("leadGacc") as HTMLSelectElement).value;
+  profile.gaccMode = gacc ? "set" : "auto";
+  profile.gacc = gacc;
+  readLeadSeats();
+}
+
+async function saveLeadEditor(name: string, forcedVersion?: number, moveTail = false, confirmJoin = false) {
+  if (!leadPageData || !edKey) {
+    showEdErr("Not saved. The Lead page is still loading.");
+    return;
+  }
+  const read = readTail();
+  if ("error" in read) {
+    showEdErr(read.error);
+    return;
+  }
+  const draft = edDraft as Tail;
+  read.tail.mp = draft.mp;
+  read.tail.do = draft.do;
+  read.tail.wk = draft.wk;
+  read.tail.wkAdd = draft.wkAdd;
+  read.tail.wkSkip = draft.wkSkip;
+  read.tail.staff7 = draft.staff7;
+  read.tail.sc = draft.sc;
+  const body = { ...leadSaveBody(name, moveTail, confirmJoin), record: read.tail, q: read.tail.q, trainFor: read.tail.trainFor || "", version: forcedVersion ?? leadPageData.version };
+  saveBusy = true;
+  setSaveButtons(true);
+  let result = await postRoster("/api/roster/lead", body);
+  if (result.status === 409 && result.body.moveTail) {
+    if (!window.confirm(String(result.body.error || "Move this tail?"))) {
+      saveBusy = false;
+      setSaveButtons(false);
+      return;
+    }
+    result = await postRoster("/api/roster/lead", { ...body, moveTail: true });
+  }
+  if (result.status === 409 && result.body.joinCrew) {
+    if (!window.confirm(String(result.body.error || "That pilot is already in a crew. End the old crew?"))) {
+      saveBusy = false;
+      setSaveButtons(false);
+      return;
+    }
+    result = await postRoster("/api/roster/lead", { ...body, crew: { ...(body.crew as object), confirmJoin: true }, moveTail: true });
+  }
+  saveBusy = false;
+  setSaveButtons(false);
+  if (result.status === 409) {
+    showEdErr("Someone else changed this Lead first. What you typed is still here.");
+    return;
+  }
+  if (result.status !== 200 || result.body.ok !== true) {
+    showEdErr("Not saved. " + String(result.body.error || "The server did not save it."));
+    return;
+  }
+  editorDirty = false;
+  await loadSharedRoster();
+  leadPageData = null;
+  await loadLeadPage(edKey);
+  const saved = F.find((row) => row.id === edKey);
+  if (saved) edDraft = structuredClone(saved);
+  edToast("Saved for everyone.");
+  renderEditor();
+  void paintRosterLog(true);
+}
+
 async function saveEditor(forcedVersion?: number) {
   if (saveBusy) return;
   if (!rosterReady || !rosterSavingOn) {
@@ -4193,7 +4511,11 @@ async function saveEditor(forcedVersion?: number) {
     return;
   }
   localStorage.setItem(EDITOR_NAME_KEY, name);
-  if (edKind === "fleet") {
+    if (leadOpen()) {
+      await saveLeadEditor(name, forcedVersion);
+      return;
+    }
+    if (edKind === "fleet") {
     applyKnownTail();
     const read = readTail();
     if ("error" in read) {
@@ -4492,7 +4814,6 @@ function render() {
   if (mode === "finder") renderFinder();
   else if (mode === "fleet") renderFleet();
   else if (mode === "tac") renderTac();
-  else if (mode === "leads") renderLeads();
   else renderEditor(mode === "editor" && editorDirty && !!document.getElementById("edRecord"));
   writeURL();
 }
@@ -5593,14 +5914,12 @@ function setModeUI() {
   $("mFinder").classList.toggle("on", mode === "finder");
   $("mFleet").classList.toggle("on", mode === "fleet");
   $("mTac").classList.toggle("on", mode === "tac");
-  $("mLeads").classList.toggle("on", mode === "leads");
   $("mEdit").classList.toggle("on", mode === "editor");
   $("finderUI").style.display = mode === "finder" ? "" : "none";
   $("fleetUI").style.display = mode === "fleet" ? "" : "none";
   $("tacUI").style.display = mode === "tac" ? "" : "none";
-  $("leadsUI").style.display = mode === "leads" ? "" : "none";
   $("editorUI").style.display = mode === "editor" ? "" : "none";
-  $("mapCard").style.display = ops && mode !== "leads" ? "" : "none";
+  $("mapCard").style.display = ops ? "" : "none";
   $("deckPanel").style.display = ops ? "" : "none";
   $("histPanel").style.display = ops ? "" : "none";
   $("stat").style.display = ops ? "" : "none";
@@ -5976,13 +6295,6 @@ function bind() {
     render();
     startFleetPoll();
   };
-  $("mLeads").onclick = () => {
-    mode = "leads";
-    boardMode = mode;
-    setModeUI();
-    if (map) map.closePopup();
-    render();
-  };
   window.addEventListener("pageshow", (event) => {
     if (event.persisted) location.reload();
   });
@@ -6044,11 +6356,7 @@ function bind() {
       /* the unlock still lasts for this view */
     }
     ($("edPass") as HTMLInputElement).value = "";
-    if (mode === "leads") {
-      $("editorGate").hidden = true;
-      $("mEdit").setAttribute("aria-expanded", "false");
-      renderLeads();
-    } else if (mode === "editor" && document.getElementById("edRecord")) {
+    if (mode === "editor" && document.getElementById("edRecord")) {
       $("editorGate").hidden = true;
       $("mEdit").setAttribute("aria-expanded", "false");
       loadSuggestions();
@@ -6063,6 +6371,8 @@ function bind() {
     $("edPassErr").textContent = "";
   };
   $("edBack").onclick = () => {
+    if (editorDirty && !window.confirm("You have unsaved changes. Leave without saving?")) return;
+    editorDirty = false;
     mode = boardMode;
     setModeUI();
     if (map) map.closePopup();
@@ -6361,8 +6671,10 @@ function bind() {
     }
     const row = t.closest("[data-edkey]") as HTMLElement | null;
     if (row) {
+      if (editorDirty && edKey && row.dataset.edkey !== edKey && !window.confirm("You have unsaved changes. Leave without saving?")) return;
       edNew = false;
       edKey = row.dataset.edkey || null;
+      leadPageData = null;
       editorDirty = false;
       rosterConflict = "";
       if (edKind === "fleet") {
@@ -6446,15 +6758,6 @@ function bind() {
       void paintRosterLog();
     }
     if (t.closest("#edSave")) void saveEditor();
-    const openLead = t.closest("[data-openlead]") as HTMLElement | null;
-    if (openLead) {
-      leadPick = openLead.dataset.openlead || "";
-      leadPageData = null;
-      mode = "leads";
-      setModeUI();
-      render();
-      return;
-    }
     if (t.closest("#keepTheirs")) {
       pendingConflict = null;
       rosterConflict = "";

@@ -75,6 +75,23 @@ export function leadShown(fl) {
   return String(fl.id || "");
 }
 
+export function aloneRole(fl) {
+  const q = (fl && fl.q) || {};
+  const trainFor = (fl && fl.trainFor) || "";
+  if (q.training && !trainFor) return { role: "", why: "In training with Training for not set is not counted." };
+  if (!q.lead && (q.training || trainFor)) return { role: "", why: "A trainee with no trainer on board is never counted." };
+  if (q.lead) return { role: "leadplane", why: "" };
+  return { role: "", why: "The pilot does not have the Leadplane qual." };
+}
+
+export function shownCall(crew, shown, profiles, countedRole) {
+  const id = shown || "";
+  const profile = (profiles && profiles[id]) || { org: defaultOrg(id) };
+  const trainee = crew ? traineeSeat(crew.setup, crew.seats, id) : false;
+  const role = countedRole === "asm" || (crew && crew.setup >= 4) ? "asm" : "leadplane";
+  return leadShown({ id, k: "lead", leadRole: role, leadTrainee: trainee, leadOrg: profile });
+}
+
 function qualsOf(id, roster) {
   const row = roster && roster[id];
   return (row && row.q) || {};
@@ -112,9 +129,8 @@ export function countLead(crew, roster) {
   if (setup === 1) {
     const pilot = person("left");
     if (!known(pilot)) return { role: "", why: "The pilot is not a known Lead number." };
-    if (q(pilot).training && !q(pilot).lead) return { role: "", why: "A trainee with no trainer on board is never counted." };
-    if (q(pilot).lead) return { role: "leadplane", why: "" };
-    return { role: "", why: "The pilot does not have the Leadplane qual." };
+    const row = roster && roster[pilot.id];
+    return aloneRole(row || { q: q(pilot) });
   }
   if (setup === 2 || setup === 3) {
     const evaluator = setup === 2 ? person("left") : person("right");
@@ -129,11 +145,12 @@ export function countLead(crew, roster) {
     const aits = setup === 5 ? person("extra") : person("right");
     if (!known(atp) || !isAtp(q(atp))) return { role: "", why: "ASM needs a qualified ATP." };
     if (!aits || aits.kind === "aits" && !String(aits.initials || "").trim() && !aits.other) return { role: "", why: "ASM needs a qualified AITS." };
-    if (setup === 5 && (!known(aits) || !isEvaluator(q(aits)))) return { role: "", why: "The AITS evaluator seat needs a mission evaluator." };
+    if (setup === 5 && (!aits || !aits.initials)) return { role: "", why: "The AITS evaluator seat is empty." };
     if (setup !== 5 && !(aits && (aits.initials || aits.id))) return { role: "", why: "ASM needs a qualified AITS." };
     if (setup === 4 || setup === 7) {
-      if (aits.other || !aits.initials) return { role: "", why: "A typed AITS with no quals on file is not counted." };
+      if (aits.other || !aits.known) return { role: "", why: "An AITS typed through Other is not counted until someone else has saved them." };
     }
+    if (setup === 5 && (aits.other || !aits.known)) return { role: "", why: "An AITS typed through Other is not counted until someone else has saved them." };
     return { role: "asm", why: "" };
   }
   if (setup === 6) {
@@ -209,9 +226,20 @@ export function convertOldCrew(onboard, id) {
   const aits = String(onboard.aits || "").trim();
   const instructor = String(onboard.instructor || "").trim();
   const trainee = String(onboard.aitsTrainee || "").trim();
-  if (pic && !aits && !instructor && !trainee) return { setup: 1, seats: { left: { id, initials: pic } }, certain: true };
-  if (pic && aits && !instructor && !trainee) return { setup: 4, seats: { left: { id, initials: pic }, right: { initials: aits, kind: "aits" } }, certain: true };
-  return { certain: false, onboard };
+  if (!aits && !instructor && !trainee) return { setup: 1, seats: { left: { id, initials: pic } }, certain: true };
+  if (aits && !instructor && !trainee) return { setup: 4, seats: { left: { id, initials: pic }, right: { initials: aits, kind: "aits", known: true } }, certain: true };
+  return { certain: false, onboard: { pic, aits, instructor, aitsTrainee: trainee } };
+}
+
+export function seatKeys(setup) {
+  const spec = SETUPS.find((row) => row.id === setup);
+  return spec ? spec.seats.map((seat) => seat.key) : [];
+}
+
+export function pilotIds(setup, seats) {
+  const spec = SETUPS.find((row) => row.id === setup);
+  if (!spec || !seats) return [];
+  return spec.seats.filter((seat) => seat.kind === "pilot").map((seat) => seats[seat.key] && seats[seat.key].id).filter(Boolean);
 }
 
 export function localDay(when, tz) {

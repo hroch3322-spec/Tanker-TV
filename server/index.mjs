@@ -1327,9 +1327,20 @@ async function handleApi(req, res) {
     return true;
   }
   if (path === "/api/lead" && req.method === "GET") {
+    if (!sessionApproved(req)) {
+      json(res, 401, { ok: false, error: "Editor locked, sign in again" });
+      return true;
+    }
     const id = url.searchParams.get("id") || "";
     const day = url.searchParams.get("day") || "";
-    const page = rosterStore.leadPage(id, { day });
+    let place = "";
+    try {
+      const seen = lastSeenNow().find((row) => row.id === id);
+      place = seen && (seen.code || seen.place) ? String(seen.code || seen.place) : "";
+    } catch {
+      place = "";
+    }
+    const page = rosterStore.leadPage(id, { day, place });
     if (!page) {
       json(res, 404, { ok: false, error: "That Lead is not on this page." });
       return true;

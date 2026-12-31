@@ -15,3 +15,8 @@ export function isAsmSetup(setup: number): boolean;
 export function qualifiedId(setup: number, seats: object): string;
 export function orgCall(profile: object, id: string): string;
 export function hyphenNumber(id: string): string;
+export function aloneRole(fl: object): { role: string; why: string };
+export function shownCall(crew: object, shown: string, profiles: object, countedRole: string): string;
+export function seatKeys(setup: number): string[];
+export function pilotIds(setup: number, seats: object): string[];
+export function addIso(iso: string, days: number): string;
