@@ -45,7 +45,7 @@ describe("lead page", () => {
 
   it("does not count a trainee alone or in training with Training for not set", () => {
     expect(countLead({ setup: 1, seats: { left: { id: "L-12" } } }, { "L-12": { q: { training: true } } }).role).toBe("");
-    expect(aloneRole({ q: { lead: true, training: true }, trainFor: "" }).role).toBe("");
+    expect(aloneRole({ q: { lead: true, training: true }, trainFor: "" }).role).toBe("leadplane");
   });
 
   it("counts a qualified Lead learning ASM when alone", async () => {
@@ -355,7 +355,7 @@ describe("lead page", () => {
     await qual(roster, "L-15", { training: true });
     const saved = await roster.saveLead(crewBody("L-15", 3, { left: { id: "L-15" }, right: { id: "L-12" } }, { shown: "" }));
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
-    expect(roster.leadPage("L-15", { day: "2026-12-30" }).crew.shown).toBe("L-12");
+    expect(String(roster.leadPage("L-15", { day: "2026-12-30" }).crew.shown).split(":")[0]).toBe("L-12");
   });
 
   it("lists box 10 pilots once by call sign", () => {

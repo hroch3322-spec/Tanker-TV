@@ -26,7 +26,15 @@ body{background:var(--paper);color:var(--ink);font:15px/1.45 -apple-system,'Sego
 body[data-mode="editor"] .modeseg{display:none}
 body[data-mode="editor"] h1 .logo{height:52px;margin:0}
 body[data-mode="editor"] .sub{display:none}
-body[data-mode="editor"]{padding-top:8px}
+body[data-mode="editor"]{padding-top:8px;max-width:none}
+.edform .edstick{margin:0;border-bottom:1px solid var(--line)}
+.offmark{position:absolute;right:-2px;top:-2px;width:8px;height:8px;border-radius:50%;background:#A32D2D;border:1px solid #fff}
+.acil,.basehouse{position:relative}
+.offtag{display:inline-block;margin:0 6px}
+.offtag summary{color:#8A1F1F;font-weight:700;cursor:pointer}
+.edhouse.on svg,.edspot.on{outline:3px solid #16232E;outline-offset:2px}
+.edspot span{display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:#B0127A;color:#fff;font-weight:700}
+#editorUI .sharebar button,#edAdd,#edMissing,#edImport,#edImportFleet,#edImportCrews,#edBack{min-height:46px;font:500 15px inherit;border:1px solid #b9c1c7;border-radius:8px;background:#fff;color:var(--ink);padding:8px 14px}
 @media(max-width:640px){.topbar{flex-wrap:wrap}}
 h1{margin:0}
 h1 .logo{display:block;height:128px;width:auto;margin:0 0 6px}
@@ -41,8 +49,6 @@ h1 .logo{display:block;height:128px;width:auto;margin:0 0 6px}
 .leaddetails{border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
 .leaddetails summary{font-weight:700;cursor:pointer;display:flex;align-items:center}
 .twoin{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-.edform.leadpage{max-width:640px}
-#edForm:has(.leadpage){max-width:680px}
 .leadpage .leadboxn{border-top:1px solid var(--line);padding:14px 0;scroll-margin-top:150px}
 .leadpage .leadboxn b{display:block;font-size:15px;font-weight:600;margin:3px 0 6px}
 .leadpage .ednote{font-size:13px;font-weight:400;line-height:1.4;margin:6px 0 0}
@@ -382,26 +388,16 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
 .editem.on{background:#FDF0EB}
 .editem b{font-size:13px}
 .editem small{display:block;color:var(--muted);font-size:11px;font-weight:600}
-.edform{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px}
-.edsec{margin:0 0 14px}
-.edsec h3{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 8px}
-.edgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px}
-.edgrid label,.edcheck{font-size:12px;font-weight:700}
-.edgrid label{display:flex;flex-direction:column;gap:3px}
-.edgrid label.wide{grid-column:1 / -1}
-.edgrid input,.edgrid select,.edgrid textarea{font:14px var(--mono);padding:7px 8px;border:1.5px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);width:100%}
+.edform{background:#fff;border:1px solid var(--line);border-radius:10px}
 .nlook,.silrow{display:flex;gap:6px;align-items:center}
 .nlook input,.silrow select{flex:1;min-width:0}
 .nlook button{flex:0 0 auto;padding:7px 10px}
 #edSilPrev{flex:0 0 44px;width:44px;height:44px}
 #edSilPrev svg{display:block}
 .ednote{font-weight:600;color:var(--muted);font-size:11px}
-.edchecks{display:flex;flex-wrap:wrap;gap:8px 14px}
 [hidden]{display:none !important}
-.edcheck{display:flex;gap:6px;align-items:center}
 .mprow{display:flex;gap:6px;align-items:center;margin-bottom:6px}
 .mprow input{flex:1;font:14px var(--mono);padding:7px 8px;border:1.5px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);min-width:0}
-.edbtn,[data-mpadd]{border:1.5px solid var(--line);background:#fff;border-radius:8px;padding:7px 10px;font-weight:800;font-size:12px;color:var(--ink);min-height:44px}
 .ederr{color:#9C1B0F;font-size:13px;font-weight:700;margin:0 0 8px}
 .leadflag{display:inline-block;margin-top:4px;background:#9C1B0F;color:#fff;font-size:11px;font-weight:800;letter-spacing:.01em;padding:4px 6px;border-radius:4px;line-height:1.35}
 .leadnote{font-size:12px;color:var(--muted);margin-top:4px}
@@ -531,3 +527,111 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
 .ete>.leadbox{margin-bottom:8px}
 .seatlim{margin-top:2px}
 .seatstop{color:#B00020;font-weight:700}
+
+/* One look for every Editor form. */
+.edform{--edge:#b9c1c7;padding:0;overflow:clip}
+.edform .edstick{margin:0;padding:16px 20px 14px;display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center}
+.edform .edtitle{flex:1 1 220px;min-width:0}
+.edform .edtitle h2,.edform #leadBig{font-size:24px;line-height:1.2;font-weight:700;margin:0}
+.edform .edstick .ednote,.edform .edstick #edUpdated{margin:2px 0 0}
+.edform .edstick .ederr{flex:1 0 100%;order:3;margin:4px 0 0;min-height:2.6em}
+.edform .edstick .ederr:empty{visibility:hidden}
+.edform .edcols{display:grid;gap:0 36px;padding:0 20px;align-items:start}
+.edform .edcol{min-width:0}
+.edform .edbox{display:grid;grid-template-columns:28px minmax(0,1fr);gap:0 12px;border-top:1px solid var(--line);padding:16px 0}
+.edform .edcol>.edbox:first-child{border-top:0}
+.edform .edbox[hidden]{display:none}
+.edform .edbox.full{display:block}
+.edform .edboxhead{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.edform .edboxhead h3{margin:0}
+.edform .ednum{width:26px;height:26px;border-radius:50%;background:var(--ink);color:#fff;font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
+.edform .edbox h3{font-size:15px;font-weight:600;letter-spacing:0;text-transform:none;color:var(--ink);line-height:1.3;margin:3px 0 8px}
+.edform .edsub{font-size:14px;font-weight:600;margin:14px 0 6px}
+.edform .ednote{font-size:13px;font-weight:400;line-height:1.4;color:var(--muted);margin:6px 0 0}
+.edform label{font-size:14px;font-weight:500;line-height:1.35}
+.edform label br{display:none}
+.edform input:not([type=radio]):not([type=checkbox]),.edform select,.edform textarea{display:block;width:100%;min-height:46px;margin-top:6px;box-sizing:border-box;font-family:inherit;font-size:16px;font-weight:400;line-height:1.3;padding:8px 12px;border:1px solid var(--edge);border-radius:8px;background-color:#fff;color:var(--ink)}
+.edform input:disabled:not([type=radio]):not([type=checkbox]){background-color:#f0f2f3;color:var(--muted)}
+.edform :is(input,select,textarea,button,summary):focus-visible{outline:3px solid var(--blue);outline-offset:1px}
+.edform button{min-height:46px;font-family:inherit;font-size:15px;font-weight:500;letter-spacing:0;line-height:1.25;border:1px solid var(--edge);border-radius:8px;background-color:#fff;color:var(--ink);padding:8px 14px;cursor:pointer}
+.edform button.edsave{min-width:150px;min-height:48px;background-color:var(--ink);border-color:var(--ink);color:#fff;font-size:16px;font-weight:700}
+.edform button.linkish{border:0;padding:8px 0;color:var(--blue);background:none}
+.edform .edgrid,.edform .crewgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:14px 12px;align-items:end}
+.edform .edgrid label{display:block}
+.edform .edgrid label.wide{grid-column:1/-1}
+.edform .edchecks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:8px}
+.edform #leadWho{display:grid;gap:8px}
+.edform #edCrewClear{margin-top:12px}
+.edform #edSpdNote{display:block;min-height:2.8em;margin-bottom:8px}
+.edform .edslot{visibility:hidden;min-height:1.4em}
+.edform .edslot.on{visibility:visible}
+.edform #edJaFar{min-height:1.4em}
+.edform #edOffLeft{min-height:1.4em}
+.edform #edErrBottom{min-height:1.4em}
+.edform #leadWarn{min-height:2.8em}
+.edform #edMaffs,.edform #edNia,.edform #edLock{margin-top:8px}
+.edform .edcheck + .edcheck{margin-top:8px}
+.edform .edcheck{display:grid;grid-template-columns:22px minmax(0,1fr);gap:0 10px;align-items:center;min-height:46px;padding:8px 12px;border:1px solid var(--edge);border-radius:8px;background:#fff;cursor:pointer;font-size:14px;font-weight:500}
+.edform .edcheck input{width:20px;height:20px;margin:0;accent-color:var(--ink)}
+.edform .edcheck .ednote{grid-column:2;margin:2px 0 0}
+.edform .edcheck:has(input:checked){background:#eef1f3;border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.edform .mprow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:end;margin-bottom:8px}
+.edform .mprow button{grid-column:1/-1;justify-self:start}
+.edform .weekdays{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin:6px 0 8px}
+.edform .weekdays button{padding:0;font-size:14px}
+.edform .staff7{width:100%}
+.edform :is(.weekday,.staff7,.calday)[aria-pressed="true"]{background-color:var(--ink);border-color:var(--ink);color:#fff}
+.edform .silrow,.edform .nlook{display:flex;gap:8px;align-items:center}
+.edform .silrow select,.edform .nlook input{flex:1;min-width:0}
+.edform .nlook button{margin-top:6px;white-space:nowrap}
+.edform details>summary{min-height:46px;display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600;cursor:pointer}
+.edform .edend{display:flex;flex-wrap:wrap;gap:10px;align-items:center;border-top:1px solid var(--line);padding:16px 20px 20px}
+.edform .edend .edsave{flex:1 1 220px}
+.edform .edend .edquiet{color:var(--muted)}
+.edform.leadpage{max-width:none}
+#edForm:has(.leadpage){max-width:none}
+@media(min-width:1100px){.edform .edcols{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.edform .edcol+.edcol{border-left:1px solid var(--line);padding-left:36px}}
+@media(max-width:520px){.edform .edstick,.edform .edcols,.edform .edend{padding-left:14px;padding-right:14px}.edform .edbox{gap:0 10px}}
+.edform .edgrid{align-items:start}
+.edform .edgrid label:not(.edcheck){display:flex;flex-direction:column}
+.edform .edgrid label:not(.edcheck) .ednote{order:2;margin-top:5px}
+.edform .edgrid label.edcheck{display:grid;margin-top:25px}
+.edform .edgrid label.edcheck.wide{margin-top:0}
+.edform .edbox>*+label,.edform .crewgrid{margin-top:12px}
+.edform .edbox>label{display:block;max-width:320px}
+.edform details>summary{list-style:none}
+.edform details>summary::before{content:"›";font-size:20px;transition:transform .15s}
+.edform details[open]>summary::before{transform:rotate(90deg)}
+@media(max-width:520px){.edform .edgrid label.edcheck{margin-top:0}.edform .mprow button{grid-column:1/-1}.edform .edtitle{flex-basis:150px}.edform .edstick .edsave{min-width:110px}.edform .edbox>label{max-width:none}}
+@media(prefers-reduced-motion:reduce){.edform details>summary::before{transition:none}}
+.edform .qtable{border:1px solid var(--edge);border-radius:8px;overflow:hidden;margin-bottom:10px}
+.edform .qrow{display:grid;grid-template-columns:minmax(0,1fr) 64px 64px;align-items:center;gap:6px;padding:4px 6px 4px 12px;font-size:14px;font-weight:500}
+.edform .qrow+.qrow{border-top:1px solid var(--line)}
+.edform .qhead{background:#f0f2f3;color:var(--muted);font-size:12px;text-align:center}
+.edform .qhead span:first-child{text-align:left}
+.edform .qrow button{padding:0;font-weight:700}
+.edform .qrow button[aria-pressed="true"]{background-color:var(--ink);border-color:var(--ink);color:#fff}
+.edform .latlon{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.edform .edmap{height:360px;border:1px solid var(--edge);border-radius:8px;margin:14px 0 8px;position:relative;z-index:0}
+.edform .edmapbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.edform .edmapbar .ednote{flex:1 1 200px;margin:0}
+.edform .mprow:has([data-jala]){grid-template-columns:30px minmax(0,1fr) minmax(0,1fr)}
+.edform .mprow:has([data-jala]) button{grid-column:2/-1}
+.edform .janum{width:26px;height:26px;border-radius:50%;background:#B0127A;color:#fff;font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:center;margin-bottom:10px}
+@media(max-width:520px){.edform .edmap{height:320px}.edform .mprow:has([data-jala]){grid-template-columns:30px minmax(0,1fr) minmax(0,1fr)}.edform .mprow:has([data-jala]) button{grid-column:2/-1}}
+.edform #edJa .mprow input{flex:none;width:100%;margin-top:0}
+.edform #edJa .mprow{align-items:center}
+.edform .janum{margin-bottom:0}
+.edform .edoff{padding:14px 20px;border-bottom:1px solid var(--line)}
+.edform .edoff .edcheck{max-width:340px;font-size:15px;font-weight:600}
+.edform .edoff .edcheck:has(input:checked){background:#FBEAEA;border-color:#A32D2D;box-shadow:inset 0 0 0 1px #A32D2D;color:#8A1F1F}
+.edform .edoff .edcheck input{accent-color:#A32D2D}
+.edform .edoff textarea{min-height:96px;resize:vertical;line-height:1.45}
+.edform .edoff .edwhy{margin-top:12px}
+.offcard{border:1px solid #A32D2D;border-left-width:6px;border-radius:8px;background:#FBEAEA;color:#4A1212;padding:10px 12px;margin:8px 0;font-size:14px;line-height:1.45;overflow-wrap:anywhere;white-space:pre-line}
+.offcard b{display:block;color:#8A1F1F;font-size:15px}
+.offcard small{display:block;margin-top:4px;font-size:12.5px}
+@media(max-width:520px){.edform .edoff{padding-left:14px;padding-right:14px}.edform .edoff .edcheck{max-width:none}}
+#editorUI .ednote,#editorUI .hint,#edQ,#edName,#editorUI .sharebar button{font-family:inherit}
+#edQ,#edName{min-height:46px;font-size:16px;border:1px solid #b9c1c7;border-radius:8px}
+#editorUI .sharebar button,#rosterLog button{min-height:46px;font:500 15px inherit;border:1px solid #b9c1c7;border-radius:8px;background:#fff;color:var(--ink);padding:8px 14px}

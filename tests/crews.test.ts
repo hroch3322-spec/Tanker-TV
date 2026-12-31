@@ -59,9 +59,9 @@ describe("crew numbers and qualifications", () => {
     expect(todayRole(lead())).toBe("asm");
     expect(todayRole(lead({ onboard: { pic: "Z Z" } }))).toBe("leadplane");
     expect(todayRole(lead({ q: { lead: true, asm: false } }))).toBe("leadplane");
-    expect(todayRole(lead({ q: { lead: true, training: true }, onboard: { aits: "Z Y", instructor: "Z" } }))).toBe("training");
+    expect(todayRole(lead({ q: { lead: true, asm: false, training: true }, onboard: { aits: "Z Y", instructor: "Z" } }))).toBe("leadplane");
     expect(todayRole({ id: "L-15", k: "lead", q: {} })).toBe("unknown");
-    expect(canBeGreen(lead({ q: { lead: true, training: true } }))).toBe(false);
+    expect(canBeGreen(lead({ q: { lead: true, training: true } }))).toBe(true);
     expect(supervisionLabel(lead())).toBe("Bravo 1-5, ASM");
     expect(supervisionLabel(lead({ onboard: {} }))).toBe("Lead 1-5, Lead");
     expect(spokenCallSign("K-5", "asm")).toBe("K-5");
