@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import fleet from "../src/data/fleet.json" with { type: "json" };
 import bases from "../src/data/bases.json" with { type: "json" };
 import { createRosterStore } from "./roster-store.mjs";
-import { aloneRole, countLead, defaultOrg, eachDay, leadShown, shownCall } from "../src/lib/leadPage.mjs";
+import { aloneRole, countLead, dayWords, defaultOrg, defaultSeats, eachDay, leadShown, monthTitle, seatLabel, shownCall, trainingFlight } from "../src/lib/leadPage.mjs";
 import { startTestServer } from "./test-server.mjs";
 
 const ROOT = new URL("..", import.meta.url).pathname;
@@ -234,6 +234,198 @@ describe("lead page", () => {
   it("walks a range backward across New Year and February 29", () => {
     expect(eachDay("2027-01-02", "2026-12-31")).toEqual(["2026-12-31", "2027-01-01", "2027-01-02"]);
     expect(eachDay("2028-02-28", "2028-03-01")).toContain("2028-02-29");
+  });
+
+  it("does not copy one pilot's quals onto the other pilot", async () => {
+    const { roster } = store();
+    await qual(roster, "L-12", { lead: true, maffs: true, asm: true, evaluator: true });
+    await qual(roster, "L-15", { training: true });
+    const page = roster.snapshot().fleet.find((row) => row.id === "L-12");
+    const saved = await roster.saveLead({
+      ...crewBody("L-12", 3, { left: { id: "L-15" }, right: { id: "L-12" } }, { shown: "L-15" }),
+      record: page,
+      q: page.q,
+      trainFor: page.trainFor || "",
+      aircraft: "auto",
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    const trainee = roster.snapshot({ day: "2026-12-30" }).fleet.find((row) => row.id === "L-15");
+    expect(trainee.q.lead).not.toBe(true);
+    expect(trainee.q.evaluator).not.toBe(true);
+    expect(trainee.q.training).toBe(true);
+    const ended = await roster.saveLead({ key: "L-15", version: roster.leadPage("L-15").version, name: "Z", day: "2026-12-30", notWithThem: true });
+    expect(ended.status).toBe(200);
+    const alone = roster.snapshot({ day: "2026-12-30" }).fleet.find((row) => row.id === "L-15");
+    expect(alone.leadRole).not.toBe("leadplane");
+    expect(alone.q.lead).not.toBe(true);
+  });
+
+  it("does not let a trainee save wipe the trainer's quals", async () => {
+    const { roster } = store();
+    await qual(roster, "L-12", { lead: true, evaluator: true });
+    await qual(roster, "L-15", { training: true });
+    const trainerTail = roster.snapshot().fleet.find((row) => row.id === "L-12").r;
+    expect((await roster.saveLead(crewBody("L-12", 2, { left: { id: "L-12" }, right: { id: "L-15" } }))).status).toBe(200);
+    const trainee = roster.snapshot().fleet.find((row) => row.id === "L-15");
+    const crewId = roster.leadPage("L-15", { day: "2026-12-30" }).crew.id;
+    const saved = await roster.saveLead({
+      ...crewBody("L-15", 2, { left: { id: "L-12" }, right: { id: "L-15" } }, { id: crewId }),
+      version: roster.leadPage("L-15").version,
+      record: trainee,
+      q: trainee.q,
+      trainFor: "lead",
+      aircraft: "auto",
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    const trainer = roster.snapshot({ day: "2026-12-30" }).fleet.find((row) => row.id === "L-12");
+    expect(trainer.q.lead).toBe(true);
+    expect(trainer.q.evaluator).toBe(true);
+    expect(trainer.r).toBe(trainerTail);
+    expect(trainer.leadRole).toBe("leadplane");
+  });
+
+  it("undo puts both pilots' quals and aircraft back", async () => {
+    const { roster } = store();
+    await qual(roster, "L-12", { lead: true, evaluator: true });
+    await qual(roster, "L-15", { training: true });
+    await roster.saveLead(crewBody("L-12", 2, { left: { id: "L-12" }, right: { id: "L-15" } }));
+    const trainee = roster.snapshot().fleet.find((row) => row.id === "L-15");
+    const crewId = roster.leadPage("L-15", { day: "2026-12-30" }).crew.id;
+    await roster.saveLead({
+      ...crewBody("L-15", 2, { left: { id: "L-12" }, right: { id: "L-15" } }, { id: crewId }),
+      version: roster.leadPage("L-15").version,
+      record: trainee,
+      q: trainee.q,
+      aircraft: "auto",
+    });
+    const log = roster.logPage(0, 10).rows.find((row) => row.key === "L-15" && row.kind === "lead");
+    expect((await roster.undo({ id: log.id, name: "Z" })).status).toBe(200);
+    const trainer = roster.snapshot({ day: "2026-12-30" }).fleet.find((row) => row.id === "L-12");
+    expect(trainer.q.lead).toBe(true);
+    expect(trainer.q.evaluator).toBe(true);
+    expect(trainer.leadRole).toBe("leadplane");
+  });
+
+  it("gives each pilot back the aircraft they held before the shared crew", async () => {
+    const { roster } = store();
+    await qual(roster, "L-12", { lead: true, evaluator: true });
+    await qual(roster, "L-15", { training: true });
+    const before = {
+      trainer: roster.snapshot().fleet.find((row) => row.id === "L-12"),
+      trainee: roster.snapshot().fleet.find((row) => row.id === "L-15"),
+    };
+    await roster.saveLead(crewBody("L-12", 3, { left: { id: "L-15" }, right: { id: "L-12" } }, { shown: "L-15" }));
+    const ended = await roster.saveLead({ key: "L-12", version: roster.leadPage("L-12").version, name: "Z", day: "2026-12-30", notWithThem: true });
+    expect(ended.status, JSON.stringify(ended.body)).toBe(200);
+    const after = roster.snapshot({ day: "2026-12-30" }).fleet;
+    expect(after.find((row) => row.id === "L-12").r).toBe(before.trainer.r);
+    expect(after.find((row) => row.id === "L-12").t).toBe(before.trainer.t);
+    expect(after.find((row) => row.id === "L-15").r).toBe(before.trainee.r);
+    expect(after.find((row) => row.id === "L-15").t).toBe(before.trainee.t);
+  });
+
+  it("counts a certain old ASM crew without a save", async () => {
+    const { roster } = store();
+    await qual(roster, "L-12", { lead: true, asm: true });
+    const lead = roster.snapshot().fleet.find((row) => row.id === "L-12");
+    await roster.save({ kind: "fleet", key: "L-12", version: roster.snapshot().versions.fleet["L-12"] || 0, name: "Z", record: lead, q: lead.q, day: "2026-12-30", crew: { positions: { pic: "S P", aits: "A B" }, starts: "2026-12-30" } });
+    const row = roster.snapshot({ day: "2026-12-30" }).fleet.find((item) => item.id === "L-12");
+    expect(row.leadRole).toBe("asm");
+    expect(row.leadShow).toBe("Bravo 1-2");
+  });
+
+  it("does not save a crew when only the name changed", async () => {
+    const { roster } = store();
+    const lead = roster.snapshot().fleet.find((row) => row.id === "L-12");
+    await roster.save({ kind: "fleet", key: "L-15", version: 0, name: "Z", record: roster.snapshot().fleet.find((row) => row.id === "L-15"), day: "2026-12-30", crew: { positions: { pic: "T R", instructor: "S P", aits: "A B" }, starts: "2026-12-30" } });
+    const page = roster.leadPage("L-15", { day: "2026-12-30" });
+    expect(page.oldCrew.instructor).toBe("S P");
+    const saved = await roster.saveLead({ key: "L-15", version: page.version, name: "Z", day: "2026-12-30", first: "T", last: "R", org: "fs" });
+    expect(saved.status).toBe(200);
+    const again = roster.leadPage("L-15", { day: "2026-12-30" });
+    expect(again.crew).toBeNull();
+    expect(again.oldCrew.aits).toBe("A B");
+    expect(roster.snapshot().fleet.find((row) => row.id === "L-15").onboard.instructor).toBe("S P");
+    void lead;
+  });
+
+  it("saves I'm flying when box 10 is blank", async () => {
+    const { roster } = store();
+    await qual(roster, "L-12", { lead: true, evaluator: true });
+    await qual(roster, "L-15", { training: true });
+    const saved = await roster.saveLead(crewBody("L-15", 3, { left: { id: "L-15" }, right: { id: "L-12" } }, { shown: "" }));
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(roster.leadPage("L-15", { day: "2026-12-30" }).crew.shown).toBe("L-12");
+  });
+
+  it("lists box 10 pilots once by call sign", () => {
+    expect(seatLabel(4, "left")).toBe("Left seat: Air Tactical Pilot (ATP)");
+    expect(seatLabel(4, "right")).toBe("Right seat: Air Tactical Supervisor (AITS)");
+  });
+
+  it("puts the qualified pilot in the evaluator seat for setups 3 and 7", () => {
+    const three = defaultSeats(3, "L-12", "qualified");
+    expect(three.right.id).toBe("L-12");
+    expect(three.left.id || "").toBe("");
+    const seven = defaultSeats(7, "L-12", "qualified");
+    expect(seven.extra.id).toBe("L-12");
+    expect(seven.left.id || "").toBe("");
+  });
+
+  it("does not ask to move the aircraft inside one crew", async () => {
+    const { roster } = store();
+    await qual(roster, "L-12", { lead: true, evaluator: true });
+    await qual(roster, "L-15", { training: true });
+    const saved = await roster.saveLead({
+      ...crewBody("L-12", 3, { left: { id: "L-15" }, right: { id: "L-12" } }, { shown: "L-15" }),
+      aircraft: "auto",
+      record: roster.snapshot().fleet.find((row) => row.id === "L-12"),
+      q: { lead: true, evaluator: true },
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.moveTail).not.toBe(true);
+  });
+
+  it("marks a training flight only for training setups", () => {
+    expect(trainingFlight(4)).toBe(false);
+    expect(trainingFlight(1)).toBe(false);
+    expect(trainingFlight(2)).toBe(true);
+    expect(trainingFlight(3)).toBe(true);
+    expect(trainingFlight(5)).toBe(true);
+    expect(trainingFlight(6)).toBe(true);
+    expect(trainingFlight(7)).toBe(true);
+  });
+
+  it("starts a blank name from saved pilot initials", async () => {
+    const { roster } = store();
+    const lead = roster.snapshot().fleet.find((row) => row.id === "L-12");
+    await roster.save({ kind: "fleet", key: "L-12", version: 0, name: "Z", record: lead, day: "2026-12-30", crew: { positions: { pic: "S P" }, starts: "2026-12-30" } });
+    const page = roster.leadPage("L-12", { day: "2026-12-30" });
+    expect(page.profile.first).toBe("S");
+    expect(page.profile.last).toBe("P");
+  });
+
+  it("logs each run of days with its own status", async () => {
+    const { roster } = store();
+    const days = [
+      { day: "2026-12-10", status: "do", version: 0 },
+      { day: "2026-12-11", status: "do", version: 0 },
+      { day: "2026-12-15", status: "do", version: 0 },
+      { day: "2026-12-16", status: "do", version: 0 },
+      { day: "2027-01-04", status: "tvl", version: 0 },
+      { day: "2027-01-05", status: "tvl", version: 0 },
+    ];
+    expect((await roster.saveLeadDays({ key: "L-12", name: "Z", day: "2026-12-30", days })).status).toBe(200);
+    const summary = roster.logPage(0, 5).rows[0].summary;
+    expect(summary).toContain("Day off Dec 10 to Dec 11");
+    expect(summary).toContain("Day off Dec 15 to Dec 16");
+    expect(summary).toContain("Travel Jan 4 to Jan 5");
+    expect(summary).not.toContain("Dec 10 to Jan 5");
+  });
+
+  it("shows dates as December 2026 and Dec 30", () => {
+    expect(monthTitle("2026-12")).toBe("December 2026");
+    expect(dayWords("2026-12-30")).toBe("Dec 30");
   });
 
   it("requires the Editor password to open a Lead page", async () => {

@@ -23,7 +23,7 @@ import {
   waitingCrews,
   phoneDay,
 } from "../src/lib/crews.mjs";
-import { addIso, aloneRole, cleanCompany, cleanLetter, cleanLocText, convertOldCrew, countLead, DAY_STATUS, dayAllowed, defaultOrg, leadShown, pilotIds, seatKeys, SETUPS, shownCall, shownId, traineeSeat } from "../src/lib/leadPage.mjs";
+import { addIso, aloneRole, cleanCompany, cleanLetter, cleanLocText, convertOldCrew, countLead, DAY_STATUS, dayAllowed, dayRuns, defaultOrg, leadShown, pilotIds, qualifiedId, seatKeys, SETUPS, shownCall, shownId, traineeSeat } from "../src/lib/leadPage.mjs";
 import { cleanInitials } from "../src/lib/crews.mjs";
 
 const refuse = (status, error, extra = {}) => ({ error: { status, body: { ok: false, error, ...extra } } });
@@ -122,6 +122,34 @@ export function createRosterStore(opts) {
     return null;
   }
 
+  function certainOldCrew(id, day) {
+    const hist = overlay.onboard && overlay.onboard[id] && overlay.onboard[id].history;
+    const current = crewOnDay(hist, day);
+    const converted = convertOldCrew(current && current.positions, id);
+    if (!converted.certain) return null;
+    return { setup: converted.setup, seats: converted.seats, shown: "", members: [id], enteredDay: current && current.enteredDay, fromOld: true };
+  }
+
+  function assignOnly(nextOverlay, cs, r, h, day) {
+    ensureSplit(nextOverlay);
+    const hex = String(h || "").trim().toLowerCase();
+    const reg = String(r || "").trim().toUpperCase();
+    const open = currentAssign(nextOverlay.assigns, cs);
+    if (!hex && !reg) {
+      if (open) open.to = day;
+      return;
+    }
+    if (!open || String(open.h || "").toLowerCase() !== hex || String(open.r || "").toUpperCase() !== reg) {
+      if (open) open.to = day;
+      nextOverlay.assigns.push({ cs, h: hex, r: reg, from: day, to: null });
+    }
+  }
+
+  function heldTail(fleet, id) {
+    const row = (fleet || []).find((item) => item.id === id);
+    return { r: (row && row.r) || "", h: (row && row.h) || "", t: (row && row.t) || "" };
+  }
+
   function rosterById() {
     const map = {};
     for (const row of bundledFleet) map[row.id] = { id: row.id, q: row.q || {} };
@@ -160,13 +188,15 @@ export function createRosterStore(opts) {
     const leads = {};
     const crews = {};
     const fleet = {};
+    const pilotCrews = {};
     for (const id of ids) {
       leads[id] = overlay.leads && overlay.leads[id] ? clone(overlay.leads[id]) : null;
       fleet[id] = overlay.fleet && overlay.fleet[id] ? clone(overlay.fleet[id]) : null;
+      pilotCrews[id] = overlay.crews && overlay.crews[id] ? clone(overlay.crews[id]) : null;
     }
     for (const id of crewIds) crews[id] = overlay.leadCrews && overlay.leadCrews[id] ? clone(overlay.leadCrews[id]) : null;
     const fleetIds = Object.keys(fleet);
-    return { leads, crews, fleet, assigns: clone(overlay.assigns || []), assignsFor: assignsFor(overlay.assigns, fleetIds) };
+    return { leads, crews, fleet, pilotCrews, assigns: clone(overlay.assigns || []), assignsFor: assignsFor(overlay.assigns, fleetIds) };
   }
 
   function assignsFor(assigns, ids) {
@@ -187,6 +217,9 @@ export function createRosterStore(opts) {
     }
     const ids = Object.keys(saved.fleet || {});
     if (ids.length && JSON.stringify(assignsFor(overlay.assigns, ids)) !== JSON.stringify(saved.assignsFor || [])) return true;
+    for (const [id, after] of Object.entries(saved.pilotCrews || {})) {
+      if (JSON.stringify(overlay.crews[id] || null) !== JSON.stringify(after || null)) return true;
+    }
     return false;
   }
 
@@ -202,6 +235,10 @@ export function createRosterStore(opts) {
     for (const [id, row] of Object.entries(touch.fleet || {})) {
       if (row) nextOverlay.fleet[id] = clone(row);
       else delete nextOverlay.fleet[id];
+    }
+    for (const [id, row] of Object.entries(touch.pilotCrews || {})) {
+      if (row) nextOverlay.crews[id] = clone(row);
+      else delete nextOverlay.crews[id];
     }
     const ids = Object.keys(touch.fleet || {});
     if (ids.length) {
@@ -282,7 +319,7 @@ export function createRosterStore(opts) {
           delete next.statusUntil;
         }
         next.trainFor = (overlay.crews[row.id] && overlay.crews[row.id].trainFor) || "";
-        const crew = crewFor(row.id);
+        const crew = crewFor(row.id) || certainOldCrew(row.id, day);
         if (crew) {
           const counted = countLead(crew, rosterById(extra));
           const shown = shownId(crew) || row.id;
@@ -1261,6 +1298,14 @@ export function createRosterStore(opts) {
       if (!row || row.k !== "lead" || row.role === "hlco") return null;
       const saved = (overlay.leads[id] && overlay.leads[id].record) || { org: defaultOrg(id), days: {}, dayRev: {} };
       const profile = { ...saved };
+      if (!profile.first && !profile.last) {
+        const pic = String((row.onboard && row.onboard.pic) || "").trim().toUpperCase();
+        const parts = pic.split(/\s+/).filter(Boolean);
+        if (parts.length === 2 && parts[0].length === 1 && parts[1].length === 1) {
+          profile.first = parts[0];
+          profile.last = parts[1];
+        } else if (parts.length === 1 && parts[0].length === 1) profile.first = parts[0];
+      }
       const place = extra && extra.place ? String(extra.place) : "";
       if (profile.locMode === "set" && ((profile.locHex && row.h && profile.locHex !== String(row.h).toLowerCase()) || (profile.locSeen && place && profile.locSeen !== place))) {
         profile.locMode = "auto";
@@ -1308,17 +1353,20 @@ export function createRosterStore(opts) {
           if (!crew) return refuse(400, "This Lead is not in a shared crew.");
           const members = crew.members || [id];
           const touch = leadTouch(members, [crew.id]);
-          const shown = shownId(crew);
-          const qualified = crew.setup === 3 ? crew.seats && crew.seats.right && crew.seats.right.id : crew.setup === 7 ? crew.seats && crew.seats.extra && crew.seats.extra.id : crew.seats && crew.seats.left && crew.seats.left.id;
-          if (shown && qualified && shown !== qualified) {
-            const holder = before.fleet.find((row) => row.id === shown);
-            const keeper = before.fleet.find((row) => row.id === qualified);
-            if (holder && keeper) {
-              applyCrewSave(nextOverlay, { ...keeper, r: holder.r, h: holder.h, t: holder.t, sil: holder.sil, o: holder.o, spd: holder.spd, delay: holder.delay }, { day, moveTail: true }, day);
-              applyCrewSave(nextOverlay, { ...holder, r: "", h: "" }, { day, moveTail: true }, day);
-              nextOverlay.fleet[qualified] = { v: (nextOverlay.rev || 0) + 1, record: rosterFields({ ...keeper, r: holder.r, h: holder.h }) };
-              nextOverlay.fleet[shown] = { v: (nextOverlay.rev || 0) + 1, record: rosterFields({ ...holder, r: "", h: "" }) };
-            }
+          const shown = shownId(crew) || qualifiedId(crew.setup, crew.seats) || id;
+          const qualified = qualifiedId(crew.setup, crew.seats) || id;
+          const shared = heldTail(before.fleet, shown);
+          const prior = crew.prior || {};
+          for (const member of members) assignOnly(nextOverlay, member, "", "", day);
+          if (shared.r || shared.h) assignOnly(nextOverlay, qualified, shared.r, shared.h, day);
+          for (const member of members) {
+            if (member === qualified) continue;
+            const back = prior[member];
+            if (!back || (!back.r && !back.h)) continue;
+            if (shared.h && back.h && String(back.h).toLowerCase() === String(shared.h).toLowerCase()) continue;
+            const taken = back.h ? tailHolder(nextOverlay.assigns, back.h, member) : null;
+            if (taken) continue;
+            assignOnly(nextOverlay, member, back.r, back.h, day);
           }
           delete nextOverlay.leadCrews[crew.id];
           nextOverlay.rev += 1;
@@ -1388,8 +1436,10 @@ export function createRosterStore(opts) {
           const pilots = pilotIds(setup, seats);
           let shown = "";
           if (setup === 3 || setup === 7) {
-            shown = String(input.crew.shown || "");
-            if (!pilots.includes(shown)) return refuse(400, "Number shown: pick one of the two pilots.");
+            const existing = crewFor(id);
+            shown = String(input.crew.shown || (existing && existing.shown) || qualifiedId(setup, seats) || "");
+            if (shown && !pilots.includes(shown)) return refuse(400, "Number shown: pick one of the two pilots.");
+            if (!shown) shown = qualifiedId(setup, seats) || "";
           }
           for (const member of members) {
             const old = Object.values(nextOverlay.leadCrews || {}).find((row) => row && row.members && row.members.includes(member));
@@ -1401,7 +1451,10 @@ export function createRosterStore(opts) {
           }
           const crewId = input.crew.id && nextOverlay.leadCrews[input.crew.id] ? input.crew.id : ("crew-" + ((overlay.rev || 0) + 1));
           touchedCrews.add(crewId);
-          crewRecord = { id: crewId, setup, seats, shown, enteredDay: day, members };
+          const prior = {};
+          const oldCrew = crewFor(id);
+          for (const member of members) prior[member] = (oldCrew && oldCrew.prior && oldCrew.prior[member]) || heldTail(before.fleet, member);
+          crewRecord = { id: crewId, setup, seats, shown, enteredDay: (oldCrew && oldCrew.id === crewId && oldCrew.enteredDay) || day, members, prior };
         }
         const touchIds = [...touched];
         const touch = leadTouch(touchIds, [...touchedCrews]);
@@ -1416,10 +1469,7 @@ export function createRosterStore(opts) {
           days = applied.days;
           dayRev = applied.dayRev;
           hold = applied.hold;
-          const firstDay = changes[0].day;
-          const lastDay = changes[changes.length - 1].day;
-          const words = changes[0].status ? DAY_STATUS[changes[0].status].words : "Erase days";
-          dayNote = " · My days · " + words + " " + monthDay(firstDay) + (firstDay === lastDay ? "" : " to " + monthDay(lastDay));
+          dayNote = " · My days · " + dayRuns(changes);
         }
         const aircraft = String(input.aircraft || "auto");
         let locMode = input.locMode === "set" ? "set" : "auto";
@@ -1446,6 +1496,7 @@ export function createRosterStore(opts) {
         nextOverlay.leads[id] = { v: nextOverlay.rev, record };
         if (crewRecord) nextOverlay.leadCrews[crewRecord.id] = crewRecord;
         const shownPilot = crewRecord ? shownId(crewRecord) || id : id;
+        const crewMembers = crewRecord ? crewRecord.members || [id] : [id];
         if (input.record || (aircraft && aircraft !== "auto")) {
           const nextTail = { ...live, ...(input.record || {}) };
           nextTail.id = id;
@@ -1454,32 +1505,49 @@ export function createRosterStore(opts) {
           for (const key of ["mp", "do", "wk", "wkAdd", "wkSkip", "staff7", "sc"]) {
             if (nextTail[key] == null && live[key] != null) nextTail[key] = live[key];
           }
+          let tailR = live.r || "";
+          let tailH = live.h || "";
           if (aircraft === "none") {
-            nextTail.r = "";
-            nextTail.h = "";
+            tailR = "";
+            tailH = "";
           } else if (aircraft !== "auto") {
-            nextTail.r = String(aircraft === "other" ? input.otherTail || "" : aircraft).toUpperCase();
-            const hex = hexForNNumber(nextTail.r);
+            tailR = String(aircraft === "other" ? input.otherTail || "" : aircraft).toUpperCase();
+            const hex = hexForNNumber(tailR);
             if (!hex) return refuse(400, "Aircraft: type a valid N-number.");
-            nextTail.h = hex;
+            tailH = hex;
+          } else if (shownPilot !== id && !tailR && !tailH) {
+            const shownLive = before.fleet.find((row) => row.id === shownPilot);
+            tailR = (shownLive && shownLive.r) || "";
+            tailH = (shownLive && shownLive.h) || "";
           }
-          const holder = nextTail.h ? tailHolder(nextOverlay.assigns, nextTail.h, shownPilot) : null;
-          if (holder && input.moveTail !== true) return refuse(409, "Move " + nextTail.r + " from " + holder + " to " + shownPilot + "? " + holder + " will have no aircraft.", { moveTail: true, from: holder, to: shownPilot, tail: nextTail.r });
-          const mine = { ...nextTail, id: shownPilot };
-          applyCrewSave(nextOverlay, mine, { ...input, q: nextTail.q, day, moveTail: true }, day);
-          nextOverlay.fleet[shownPilot] = { v: nextOverlay.rev, record: rosterFields(mine) };
-          if (shownPilot !== id) {
-            applyCrewSave(nextOverlay, { ...live, id, r: "", h: "" }, { day, moveTail: true }, day);
-            nextOverlay.fleet[id] = { v: nextOverlay.rev, record: rosterFields({ ...live, r: "", h: "" }) };
+          const holder = tailH ? tailHolder(nextOverlay.assigns, tailH, shownPilot) : null;
+          if (holder && !crewMembers.includes(holder) && input.moveTail !== true) return refuse(409, "Move " + tailR + " from " + holder + " to " + shownPilot + "? " + holder + " will have no aircraft.", { moveTail: true, from: holder, to: shownPilot, tail: tailR });
+          for (const member of crewMembers) {
+            if (member !== shownPilot) assignOnly(nextOverlay, member, "", "", day);
           }
-          if (input.record) {
-            applyCrewSave(nextOverlay, { ...nextTail, id, r: shownPilot === id ? nextTail.r : "", h: shownPilot === id ? nextTail.h : "" }, { ...input, q: nextTail.q, day, moveTail: true }, day);
+          nextTail.r = shownPilot === id ? tailR : "";
+          nextTail.h = shownPilot === id ? tailH : "";
+          applyCrewSave(nextOverlay, nextTail, { ...input, q: nextTail.q, day, moveTail: true }, day);
+          nextOverlay.fleet[id] = { v: nextOverlay.rev, record: rosterFields(nextTail) };
+          if (shownPilot !== id) assignOnly(nextOverlay, shownPilot, tailR, tailH, day);
+        } else if (crewRecord && shownPilot !== id) {
+          const shared = heldTail(before.fleet, id);
+          const other = heldTail(before.fleet, shownPilot);
+          const tail = shared.r || shared.h ? shared : other;
+          if (tail.h || tail.r) {
+            const holder = tail.h ? tailHolder(nextOverlay.assigns, tail.h, shownPilot) : null;
+            if (holder && !crewMembers.includes(holder) && input.moveTail !== true) return refuse(409, "Move " + tail.r + " from " + holder + " to " + shownPilot + "? " + holder + " will have no aircraft.", { moveTail: true, from: holder, to: shownPilot, tail: tail.r });
+            for (const member of crewMembers) {
+              if (member !== shownPilot) assignOnly(nextOverlay, member, "", "", day);
+            }
+            assignOnly(nextOverlay, shownPilot, tail.r, tail.h, day);
           }
         }
-        const saved = { leads: {}, crews: {}, fleet: {}, assignsFor: assignsFor(nextOverlay.assigns, touchIds) };
+        const saved = { leads: {}, crews: {}, fleet: {}, pilotCrews: {}, assignsFor: assignsFor(nextOverlay.assigns, touchIds) };
         for (const member of touchIds) {
           saved.leads[member] = (nextOverlay.leads[member] && nextOverlay.leads[member].v) || 0;
           saved.fleet[member] = (nextOverlay.fleet[member] && nextOverlay.fleet[member].v) || 0;
+          saved.pilotCrews[member] = nextOverlay.crews[member] ? clone(nextOverlay.crews[member]) : null;
         }
         for (const crewId of touchedCrews) saved.crews[crewId] = nextOverlay.leadCrews[crewId] ? clone(nextOverlay.leadCrews[crewId]) : null;
         nextLog.push({
@@ -1512,12 +1580,9 @@ export function createRosterStore(opts) {
         if (applied.hold) record.hold = applied.hold;
         else delete record.hold;
         nextOverlay.leads[id] = { v: nextOverlay.rev, record };
-        const first = changes[0].day;
-        const last = changes[changes.length - 1].day;
-        const words = changes[0].status ? DAY_STATUS[changes[0].status].words : "Erase days";
         nextLog.push({
           id: String(nextOverlay.rev), at: nowMs(), name: named.name, kind: "lead-days", key: id, action: "save",
-          before: applied.beforeDays, after: changes, summary: spokenLead(id) + " · My days · " + words + " " + monthDay(first) + (first === last ? "" : " to " + monthDay(last)),
+          before: applied.beforeDays, after: changes, summary: spokenLead(id) + " · My days · " + dayRuns(changes),
           version: nextOverlay.rev,
           touch,
           saved: { leads: { [id]: nextOverlay.rev }, crews: {}, fleet: {}, assignsFor: [] },

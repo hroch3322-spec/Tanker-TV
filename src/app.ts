@@ -51,7 +51,7 @@ import {
 } from "./lib/leadAsm";
 import { canBeGreen, crewAgeText, maffsQualified, monthDay, phoneDay, POSITIONS, QUAL_CODES, QUAL_KEYS, QUAL_WORDS, STATUS, STATUS_ORDER, supervisionLabel, todayRole, TRAINING_NOTE } from "./lib/crews.mjs";
 import { callSignOnDay } from "./lib/crews.mjs";
-import { DAY_STATUS, ORGS, SETUPS, defaultOrg, eachDay, isLeadPage, leadShown, qualifiedId, seatWarning } from "./lib/leadPage.mjs";
+import { DAY_STATUS, ORGS, SETUPS, dayWords, defaultOrg, defaultSeats, eachDay, isLeadPage, leadShown, monthTitle, qualifiedId, seatLabel, seatWarning, trainingFlight } from "./lib/leadPage.mjs";
 import {
   FLEET_FILTERS,
   KIND_GROUP,
@@ -2888,6 +2888,7 @@ let leadRedo: Record<string, string>[] = [];
 let leadSetupPick = 1;
 let leadSeats: Record<string, LeadSeat> = {};
 let leadShownPick = "";
+let leadCrewBase = "";
 let leadAskDays: string[] | null = null;
 
 function leadOpen(): boolean {
@@ -2912,9 +2913,10 @@ async function loadLeadPage(id: string) {
   leadRangeStart = "";
   leadAskDays = null;
   const startCrew = page.crew || page.suggested;
-  leadSetupPick = startCrew && startCrew.setup ? startCrew.setup : 1;
-  leadSeats = startCrew && startCrew.seats ? structuredClone(startCrew.seats) : { left: { id } };
-  leadShownPick = (page.crew && page.crew.shown) || "";
+  leadSetupPick = startCrew && startCrew.setup ? startCrew.setup : page.oldCrew ? 0 : 1;
+  leadSeats = startCrew && startCrew.seats ? structuredClone(startCrew.seats) : leadSetupPick ? defaultSeats(leadSetupPick, id, leadKind()) : {};
+  leadShownPick = (page.crew && page.crew.shown) || (startCrew ? qualifiedId(startCrew.setup || 1, startCrew.seats || {}) : "") || "";
+  leadCrewBase = JSON.stringify({ setup: leadSetupPick, seats: leadSeats, shown: leadShownPick });
   leadMonth = phoneDay().slice(0, 7);
 }
 
@@ -2952,24 +2954,6 @@ function leadChoices(): { setup: number; words: string }[] {
   return SETUPS.map((item) => ({ setup: item.id, words: item.id + ". " + item.name }));
 }
 
-function defaultSeats(setup: number, id: string) {
-  const spec = SETUPS.find((item) => item.id === setup);
-  const seats: Record<string, LeadSeat> = {};
-  if (!spec) return seats;
-  const kind = leadKind();
-  for (const seat of spec.seats) {
-    if (seat.kind === "aits") seats[seat.key] = { initials: "", kind: "aits" };
-    else seats[seat.key] = { id: "", kind: "pilot" };
-  }
-  if (kind === "trainee" && setup === 2) seats.right = { id, kind: "pilot" };
-  else if (kind === "trainee" && setup === 3) seats.left = { id, kind: "pilot" };
-  else if (kind === "asmTrainee" && setup === 7) seats.left = { id, kind: "pilot" };
-  else if (spec.seats[0]) seats[spec.seats[0].key] = { id, kind: "pilot" };
-  if (setup === 3 && spec.seats[1]) seats.right = seats.right && seats.right.id ? seats.right : { id: kind === "trainee" ? "" : id, kind: "pilot" };
-  if (setup === 7) seats.extra = kind === "asmTrainee" ? { id: "", kind: "pilot" } : { id, kind: "pilot" };
-  return seats;
-}
-
 function leadEditorHTML(): string {
   const t = edDraft as Tail;
   if (!leadPageData || leadPageData.id !== t.id) {
@@ -3001,10 +2985,10 @@ function leadEditorHTML(): string {
     const options = seat.kind === "pilot"
       ? `<option value="">Pick</option>${pilots.map((item) => `<option value="${esc(item.id)}"${who.id === item.id ? " selected" : ""}>${esc(item.leadShow || item.id)}</option>`).join("")}<option value="other"${who.other ? " selected" : ""}>Other</option>`
       : `<option value="">Pick</option>${aits.map((item) => `<option value="${esc(item)}"${who.initials === item && !who.other ? " selected" : ""}>${esc(item)}</option>`).join("")}<option value="other"${who.other ? " selected" : ""}>Other</option>`;
-    return `<div class="leadseat"><label>${esc(seat.seat)} · ${esc(seat.role)}<select data-seat="${seat.key}" data-kind="${seat.kind}">${options}</select></label><input data-seat-other="${seat.key}" maxlength="3" placeholder="Initials" value="${esc(who.other ? who.initials || "" : "")}" ${who.other ? "" : "hidden"}></div>`;
+    return `<div class="leadseat"><label>${esc(seatLabel(leadSetupPick, seat.key))}<select data-seat="${seat.key}" data-kind="${seat.kind}">${options}</select></label><input data-seat-other="${seat.key}" maxlength="3" placeholder="Initials" value="${esc(who.other ? who.initials || "" : "")}" ${who.other ? "" : "hidden"}></div>`;
   }).join("") : "";
   const warn = seatWarning(leadSetupPick, leadSeats, Object.fromEntries(pilots.map((item) => [item.id, item])));
-  const quals = QUAL_KEYS.filter((key) => row.q && row.q[key as keyof typeof row.q]).map((key) => QUAL_WORDS[key]).join(", ") || "None entered";
+  const quals = QUAL_KEYS.filter((key) => row.q && row.q[key as keyof typeof row.q]).map((key) => `<span class="leadtag">${esc(QUAL_WORDS[key])}</span>`).join("") || "None entered";
   const train = row.trainFor === "asm" ? "ASM" : row.trainFor === "lead" ? "Leadplane" : "Not set";
   const withPilot = row.withPilot || (leadPageData.row && leadPageData.row.withPilot) || "";
   const other = withPilot ? (F.find((item) => item.id === withPilot) || null) : null;
@@ -3014,9 +2998,9 @@ function leadEditorHTML(): string {
   return `<form class="edform leadpage" id="edRecord">
     <div class="edstick">
       <p id="leadBig" style="font-size:22px;font-weight:700;margin:0">${esc(shown)}</p>
-      <p class="ednote" id="leadSum">Today: ${esc(statusWords)} · ${esc(row.r || "no aircraft")} · ${esc(locMode === "set" ? locText : track)}${leadSetupPick !== 1 ? " · Training flight" : ""}</p>
+      <p class="ednote" id="leadSum">Today: ${esc(statusWords)} · ${esc(row.r || "no aircraft")} · ${esc(locMode === "set" ? locText : track)}${trainingFlight(leadSetupPick) ? " · Training flight" : ""}</p>
       <div id="edErr" class="ederr"></div>
-      ${saveButtons("fleet")}
+      <div class="sharebar"><button type="button" id="edSave">Save</button></div>
     </div>
     ${withPilot ? `<p class="ednote">${esc(other ? leadShown(other) : withPilot)} says you're flying together today. <button type="button" id="leadNotWith">Not with them</button></p>` : ""}
     ${leadPageData.oldCrew ? `<p class="ednote">Old crew: ${esc([leadPageData.oldCrew.pic, leadPageData.oldCrew.aits, leadPageData.oldCrew.instructor, leadPageData.oldCrew.aitsTrainee].filter(Boolean).join(", "))}. Pick a setup. Nobody was dropped.</p>` : ""}
@@ -3030,19 +3014,19 @@ function leadEditorHTML(): string {
     <div class="leadboxn"><span class="leadnum">7</span><div><b>Location</b><select id="leadLoc"><option value="auto"${locMode === "auto" ? " selected" : ""}>Automatic</option>${bases.map((base) => `<option value="${esc(base.c)}"${locMode === "set" && locText === base.c ? " selected" : ""}>${esc(base.n)} (${esc(base.c)})</option>`).join("")}<option value="other"${locMode === "set" && locText && !bases.some((base) => base.c === locText) ? " selected" : ""}>Other</option></select><input id="leadLocOther" maxlength="40" value="${esc(locMode === "set" && locText && !bases.some((base) => base.c === locText) ? locText : "")}" ${locMode === "set" && locText && !bases.some((base) => base.c === locText) ? "" : "hidden"}><p class="ednote">A hand-set location is a note only. Tracking says ${esc(track)}.</p></div></div>
     <div class="leadboxn"><span class="leadnum">8</span><div><b>Assigned GACC</b><select id="leadGacc"><option value=""${gaccMode === "auto" ? " selected" : ""}>Automatic: ${esc(autoGacc)}</option>${GACCS.map((g) => `<option value="${esc(g.code)}"${gaccMode === "set" && profile.gacc === g.code ? " selected" : ""}>${esc(g.name)}</option>`).join("")}<option value="other"${gaccMode === "set" && profile.gacc === "other" ? " selected" : ""}>Other</option></select></div></div>
     <div class="leadboxn"><span class="leadnum">9</span><div><b>Who's on board</b>
-      <select id="leadSetup">${leadChoices().map((item) => `<option value="${item.setup}"${leadSetupPick === item.setup ? " selected" : ""}>${esc(item.words)}</option>`).join("")}</select>
+      <select id="leadSetup">${leadPageData.oldCrew && !leadSetupPick ? `<option value="" selected>Pick a setup</option>` : ""}${leadChoices().map((item) => `<option value="${item.setup}"${leadSetupPick === item.setup ? " selected" : ""}>${esc(item.words)}</option>`).join("")}</select>
       <div id="leadSeats">${seatHTML}</div>
       <p class="ednote">${esc(warn)}</p>
       <p class="ednote">An AITS picked from initials already in the app counts as qualified. An AITS typed through Other is not counted until someone else has saved them.</p>
-      ${leadPageData.crew && leadPageData.crew.enteredDay ? `<p class="ednote">Crew entered ${esc(leadPageData.crew.enteredDay)}.</p>` : ""}</div></div>
+      ${leadPageData.crew && leadPageData.crew.enteredDay ? `<p class="ednote">Crew entered ${esc(monthDay(leadPageData.crew.enteredDay))}.</p>` : ""}</div></div>
     <div class="leadboxn"><span class="leadnum">10</span><div><b>Number shown on the aircraft</b><div id="leadWho">${canChoose ? pilotChoiceHTML(t.id) : `<span>${esc(shown)}</span>`}</div><p class="ednote">${trainerChooses ? "Your trainer chooses this." : canChoose ? "You are the qualified pilot, so you choose." : "Filled in from who is on board."}</p></div></div>
-    <div class="leadboxn"><span class="leadnum">11</span><div><b>Quals</b><div>${esc(quals)}</div><p class="ednote">Training for: ${esc(train)}.${leadPageData.qualsChanged ? " Quals last changed " + esc(leadPageData.qualsChanged) + "." : ""} Change quals in Aircraft details.</p></div></div>
-    <div class="leadboxn"><span class="leadnum">12</span><div><b>My days</b>
+    <div class="leadboxn"><span class="leadnum">11</span><div><b>Quals</b><div>${quals}</div><p class="ednote">Training for: ${esc(train)}.${leadPageData.qualsChanged ? " Quals last changed " + esc(monthDay(leadPageData.qualsChanged)) + "." : ""} Change quals in Aircraft details.</p></div></div>
+    <div class="leadboxn leaddays"><div class="leaddayshead"><span class="leadnum">12</span><b>My days</b></div><div>
       <div class="twoin" id="leadStatuses">${Object.entries(DAY_STATUS).map(([key, item]) => `<button type="button" class="leadst" data-dayst="${key}" aria-pressed="${leadStatusPick === key ? "true" : "false"}" style="background:${item.color};color:#fff">${esc(item.words)}</button>`).join("")}<button type="button" class="leadst" data-dayst="" aria-pressed="${leadStatusPick === "" ? "true" : "false"}" style="border:1px dashed var(--ink)">Erase days</button></div>
       <p id="leadTip" class="leadtip"></p>
       <div id="leadAsk" class="twoin" hidden><button type="button" id="leadYes">Yes, do it</button><button type="button" id="leadNo">Cancel</button></div>
       <div class="twoin"><button type="button" id="leadUndo">Undo</button><button type="button" id="leadRedo">Redo</button></div>
-      <div style="display:flex;gap:4px;align-items:center"><button type="button" id="leadYearBack" aria-label="Back a year">«</button><button type="button" id="leadMonthBack" aria-label="Back a month">‹</button><span id="leadMonth" style="flex:1;text-align:center">${esc(leadMonth)}</span><button type="button" id="leadMonthNext" aria-label="Next month">›</button><button type="button" id="leadYearNext" aria-label="Next year">»</button></div>
+      <div class="leadmonthbar"><button type="button" id="leadYearBack" aria-label="Back a year">«</button><button type="button" id="leadMonthBack" aria-label="Back a month">‹</button><span id="leadMonth">${esc(monthTitle(leadMonth))}</span><button type="button" id="leadMonthNext" aria-label="Next month">›</button><button type="button" id="leadYearNext" aria-label="Next year">»</button></div>
       <div class="leadcal" id="leadCal"></div>
       <button type="button" id="leadToday" style="width:100%">Go to today</button>
       <p class="ednote" id="leadDayMsg">${leadChangedDays().length ? "Not saved yet" : ""}</p></div></div>
@@ -3062,6 +3046,7 @@ function leadEditorHTML(): string {
         <label>Cruise speed (kts TAS)<br><span id="edSpdNote" class="ednote"></span><input data-f="spd" value="${t.spd != null ? esc(String(t.spd)) : ""}"></label>
         <label>Delay before takeoff (min)<br><input data-f="delay" inputmode="decimal" placeholder="10 (standard)" value="${t.delay != null ? esc(String(t.delay)) : ""}"></label>
       </div>
+      <div class="sharebar">${edNew ? "" : `<button type="button" id="edRemove">Remove</button>`}${!edNew && reallyEdited("fleet", edKey) ? `<button type="button" id="edOriginal">Use original</button>` : ""}</div>
     </details>
     <input type="hidden" data-f="r" value="${esc(t.r)}">
     <input type="hidden" data-f="g" value="${esc(String(t.g || 0))}">
@@ -3087,7 +3072,9 @@ function pilotChoiceHTML(id: string) {
     const who = leadSeats[seat.key] && leadSeats[seat.key].id;
     if (!who) return "";
     const pick = leadShownPick || id;
-    return `<label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="radio" name="leadShow" value="${esc(who)}"${pick === who ? " checked" : ""}> ${esc(who)}</label>`;
+    const pilot = F.find((item) => item.id === who);
+    const words = pilot ? leadShown({ ...pilot, leadShow: "" }) : who;
+    return `<label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="radio" name="leadShow" value="${esc(who)}"${pick === who ? " checked" : ""}> ${esc(words)}</label>`;
   }).join("");
 }
 
@@ -3095,7 +3082,7 @@ function paintLeadTip() {
   const tip = document.getElementById("leadTip");
   if (!tip) return;
   const item = leadStatusPick ? DAY_STATUS[leadStatusPick] : null;
-  tip.textContent = leadRangeStart ? ((item ? item.words : "Erase days") + " from " + leadRangeStart + ". Now tap the last day, or tap it again for just one day.") : ((item ? item.words : "Erase days") + ": tap the first day.");
+  tip.textContent = leadRangeStart ? ((item ? item.words : "Erase days") + " from " + dayWords(leadRangeStart) + ". Now tap the last day, or tap it again for just one day.") : ((item ? item.words : "Erase days") + ": tap the first day.");
   tip.style.background = item ? item.color : "transparent";
   tip.style.color = item ? "#fff" : "var(--ink)";
   document.querySelectorAll<HTMLButtonElement>("[data-dayst]").forEach((btn) => btn.setAttribute("aria-pressed", (btn.dataset.dayst || "") === leadStatusPick ? "true" : "false"));
@@ -3114,11 +3101,11 @@ function paintLeadCal() {
     const iso = leadMonth + "-" + String(dayNum).padStart(2, "0");
     const status = leadDays[iso] || "";
     const item = DAY_STATUS[status];
-    html += `<button type="button" data-leadday="${iso}" style="min-height:44px;background:${item ? item.color : "#fff"};color:${item ? "#fff" : "var(--ink)"};border:1px ${item ? "solid " + item.color : "dashed var(--line)"}">${dayNum}<small>${iso === today ? "Today" : item ? item.code : ""}</small></button>`;
+    html += `<button type="button" class="${iso === today ? "today" : ""}" data-leadday="${iso}" style="background:${item ? item.color : "#fff"};color:${item ? "#fff" : "var(--ink)"};border:1px ${item ? "solid " + item.color : "dashed var(--line)"}"><span>${dayNum}</span><small>${iso === today ? "Today" : item ? item.code : ""}</small></button>`;
   }
   cal.innerHTML = html;
   const label = document.getElementById("leadMonth");
-  if (label) label.textContent = leadMonth;
+  if (label) label.textContent = monthTitle(leadMonth);
   const undo = document.getElementById("leadUndo");
   const redo = document.getElementById("leadRedo");
   if (undo) undo.textContent = "Undo" + (leadUndo.length ? " (" + leadUndo.length + ")" : "");
@@ -3211,13 +3198,13 @@ function bindLeadPage() {
   if (setup) setup.onchange = () => {
     rememberLeadTyping();
     leadSetupPick = Number(setup.value) || 1;
-    leadSeats = defaultSeats(leadSetupPick, edKey || "");
+    leadSeats = defaultSeats(leadSetupPick, edKey || "", leadKind());
     leadShownPick = "";
     editorDirty = true;
     renderEditor();
   };
   document.querySelectorAll<HTMLSelectElement>("[data-seat]").forEach((sel) => {
-    sel.onchange = () => { readLeadSeats(); editorDirty = true; };
+    sel.onchange = () => { rememberLeadTyping(); readLeadSeats(); editorDirty = true; renderEditor(); };
   });
   const loc = document.getElementById("leadLoc") as HTMLSelectElement | null;
   const locOther = document.getElementById("leadLocOther") as HTMLInputElement | null;
@@ -3226,7 +3213,7 @@ function bindLeadPage() {
   const airOther = document.getElementById("leadAirOther") as HTMLInputElement | null;
   if (air && airOther) air.onchange = () => { airOther.hidden = air.value !== "other"; editorDirty = true; };
   document.querySelectorAll<HTMLInputElement>("input[name=leadShow]").forEach((radio) => {
-    radio.onchange = () => { leadShownPick = radio.value; editorDirty = true; };
+    radio.onchange = () => { rememberLeadTyping(); leadShownPick = radio.value; editorDirty = true; renderEditor(); };
   });
   document.querySelectorAll<HTMLButtonElement>("[data-dayst]").forEach((btn) => {
     btn.onclick = () => { leadStatusPick = btn.dataset.dayst || ""; leadRangeStart = ""; paintLeadTip(); };
@@ -3297,7 +3284,7 @@ function leadSaveBody(name: string, moveTail = false, confirmJoin = false) {
     locSeen: seen ? String(seen.code || seen.place || "") : "",
     gaccMode: gacc ? "set" : "auto",
     gacc,
-    crew: { id: leadPageData && leadPageData.crew && leadPageData.crew.id, setup: leadSetupPick, seats: leadSeats, shown: leadShownPick, confirmJoin },
+    ...(leadSetupPick && JSON.stringify({ setup: leadSetupPick, seats: leadSeats, shown: leadShownPick }) !== leadCrewBase ? { crew: { id: leadPageData && leadPageData.crew && leadPageData.crew.id, setup: leadSetupPick, seats: leadSeats, shown: leadKind() === "trainee" || leadKind() === "asmTrainee" ? "" : leadShownPick, confirmJoin } } : {}),
     days: leadChangedDays(),
     moveTail,
   };
@@ -6688,7 +6675,9 @@ function bind() {
         openVersion = recordVersion("base", edKey);
       }
       render();
-      document.getElementById("edRecord")?.scrollIntoView({ block: "start" });
+      const leadTop = document.getElementById("leadBig") || document.getElementById("edRecord");
+      if (window.innerWidth < 700) leadTop?.scrollIntoView({ block: "start" });
+      else document.getElementById("edRecord")?.scrollIntoView({ block: "start" });
       return;
     }
     if (t.closest("[data-jaadd]")) {

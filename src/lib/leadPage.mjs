@@ -206,6 +206,67 @@ export function dayAllowed(day, today) {
   return day >= start && day <= end;
 }
 
+export function trainingFlight(setup) {
+  return setup === 2 || setup === 3 || setup === 5 || setup === 6 || setup === 7;
+}
+
+export function seatLabel(setup, key) {
+  const labels = {
+    1: { left: "Left seat, flying: Leadplane Pilot (LPIL)" },
+    2: { left: "Left seat, flying: Leadplane Pilot (LPIL), evaluator", right: "Right seat: Leadplane Pilot (LPIL), trainee" },
+    3: { left: "Left seat, flying: Leadplane Pilot (LPIL), trainee", right: "Right seat: Leadplane Pilot (LPIL), evaluator" },
+    4: { left: "Left seat: Air Tactical Pilot (ATP)", right: "Right seat: Air Tactical Supervisor (AITS)" },
+    5: { left: "Left seat: Air Tactical Pilot (ATP)", right: "Right seat: Air Tactical Supervisor (AITS), trainee", extra: "Extra person: Air Tactical Supervisor (AITS), evaluator" },
+    6: { left: "Left seat: Air Tactical Pilot (ATP), evaluator", right: "Right seat: Air Tactical Supervisor (AITS), trainee" },
+    7: { left: "Left seat, flying: Air Tactical Pilot (ATP), trainee", right: "Right seat: Air Tactical Supervisor (AITS)", extra: "Extra person: Air Tactical Pilot (ATP), evaluator" },
+  };
+  return (labels[setup] && labels[setup][key]) || "";
+}
+
+export function defaultSeats(setup, id, kind) {
+  const spec = SETUPS.find((row) => row.id === setup);
+  const seats = {};
+  if (!spec) return seats;
+  for (const seat of spec.seats) seats[seat.key] = seat.kind === "aits" ? { initials: "", kind: "aits" } : { id: "", kind: "pilot" };
+  if (kind === "trainee" && setup === 2) seats.right = { id, kind: "pilot" };
+  else if (kind === "trainee" && setup === 3) seats.left = { id, kind: "pilot" };
+  else if (kind === "asmTrainee" && setup === 7) seats.left = { id, kind: "pilot" };
+  else if (setup === 3) seats.right = { id, kind: "pilot" };
+  else if (setup === 7) seats.extra = { id, kind: "pilot" };
+  else seats.left = { id, kind: "pilot" };
+  return seats;
+}
+
+export function monthTitle(ym) {
+  const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  const match = /^(\d{4})-(\d{2})$/.exec(String(ym || ""));
+  if (!match) return String(ym || "");
+  return months[+match[2] - 1] + " " + match[1];
+}
+
+export function dayWords(iso) {
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
+  if (!match) return String(iso || "");
+  return months[+match[2] - 1] + " " + +match[3];
+}
+
+export function dayRuns(changes) {
+  const rows = [...(changes || [])].sort((a, b) => String(a.day).localeCompare(String(b.day)));
+  const runs = [];
+  for (const row of rows) {
+    const last = runs[runs.length - 1];
+    if (last && last.status === (row.status || "") && addIso(last.to, 1) === row.day) last.to = row.day;
+    else runs.push({ status: row.status || "", from: row.day, to: row.day });
+  }
+  const words = runs.map((run) => {
+    const status = run.status ? (DAY_STATUS[run.status] && DAY_STATUS[run.status].words) || run.status : "Erase days";
+    return status + " " + dayWords(run.from) + (run.from === run.to ? "" : " to " + dayWords(run.to));
+  });
+  if (words.length <= 3) return words.join("; ");
+  return words.slice(0, 3).join("; ") + " and " + (words.length - 3) + " more";
+}
+
 export function addIso(iso, days) {
   const when = new Date(String(iso) + "T12:00:00Z");
   when.setUTCDate(when.getUTCDate() + days);

@@ -20,3 +20,9 @@ export function shownCall(crew: object, shown: string, profiles: object, counted
 export function seatKeys(setup: number): string[];
 export function pilotIds(setup: number, seats: object): string[];
 export function addIso(iso: string, days: number): string;
+export function trainingFlight(setup: number): boolean;
+export function seatLabel(setup: number, key: string): string;
+export function defaultSeats(setup: number, id: string, kind: string): Record<string, { id?: string; initials?: string; kind?: string }>;
+export function monthTitle(ym: string): string;
+export function dayWords(iso: string): string;
+export function dayRuns(changes: { day: string; status?: string }[]): string;

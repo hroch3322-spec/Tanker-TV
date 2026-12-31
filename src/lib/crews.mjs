@@ -561,7 +561,14 @@ export function planCrewImport(file, current) {
     }
     const sameQ = JSON.stringify(live.q || emptyQuals()) === JSON.stringify(checked.record.q);
     const sameTail = !checked.record.tail || String(live.r || "").toUpperCase() === checked.record.tail;
-    if (sameQ && sameTail) plan.same.push(row);
+    const liveNames = live.onboard || {};
+    const sameNames = ["pilot", "instructor", "aits", "aitsTrainee", "manager", "managerTrainee", "fo", "fe", "mech", "atgs"].every((key) => {
+      const want = checked.record.names[key] || "";
+      const got = key === "pilot" ? liveNames.pic || "" : liveNames[key] || "";
+      const text = Array.isArray(got) ? got.join(" ") : String(got);
+      return !want || text.toUpperCase() === want;
+    });
+    if (sameQ && sameTail && sameNames) plan.same.push(row);
     else plan.changed.push({ ...row, record: checked.record });
   });
   const claims = new Map();
