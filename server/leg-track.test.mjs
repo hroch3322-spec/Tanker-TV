@@ -241,10 +241,15 @@ describe("leg track api", () => {
     expect(a.points.some((point) => point.heightFt != null)).toBe(true);
     const tileRootReady = join(dataDir, "terrain", "12");
     let savedCount = 0;
-    for (let i = 0; i < 40; i++) {
+    let stable = 0;
+    let lastHits = -1;
+    for (let i = 0; i < 80; i++) {
       const nowCount = existsSync(tileRootReady) ? readdirSync(tileRootReady, { recursive: true }).filter((name) => String(name).endsWith(".png")).length : 0;
-      if (nowCount > 0 && nowCount === savedCount) break;
+      if (nowCount > 0 && nowCount === savedCount && fake.hits.n === lastHits) stable += 1;
+      else stable = 0;
       savedCount = nowCount;
+      lastHits = fake.hits.n;
+      if (stable >= 4) break;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     expect(savedCount).toBeGreaterThan(0);

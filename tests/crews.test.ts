@@ -102,8 +102,10 @@ describe("crew numbers and qualifications", () => {
     };
     const plan = planCrewImport(file, {});
     expect(plan.added).toHaveLength(2);
-    const again = planCrewImport(file, { "L-99": { r: "N12345", q: { lead: true, maffs: false, asm: true, evaluator: false, finalEvaluator: false, training: false, recurrentDue: false, contractAtp: false, stateInstructorOnly: false } }, "S-999": { r: "" } });
+    const again = planCrewImport(file, { "L-99": { r: "N12345", q: { lead: true, maffs: false, asm: true, evaluator: false, finalEvaluator: false, training: false, recurrentDue: false, contractAtp: false, stateInstructorOnly: false }, onboard: { pic: "Z Z", aits: "Z Y" } }, "S-999": { r: "", onboard: { manager: "Z" } } });
     expect(again.changed.length + again.added.length).toBe(0);
+    const missingNames = planCrewImport(file, { "L-99": { r: "N12345", q: { lead: true, maffs: false, asm: true, evaluator: false, finalEvaluator: false, training: false, recurrentDue: false, contractAtp: false, stateInstructorOnly: false } }, "S-999": { r: "" } });
+    expect(missingNames.changed.length).toBe(2);
     expect(checkCrewImportRow({ cs: "L-99", kind: "lead", pilot: "Zed" }).error).toMatch(/initials/);
     const moved = planCrewImport({
       src: "made up",

@@ -35,6 +35,41 @@ h1 .logo{display:block;height:128px;width:auto;margin:0 0 6px}
 .card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px}
 .modeseg{display:flex;border:1.5px solid var(--ink);border-radius:9px;overflow:hidden;margin-bottom:12px}
 .modeseg button{flex:1;padding:10px 6px;border:none;background:#fff;font-weight:800;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);cursor:pointer;line-height:1.2}
+.leadboxn{display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;border-top:1px solid var(--line);padding:12px 0}
+.leadnum{width:26px;height:26px;border-radius:50%;background:var(--ink);color:#fff;font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.leadcal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.leaddetails{border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
+.leaddetails summary{font-weight:700;cursor:pointer;display:flex;align-items:center}
+.twoin{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.edform.leadpage{max-width:640px}
+#edForm:has(.leadpage){max-width:680px}
+.leadpage .leadboxn{border-top:1px solid var(--line);padding:14px 0;scroll-margin-top:150px}
+.leadpage .leadboxn b{display:block;font-size:15px;font-weight:600;margin:3px 0 6px}
+.leadpage .ednote{font-size:13px;font-weight:400;line-height:1.4;margin:6px 0 0}
+.leadpage select,.leadpage input:not([type=radio]):not([type=checkbox]){width:100%;min-height:46px;box-sizing:border-box;font:16px/1.3 inherit;font-family:inherit;padding:8px 12px;border:1px solid #b9c1c7;border-radius:8px;background-color:#fff;color:var(--ink)}
+.leadpage input:disabled:not([type=radio]):not([type=checkbox]){background-color:#f0f2f3;color:var(--muted)}
+.leadpage #leadToday{margin-top:10px}
+.leadpage .leadboxn button,.leadpage .edstick button{min-height:46px;font:500 15px/1.25 inherit;font-family:inherit;border:1px solid #b9c1c7;border-radius:8px;background-color:#fff;color:var(--ink);padding:8px 12px;cursor:pointer}
+.leadpage .edstick #edSave{min-width:120px;background-color:var(--ink);border-color:var(--ink);color:#fff;font-size:16px;font-weight:700}
+.leadpage .leadseat{border:1px solid #b9c1c7;border-radius:8px;padding:12px;margin-top:10px}
+.leadpage .leadseat label{font-size:14px;font-weight:500;line-height:1.4}
+.leadpage .leadseat select,.leadpage .leadseat input{margin-top:6px}
+.leadpage .leadtag{display:inline-block;background:#eef1f3;border-radius:6px;padding:5px 9px;margin:0 6px 6px 0;font-size:14px}
+.leadpage .leadboxn.leaddays{display:block}
+.leadpage .leaddayshead{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.leadpage .leaddayshead b{margin:0}
+.leadpage .twoin{gap:8px;margin-bottom:8px}
+.leadpage .twoin[hidden]{display:none}
+.leadpage .leadst{border-color:transparent}
+.leadpage .leadst[aria-pressed="true"]{outline:3px solid var(--ink);outline-offset:2px}
+.leadpage .leadtip{margin:10px 0;padding:12px;border-radius:8px;font-size:15px;font-weight:700}
+.leadpage .leadmonthbar{display:flex;align-items:center;gap:6px;margin:4px 0 8px}
+.leadpage .leadmonthbar button{width:46px;padding:0;font-size:20px}
+.leadpage .leadmonthbar span{flex:1;text-align:center;font-size:16px;font-weight:600}
+.leadpage .leadcal>div{text-align:center;font-size:12px;color:var(--muted)}
+.leadpage .leadcal button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;height:48px;min-width:0;padding:0;font-size:14px;line-height:1.1;overflow:hidden}
+.leadpage .leadcal small{font-size:10.5px;font-weight:400}
+.leadpage .leadcal .today{outline:3px solid var(--ink);outline-offset:-1px}
 .modeseg button.on{background:var(--ink);color:#fff}
 @media(min-width:640px){.modeseg button{font-size:13px;letter-spacing:.08em;padding:11px 4px}}
 label.f{display:block;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:700;margin-bottom:5px}

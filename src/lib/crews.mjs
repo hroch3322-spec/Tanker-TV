@@ -182,6 +182,7 @@ export function supervisionLabel(fl) {
   if (fl.role === "hlco") return (fl.id || "") + ", HLCO";
   if (fl.k === "aa") return (fl.id || "") + ", Air Attack";
   if (fl.k !== "lead") return fl.id || "";
+  if (fl.leadShow) return fl.leadShow + (fl.leadRole === "asm" ? ", ASM" : fl.leadRole === "leadplane" ? ", Lead" : fl.leadWhy ? ", " + fl.leadWhy : "");
   const role = todayRole(fl);
   if (role === "training") {
     const instructor = (fl.onboard && fl.onboard.instructor) || "";
@@ -191,6 +192,7 @@ export function supervisionLabel(fl) {
 }
 
 export function canBeGreen(fl) {
+  if (fl && fl.leadRole) return fl.leadRole === "leadplane" || fl.leadRole === "asm";
   const role = todayRole(fl);
   return role === "leadplane" || role === "asm";
 }
@@ -559,7 +561,14 @@ export function planCrewImport(file, current) {
     }
     const sameQ = JSON.stringify(live.q || emptyQuals()) === JSON.stringify(checked.record.q);
     const sameTail = !checked.record.tail || String(live.r || "").toUpperCase() === checked.record.tail;
-    if (sameQ && sameTail) plan.same.push(row);
+    const liveNames = live.onboard || {};
+    const sameNames = ["pilot", "instructor", "aits", "aitsTrainee", "manager", "managerTrainee", "fo", "fe", "mech", "atgs"].every((key) => {
+      const want = checked.record.names[key] || "";
+      const got = key === "pilot" ? liveNames.pic || "" : liveNames[key] || "";
+      const text = Array.isArray(got) ? got.join(" ") : String(got);
+      return !want || text.toUpperCase() === want;
+    });
+    if (sameQ && sameTail && sameNames) plan.same.push(row);
     else plan.changed.push({ ...row, record: checked.record });
   });
   const claims = new Map();
