@@ -1,5 +1,6 @@
 import type { Base, Tail } from "../types";
 import { baseError as sharedBaseError, tailError as sharedTailError } from "./roster-rules.mjs";
+import { leadSearchBits } from "./leadPage.mjs";
 
 export const ROSTER_KEY = "atv_roster";
 
@@ -101,7 +102,8 @@ export function matchTail(q: string, t: Tail): boolean {
   const s = q.trim().toLowerCase();
   if (!s) return true;
   const role = t.role === "asm" ? "asm" : t.k === "lead" ? "leadplane" : "";
-  return [t.id, t.r, t.h, t.t, t.o, t.k, role, t.hb || ""].join(" ").toLowerCase().includes(s);
+  const leadBits = t.k === "lead" ? leadSearchBits(t.id, t.leadShow) : [];
+  return [t.id, t.r, t.h, t.t, t.o, t.k, role, t.hb || "", ...leadBits].join(" ").toLowerCase().includes(s);
 }
 
 export function matchBase(q: string, b: Base): boolean {

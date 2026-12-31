@@ -231,6 +231,45 @@ export function shownChoices(crew, profiles) {
   return out;
 }
 
+/** Seat-list name for the setup picked right now. */
+export function seatListName(id, setup, profile, initials, trainee) {
+  const num = hyphenNumber(id);
+  const mark = trainee ? "T" : "";
+  const call = Number(setup) >= 4 ? orgCall(profile, id) : "Lead";
+  const name = call + " " + num + mark;
+  const letters = String(initials || "").replace(/\s+/g, "").toUpperCase();
+  return letters ? name + " · " + letters : name;
+}
+
+export function compareLeadNumbers(a, b) {
+  const left = /^[A-Z]-(\d+)$/i.exec(String(a || ""));
+  const right = /^[A-Z]-(\d+)$/i.exec(String(b || ""));
+  const na = left ? Number(left[1]) : Number.POSITIVE_INFINITY;
+  const nb = right ? Number(right[1]) : Number.POSITIVE_INFINITY;
+  if (na !== nb) return na - nb;
+  return String(a || "").localeCompare(String(b || ""));
+}
+
+/** Words that find a Lead whatever they are flying as today. */
+export function leadSearchBits(id, leadShow) {
+  const text = String(id || "");
+  const match = /^([A-Z])-(\d+)$/i.exec(text);
+  if (!match) return [text, String(leadShow || "")];
+  const letter = match[1].toUpperCase();
+  const num = hyphenNumber(text);
+  const calls = ["Lead", "Bravo", "Kilo", "Charlie", "Alpha"];
+  return [
+    text,
+    text.replace("-", ""),
+    letter + num,
+    letter + "-" + num,
+    num,
+    num.replace("-", ""),
+    ...calls.map((call) => call + " " + num),
+    String(leadShow || ""),
+  ];
+}
+
 export function parseTypedNumber(raw, leads) {
   const text = String(raw || "").trim();
   if (!text) return { text: "" };

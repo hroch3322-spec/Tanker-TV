@@ -446,7 +446,8 @@ describe("shared roster", () => {
     expect(app).not.toContain("atv_roster_sent");
     expect(app).not.toContain("localStorage.getItem(ROSTER_KEY)");
     expect(app).not.toContain("This browser has changes that only you can see");
-    expect(html).toContain("Save sends your change to everyone right away. You can undo it under Recent changes.");
+    expect(html).toContain("Save sends your change to everyone right away. You can undo it under ");
+    expect(html).toContain('id="edOpenLog">Recent changes</button>');
     expect(html).not.toContain("rosterSend");
     expect(app).toContain("function captureEditorForm()");
     const redraw = app.slice(app.indexOf("const weekBtn"), app.indexOf("const workDay"));
