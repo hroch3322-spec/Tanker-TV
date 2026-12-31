@@ -4,7 +4,10 @@ import { contractLogText, baseError, baseValueText, cleanBase, cleanName, cleanT
 import {
   applyOverlaySplit,
   autoStatus,
+  aircraftId,
+  callSignAt,
   callSignOnDay,
+  isLeadPlane,
   cleanOnboard,
   cleanQuals,
   crewOnDay,
@@ -24,7 +27,7 @@ import {
   phoneDay,
   migrateLeadQuals,
 } from "../src/lib/crews.mjs";
-import { addIso, aloneRole, automaticShown, cleanCompany, cleanLetter, cleanLocText, convertOldCrew, countLead, DAY_STATUS, dayAllowed, dayRuns, defaultOrg, leadShown, pilotIds, qualifiedId, seatKeys, SETUPS, shownCall, shownId, shownStyle, traineeSeat } from "../src/lib/leadPage.mjs";
+import { addIso, aloneRole, automaticShown, cleanCompany, cleanLetter, cleanLocText, convertOldCrew, countLead, DAY_STATUS, dayAllowed, dayRuns, defaultOrg, leadShown, orgWord, pilotIds, qualifiedId, seatKeys, SETUPS, shownCall, shownId, shownStyle, traineeSeat } from "../src/lib/leadPage.mjs";
 import { cleanInitials } from "../src/lib/crews.mjs";
 
 const refuse = (status, error, extra = {}) => ({ error: { status, body: { ok: false, error, ...extra } } });
@@ -81,7 +84,7 @@ export function createRosterStore(opts) {
   const dailyDir = join(root, "daily");
   const savingOffFile = join(root, "saving-off");
 
-  let overlay = { rev: 0, fleet: {}, bases: {}, ships: {}, crews: {}, assigns: [], onboard: {}, status: {}, leads: {}, leadCrews: {}, leadDaysMoved: false, editorLookMoved: false };
+  let overlay = { rev: 0, fleet: {}, bases: {}, ships: {}, crews: {}, assigns: [], onboard: {}, status: {}, leads: {}, leadCrews: {}, leadDaysMoved: false, editorLookMoved: false, pilotsPlanesMoved: false };
   let log = [];
   let saving = true;
   let warning = "";
@@ -163,6 +166,101 @@ export function createRosterStore(opts) {
     }
   }
 
+  function migratePilotsPlanes() {
+    if (overlay.pilotsPlanesMoved) return;
+    const backupName = "kept-before-pilots-planes.json";
+    const backupFile = join(root, backupName);
+    try {
+      mkdirSync(root, { recursive: true });
+      if (existsSync(currentFile) && !existsSync(backupFile)) {
+        writeAtomic(backupFile, readFileSync(currentFile, "utf8"));
+      }
+      const next = clone(overlay);
+      ensureSplit(next);
+      next.ships = next.ships || {};
+      next.crews = next.crews || {};
+      next.assigns = next.assigns || [];
+      const raw = [];
+      const fleet = new Map(bundledFleet.map((row) => [row.id, clone(row)]));
+      for (const [id, row] of Object.entries(next.fleet || {})) {
+        if (!row || (row.record == null && !row.follow)) fleet.delete(id);
+        else if (!row.follow) fleet.set(row.record.id || id, clone(row.record));
+      }
+      for (const row of fleet.values()) raw.push(row);
+      for (const row of raw) {
+        if (!row || row.k !== "lead" || row.role === "hlco") continue;
+        const key = shipKey(row);
+        if (!key) continue;
+        const ship = next.ships[key] || next.ships[String(row.h || "").toLowerCase()] || next.ships[String(row.r || "").toUpperCase()] || {};
+        next.ships[key] = {
+          ...ship,
+          h: String(row.h || ship.h || "").toLowerCase(),
+          r: String(row.r || ship.r || "").toUpperCase(),
+          t: ship.t || row.t || "",
+          sil: ship.sil || row.sil || "",
+          o: ship.o || row.o || "",
+          g: ship.g || row.g || 0,
+          spd: ship.spd != null ? ship.spd : row.spd,
+          su: ship.su != null ? ship.su : row.su,
+          delay: ship.delay != null ? ship.delay : row.delay,
+          color: ship.color || row.color || "",
+          k: "lead",
+        };
+        if (!currentAssign(next.assigns, row.id)) {
+          next.assigns.push({ cs: row.id, h: String(row.h || "").toLowerCase(), r: String(row.r || "").toUpperCase(), from: "2000-01-01", to: null });
+        }
+      }
+      const openByHex = new Map();
+      for (const row of next.assigns) {
+        if (!row || row.to || !row.h) continue;
+        const hex = String(row.h).toLowerCase();
+        if (!openByHex.has(hex)) openByHex.set(hex, []);
+        openByHex.get(hex).push(row);
+      }
+      const day = denverDay(nowMs());
+      for (const [hex, rows] of openByHex) {
+        if (rows.length < 2) continue;
+        const members = new Set();
+        for (const crew of Object.values(next.leadCrews || {})) {
+          for (const id of crew.members || []) members.add(id);
+        }
+        const crewPair = rows.every((row) => members.has(row.cs)) && rows.length === 2;
+        if (crewPair) continue;
+        rows.sort((a, b) => String(b.from || "").localeCompare(String(a.from || "")) || Number(b.at || 0) - Number(a.at || 0));
+        const keep = rows[0];
+        for (const extra of rows.slice(1)) {
+          extra.to = day;
+          extra.toAt = nowMs();
+          log.push({
+            id: "upgrade-" + extra.cs,
+            at: nowMs(),
+            name: "Tanker TV",
+            kind: "lead",
+            key: extra.cs,
+            action: "save",
+            summary: spokenLead(extra.cs) + " · left with no aircraft because " + spokenLead(keep.cs) + " has " + (keep.r || hex),
+            version: next.rev || 0,
+          });
+        }
+      }
+      next.pilotsPlanesMoved = true;
+      overlay = next;
+      if (existsSync(currentFile)) {
+        writeAtomic(currentFile, JSON.stringify({ ...overlay, log }));
+      }
+    } catch (err) {
+      if (existsSync(backupFile)) {
+        try {
+          writeAtomic(currentFile, readFileSync(backupFile, "utf8"));
+          overlay = readJson(currentFile);
+        } catch {
+          // Keep the in-memory roster if the backup cannot be restored.
+        }
+      }
+      warning = "The Lead pilot and aircraft upgrade did not finish. The old roster file was kept.";
+    }
+  }
+
   function crewFor(id) {
     for (const row of Object.values(overlay.leadCrews || {})) {
       if (row && Array.isArray(row.members) && row.members.includes(id)) return row;
@@ -184,18 +282,68 @@ export function createRosterStore(opts) {
     const reg = String(r || "").trim().toUpperCase();
     const open = currentAssign(nextOverlay.assigns, cs);
     if (!hex && !reg) {
-      if (open) open.to = day;
+      if (open) {
+        open.to = day;
+        open.toAt = nowMs();
+      }
       return;
     }
     if (!open || String(open.h || "").toLowerCase() !== hex || String(open.r || "").toUpperCase() !== reg) {
-      if (open) open.to = day;
-      nextOverlay.assigns.push({ cs, h: hex, r: reg, from: day, to: null });
+      if (open) {
+        open.to = day;
+        open.toAt = nowMs();
+      }
+      nextOverlay.assigns.push({ cs, h: hex, r: reg, from: day, to: null, at: nowMs() });
     }
   }
 
   function heldTail(fleet, id) {
-    const row = (fleet || []).find((item) => item.id === id);
-    return { r: (row && row.r) || "", h: (row && row.h) || "", t: (row && row.t) || "" };
+    const row = (fleet || []).find((item) => item.id === id || item.pilotId === id);
+    if (row && (row.r || row.h) && !row.withPilot) return { r: row.r || "", h: row.h || "", t: row.t || "" };
+    const assign = currentAssign(overlay.assigns, id);
+    if (assign) return { r: assign.r || "", h: assign.h || "", t: "" };
+    return { r: "", h: "", t: "" };
+  }
+
+  function findPilot(snap, id) {
+    const plane = (snap.fleet || []).find((item) => item.id === id || item.pilotId === id);
+    const pilot = (snap.pilots || []).find((item) => item.id === id);
+    if (!pilot && !plane) return null;
+    if (plane && plane.k === "lead" && plane.role !== "hlco" && !plane.loose) {
+      return { ...plane, id, r: plane.r || (pilot && pilot.r) || "", h: plane.h || (pilot && pilot.h) || "" };
+    }
+    if (!pilot) return null;
+    return {
+      id,
+      k: "lead",
+      r: pilot.r || "",
+      h: pilot.h || "",
+      t: "",
+      q: pilot.q,
+      trainFor: pilot.trainFor,
+      leadShow: pilot.leadShow,
+      leadTrainee: pilot.leadTrainee,
+      off: pilot.off,
+      offWhy: pilot.offWhy,
+      ms: pilot.ms,
+      withPilot: pilot.withPilot,
+    };
+  }
+
+  function callSignOf(id) {
+    const snap = resolved();
+    const names = (snap.pilots || []).map((row) => {
+      const profile = (overlay.leads[row.id] && overlay.leads[row.id].record) || { org: defaultOrg(row.id) };
+      return { id: row.id, name: row.leadShow || spokenLead(row.id), org: orgWord(profile, row.id) };
+    });
+    const mine = names.find((row) => row.id === id);
+    const name = (mine && mine.name) || spokenLead(id);
+    if (names.filter((row) => row.name === name).length < 2) return name;
+    return name + (mine && mine.org ? " · " + mine.org : "");
+  }
+
+  function staleClient(input) {
+    return overlay.pilotsPlanesMoved && input && input.fromHttp && input.pilotsPlanes !== 1;
   }
 
   function rosterById() {
@@ -228,8 +376,11 @@ export function createRosterStore(opts) {
   }
 
   function isLeadId(id, fleet) {
-    const row = (fleet || []).find((item) => item.id === id);
-    return !!row && row.k === "lead" && row.role !== "hlco" && !row.loose;
+    const row = (fleet || []).find((item) => item.id === id || item.pilotId === id);
+    if (row && row.k === "lead" && row.role !== "hlco" && !row.loose) return true;
+    if (bundledFleet.some((item) => item.id === id && item.k === "lead" && item.role !== "hlco")) return true;
+    const crew = overlay.crews && overlay.crews[id];
+    return !!(crew && crew.kind === "lead" && crew.role !== "hlco");
   }
 
   function leadTouch(ids, crewIds) {
@@ -244,7 +395,7 @@ export function createRosterStore(opts) {
     }
     for (const id of crewIds) crews[id] = overlay.leadCrews && overlay.leadCrews[id] ? clone(overlay.leadCrews[id]) : null;
     const fleetIds = Object.keys(fleet);
-    return { leads, crews, fleet, pilotCrews, assigns: clone(overlay.assigns || []), assignsFor: assignsFor(overlay.assigns, fleetIds) };
+    return { leads, crews, fleet, pilotCrews, ships: clone(overlay.ships || {}), assigns: clone(overlay.assigns || []), assignsFor: assignsFor(overlay.assigns, fleetIds) };
   }
 
   function assignsFor(assigns, ids) {
@@ -288,10 +439,13 @@ export function createRosterStore(opts) {
       if (row) nextOverlay.crews[id] = clone(row);
       else delete nextOverlay.crews[id];
     }
-    const ids = Object.keys(touch.fleet || {});
-    if (ids.length) {
-      const keep = (nextOverlay.assigns || []).filter((row) => !ids.includes(row.cs));
-      nextOverlay.assigns = keep.concat(clone(touch.assignsFor || assignsFor(touch.assigns, ids)));
+    if (touch.assigns) nextOverlay.assigns = clone(touch.assigns);
+    else {
+      const ids = Object.keys(touch.fleet || {});
+      if (ids.length) {
+        const keep = (nextOverlay.assigns || []).filter((row) => !ids.includes(row.cs));
+        nextOverlay.assigns = keep.concat(clone(touch.assignsFor || assignsFor(touch.assigns, ids)));
+      }
     }
   }
 
@@ -342,13 +496,15 @@ export function createRosterStore(opts) {
       ? { ships: overlay.ships || {}, crews: overlay.crews || {}, assigns: overlay.assigns || [] }
       : applyOverlaySplit(bundledFleet, rawFleet.filter((row) => splitsTail(row.k)));
     const resolvedFleet = resolveFleet(rawFleet, split).map((row) => {
+      const pilotKey = row.pilotId || row.id;
       const day = shipDay(row, extra);
-      const hist = overlay.onboard && overlay.onboard[row.id] && overlay.onboard[row.id].history;
+      const hist = overlay.onboard && overlay.onboard[pilotKey] && overlay.onboard[pilotKey].history;
       const current = crewOnDay(hist, day);
-      const savedStatus = overlay.status && overlay.status[row.id] && overlay.status[row.id].record;
+      const savedStatus = overlay.status && overlay.status[pilotKey] && overlay.status[pilotKey].record;
       const next = { ...row };
       if (next.k === "lead") next.q = migrateLeadQuals(next.q, next.trainFor);
       if (next.off && next.offUntil && next.offUntil < day) next.off = false;
+      if (next.aircraftOff && next.aircraftOffUntil && next.aircraftOffUntil < day) next.aircraftOff = false;
       if (current && current.positions) next.onboard = current.positions;
       if (current) next.crewEntered = current.enteredDay;
       const waiting = waitingCrews(hist, day)[0];
@@ -363,11 +519,13 @@ export function createRosterStore(opts) {
         if (next.offUntil) next.statusUntil = next.offUntil;
         else delete next.statusUntil;
       }
-      if (next.k === "lead" && next.role !== "hlco") {
-        const profile = overlay.leads && overlay.leads[row.id] && overlay.leads[row.id].record;
+      if (next.k === "lead" && next.role !== "hlco" && !next.loose) {
+        const profile = overlay.leads && overlay.leads[pilotKey] && overlay.leads[pilotKey].record;
         const square = profile && profile.days && profile.days[day];
         if (next.off) {
           next.ms = "ua";
+          next.pilotOff = true;
+          next.pilotOffWhy = next.offWhy || "";
           delete next.statusUntil;
         } else if (square) {
           next.ms = square;
@@ -376,20 +534,20 @@ export function createRosterStore(opts) {
           next.ms = profile.hold.status;
           delete next.statusUntil;
         }
-        next.trainFor = (overlay.crews[row.id] && overlay.crews[row.id].trainFor) || "";
-        const crew = crewFor(row.id) || certainOldCrew(row.id, day);
+        next.trainFor = (overlay.crews[pilotKey] && overlay.crews[pilotKey].trainFor) || "";
+        const crew = crewFor(pilotKey) || certainOldCrew(pilotKey, day);
         if (crew) {
           const counted = countLead(crew, rosterById(extra));
-          const shown = shownId(crew) || row.id;
+          const shown = shownId(crew) || pilotKey;
           const profiles = {};
           for (const [pid, item] of Object.entries(overlay.leads || {})) profiles[pid] = item && item.record;
           next.leadRole = counted.role;
           next.leadWhy = counted.why;
           next.leadShow = shownCall(crew, shown, profiles, counted.role);
-          next.leadTrainee = traineeSeat(crew.setup, crew.seats, row.id);
-          const mate = (crew.members || []).find((member) => member !== row.id);
+          next.leadTrainee = traineeSeat(crew.setup, crew.seats, pilotKey);
+          const mate = (crew.members || []).find((member) => member !== pilotKey);
           if (mate) next.crewMate = mate;
-          if (shown !== row.id) {
+          if (shown !== pilotKey) {
             next.withPilot = shown;
             next.r = "";
             next.h = "";
@@ -402,9 +560,19 @@ export function createRosterStore(opts) {
           next.leadRole = alone.role;
           next.leadWhy = alone.why;
           next.leadTrainee = !!(next.q && next.q.leadT && !next.q.lead);
-          next.leadShow = leadShown({ id: row.id, k: "lead", leadRole: alone.role === "leadplane" ? "leadplane" : "training", leadTrainee: next.leadTrainee, leadOrg: profile || { org: defaultOrg(row.id) } });
+          next.leadShow = leadShown({ id: pilotKey, k: "lead", leadRole: alone.role === "leadplane" ? "leadplane" : "training", leadTrainee: next.leadTrainee, leadOrg: profile || { org: defaultOrg(pilotKey) } });
           if (alone.role === "leadplane") next.role = "leadplane";
           else delete next.role;
+        }
+        if (next.aircraftOff) {
+          next.ms = next.ms || "ua";
+        }
+      } else if (next.k === "lead" && next.loose) {
+        next.leadShow = next.r || next.id;
+        if (next.aircraftOff) {
+          next.off = true;
+          next.offWhy = next.aircraftOffWhy || "";
+          next.ms = "ua";
         }
       } else if (next.k === "lead") {
         const role = todayRole(next);
@@ -412,7 +580,57 @@ export function createRosterStore(opts) {
         else if (next.role !== "hlco") delete next.role;
       }
       return next;
+    }).filter((row) => {
+      if (row.k !== "lead" || row.role === "hlco" || row.loose) return true;
+      if (row.withPilot) return true;
+      return !!(row.r || row.h);
     });
+    const pilots = [];
+    const seenPilots = new Set();
+    for (const row of rawFleet) {
+      if (!row || row.k !== "lead" || row.role === "hlco") continue;
+      seenPilots.add(row.id);
+    }
+    for (const id of Object.keys(split.crews || {})) {
+      const crew = split.crews[id];
+      if (!(crew && crew.kind === "lead" && crew.role !== "hlco")) continue;
+      if (rawFleet.some((row) => row.id === id)) seenPilots.add(id);
+      else if (overlay.fleet[id] && overlay.fleet[id].record) seenPilots.add(id);
+    }
+    for (const id of seenPilots) {
+      const live = rawFleet.find((row) => row.id === id) || {};
+      const crew = (split.crews && split.crews[id]) || {};
+      const assign = currentAssign(split.assigns, id);
+      const ship = assign ? (split.ships[assign.h] || split.ships[String(assign.r || "").toUpperCase()]) : null;
+      const profile = (overlay.leads[id] && overlay.leads[id].record) || {};
+      const day = dayText(extra && extra.day) || denverDay(nowMs());
+      const plane = resolvedFleet.find((item) => item.pilotId === id || item.id === id);
+      const shared = crewFor(id);
+      const shown = shared ? (shownId(shared) || id) : id;
+      const held = ship || (shared && shown !== id ? (() => {
+        const other = currentAssign(split.assigns, shown);
+        return other ? (split.ships[other.h] || split.ships[String(other.r || "").toUpperCase()]) : null;
+      })() : null);
+      pilots.push({
+        id,
+        r: held ? (held.r || "") : "",
+        h: held ? (held.h || "") : "",
+        aircraftId: held ? aircraftId(held) : "",
+        q: migrateLeadQuals(crew.q || live.q, crew.trainFor || live.trainFor),
+        trainFor: crew.trainFor || "",
+        leadShow: plane && plane.leadShow ? plane.leadShow : leadShown({ id, k: "lead", leadRole: "leadplane", leadOrg: profile.org ? profile : { org: defaultOrg(id) } }),
+        leadTrainee: !!(crew.q && crew.q.leadT && !crew.q.lead),
+        org: profile.org || defaultOrg(id),
+        flyingFor: profile.flyingFor || "fs",
+        first: profile.first || "",
+        last: profile.last || "",
+        off: !!live.off,
+        offWhy: live.offWhy || "",
+        ms: plane && plane.pilotId === id ? plane.ms : (profile.days && profile.days[day]) || (profile.hold && day >= profile.hold.since ? profile.hold.status : ""),
+        withPilot: shared && shown !== id ? shown : "",
+      });
+    }
+    pilots.sort((a, b) => String(a.id).localeCompare(String(b.id), "en", { numeric: true }));
     return {
       rev: overlay.rev,
       fleet: resolvedFleet,
@@ -420,6 +638,8 @@ export function createRosterStore(opts) {
       versions,
       assigns: clone(split.assigns || []),
       ships: clone(split.ships || {}),
+      pilots,
+      pilotsPlanesMoved: overlay.pilotsPlanesMoved === true,
     };
   }
 
@@ -547,6 +767,7 @@ export function createRosterStore(opts) {
         leadDaysMoved: saved.leadDaysMoved === true,
         editorLookMoved: saved.editorLookMoved === true,
         crewSplit: saved.crewSplit === true,
+        pilotsPlanesMoved: saved.pilotsPlanesMoved === true,
       };
       if (Array.isArray(saved.log)) log = saved.log;
       ensureSplit(overlay);
@@ -640,40 +861,56 @@ export function createRosterStore(opts) {
         if (tailChanged && known && (submitted == null || submitted === "") && known[field] != null && known[field] !== "") return known[field];
         return submitted == null || submitted === "" ? fallback : submitted;
       };
-      nextOverlay.ships[key] = {
-        h: hex,
-        r: reg,
-        t: keep("t", "") || "",
-        sil: keep("sil", "") || "",
-        o: keep("o", "") || "",
-        g: base.g || (tailChanged && known ? known.g || 0 : 0),
-        spd: keep("spd", undefined),
-        su: keep("su", undefined),
-        delay: keep("delay", undefined),
-        k: record.k,
-      };
+      if (!(record.k === "lead" && record.role !== "hlco" && input && input.pilotOnly)) {
+        nextOverlay.ships[key] = {
+          h: hex,
+          r: reg,
+          t: keep("t", "") || "",
+          sil: keep("sil", "") || "",
+          o: keep("o", "") || "",
+          g: base.g || (tailChanged && known ? known.g || 0 : 0),
+          spd: keep("spd", undefined),
+          su: keep("su", undefined),
+          delay: keep("delay", undefined),
+          color: keep("color", (known && known.color) || "") || "",
+          k: record.k,
+          off: known && known.off,
+          offWhy: known && known.offWhy,
+          offSince: known && known.offSince,
+          offUntil: known && known.offUntil,
+        };
+      }
     }
     const when = input.day && /^\d{4}-\d{2}-\d{2}$/.test(input.day) ? input.day : day;
     const open = currentAssign(nextOverlay.assigns, record.id);
     const holder = hex ? tailHolder(nextOverlay.assigns, hex, record.id) : null;
     if (holder) {
       const other = currentAssign(nextOverlay.assigns, holder);
-      if (other) other.to = when;
+      if (other) {
+        other.to = when;
+        other.toAt = nowMs();
+      }
     }
     if (!key) {
-      if (open) open.to = when;
+      if (open) {
+        open.to = when;
+        open.toAt = nowMs();
+      }
       return;
     }
     if (!open || open.h !== hex || open.r !== reg) {
-      if (open) open.to = when;
-      nextOverlay.assigns.push({ cs: record.id, h: hex, r: reg, from: when, to: null });
+      if (open) {
+        open.to = when;
+        open.toAt = nowMs();
+      }
+      nextOverlay.assigns.push({ cs: record.id, h: hex, r: reg, from: when, to: null, at: nowMs() });
     }
   }
 
   function recordOf(kind, key) {
     const now = resolved();
     if (kind === "base") return now.bases.find((row) => row.c === key) || null;
-    return now.fleet.find((row) => row.id === key) || null;
+    return now.fleet.find((row) => row.id === key) || now.fleet.find((row) => row.aircraftId === key || row.r === key) || null;
   }
 
   const FIELD_NAMES = {
@@ -849,7 +1086,7 @@ export function createRosterStore(opts) {
     const after = resolved(extra);
     return {
       status: 200,
-      body: { ok: true, rev: overlay.rev, fleet: after.fleet, bases: after.bases, versions: after.versions, assigns: after.assigns, daySig: daySig(after.fleet) },
+      body: { ok: true, rev: overlay.rev, fleet: after.fleet, bases: after.bases, versions: after.versions, assigns: after.assigns, pilots: after.pilots, ships: after.ships, pilotsPlanesMoved: after.pilotsPlanesMoved, daySig: daySig(after.fleet) },
       history: basesChangedForHistory(before.bases, after.bases),
       tracking: true,
     };
@@ -859,14 +1096,15 @@ export function createRosterStore(opts) {
   ensureSplit(overlay);
   migrateLeadDays();
   migrateEditorLook();
+  migratePilotsPlanes();
 
   return {
     snapshot(extra) {
       const snap = resolved(extra);
       return { ...snap, daySig: daySig(snap.fleet), warning, saving };
     },
-    callSignOn(hex, day, fallback) {
-      return callSignOnDay(overlay.assigns || [], hex, day, fallback);
+    callSignOn(hex, day, fallback, whenMs) {
+      return callSignOnDay(overlay.assigns || [], hex, day, fallback, whenMs);
     },
     previewCrews(input) {
       const parsed = parseCrewImport(typeof input.file === "string" ? input.file : JSON.stringify(input.file || input));
@@ -1055,6 +1293,7 @@ export function createRosterStore(opts) {
       return enqueue(() => commit((nextOverlay, nextLog, before) => {
         const named = cleanName(input.name);
         if (named.error) return { error: { status: 400, body: { ok: false, error: named.error } } };
+        if (staleClient(input)) return refuse(409, "Tanker TV was updated. Refresh the page.");
         const kind = input.kind === "base" ? "base" : "fleet";
         if (kind !== "base" && input.record && input.record.q && !input.q) input.q = input.record.q;
         if (input.q) {
@@ -1216,19 +1455,45 @@ export function createRosterStore(opts) {
       return enqueue(() => commit((nextOverlay, nextLog) => {
         const named = cleanName(input.name);
         if (named.error) return { error: { status: 400, body: { ok: false, error: named.error } } };
+        if (staleClient(input)) return refuse(409, "Tanker TV was updated. Refresh the page.");
         const kind = input.kind === "base" ? "base" : "fleet";
         const key = String(input.key || "");
         const version = Number(input.version || 0);
         const liveVersion = currentVersion(kind, key);
-        if (version !== liveVersion) {
+        if (kind !== "fleet" && version !== liveVersion) {
           return { error: { status: 409, body: { ok: false, conflict: true, current: recordOf(kind, key), version: liveVersion, key, kind } } };
         }
-        const beforeRecord = recordOf(kind, key);
-        if (!beforeRecord) return { error: { status: 404, body: { ok: false, error: "That record is not on the roster." } } };
+        const before = resolved();
+        const plane = kind === "fleet" ? before.fleet.find((row) => row.k === "lead" && row.role !== "hlco" && (row.aircraftId === key || row.r === key || (row.loose && row.id === key))) : null;
+        const pilot = kind === "fleet" ? (before.pilots || []).find((row) => row.id === key) : null;
+        const beforeRecord = recordOf(kind, key) || (pilot ? { id: key, k: "lead", r: pilot.r, h: pilot.h } : null);
+        if (!beforeRecord && !plane) return { error: { status: 404, body: { ok: false, error: "That record is not on the roster." } } };
         const bag = kind === "base" ? nextOverlay.bases : nextOverlay.fleet;
-        const touch = kind === "fleet" ? leadTouch([key], Object.keys(nextOverlay.leadCrews || {}).filter((id) => (nextOverlay.leadCrews[id].members || []).includes(key))) : null;
+        const touch = kind === "fleet" ? leadTouch(pilot ? [key] : [], Object.keys(nextOverlay.leadCrews || {}).filter((id) => (nextOverlay.leadCrews[id].members || []).includes(key))) : null;
+        const beforeBundle = kind === "fleet" ? { fleet: clone(nextOverlay.fleet[key] || null), onboard: clone(nextOverlay.onboard[key] || null), status: clone(nextOverlay.status[key] || null), assigns: clone(nextOverlay.assigns || []), ships: clone(nextOverlay.ships || {}), crews: clone(nextOverlay.crews || {}), leads: clone(nextOverlay.leads || {}), leadCrews: clone(nextOverlay.leadCrews || {}) } : undefined;
         nextOverlay.rev += 1;
-        bag[key] = { v: nextOverlay.rev, record: null };
+        if (plane && !pilot) {
+          const hex = String(plane.h || "").toLowerCase();
+          const shipName = shipKey(plane);
+          if (shipName) delete nextOverlay.ships[shipName];
+          if (hex) delete nextOverlay.ships[hex];
+          const day = denverDay(nowMs());
+          for (const row of nextOverlay.assigns || []) {
+            if (!row.to && ((hex && String(row.h || "").toLowerCase() === hex) || String(row.r || "").toUpperCase() === String(plane.r || key).toUpperCase())) {
+              row.to = day;
+              row.toAt = nowMs();
+            }
+          }
+        } else {
+          if (kind === "fleet" && version !== liveVersion && liveVersion) {
+            return { error: { status: 409, body: { ok: false, conflict: true, current: recordOf(kind, key), version: liveVersion, key, kind } } };
+          }
+          bag[key] = { v: nextOverlay.rev, record: null };
+          if (pilot) {
+            assignOnly(nextOverlay, key, "", "", denverDay(nowMs()));
+            delete nextOverlay.crews[key];
+          }
+        }
         nextLog.push({
           id: String(nextOverlay.rev),
           at: nowMs(),
@@ -1239,10 +1504,10 @@ export function createRosterStore(opts) {
           before: beforeRecord,
           after: null,
           summary: `${key} · removed`,
-          version: bag[key].v,
+          version: (bag[key] && bag[key].v) || nextOverlay.rev,
           touch: touch || undefined,
-          saved: touch ? { leads: { [key]: (nextOverlay.leads[key] && nextOverlay.leads[key].v) || 0 }, crews: {}, fleet: { [key]: bag[key].v }, pilotCrews: { [key]: nextOverlay.crews[key] ? clone(nextOverlay.crews[key]) : null }, assignsFor: assignsFor(nextOverlay.assigns, [key]) } : undefined,
-          bundle: kind === "fleet" ? { fleet: clone(nextOverlay.fleet[key]), onboard: clone(nextOverlay.onboard[key] || null), status: clone(nextOverlay.status[key] || null), assigns: clone(nextOverlay.assigns || []), ships: clone(nextOverlay.ships || {}), crews: clone(nextOverlay.crews || {}), leads: clone(nextOverlay.leads || {}), leadCrews: clone(nextOverlay.leadCrews || {}) } : undefined,
+          saved: touch && pilot ? { leads: { [key]: (nextOverlay.leads[key] && nextOverlay.leads[key].v) || 0 }, crews: {}, fleet: { [key]: (bag[key] && bag[key].v) || nextOverlay.rev }, pilotCrews: { [key]: nextOverlay.crews[key] ? clone(nextOverlay.crews[key]) : null }, assignsFor: assignsFor(nextOverlay.assigns, [key]) } : undefined,
+          bundle: beforeBundle,
         });
         return {};
       }));
@@ -1251,8 +1516,27 @@ export function createRosterStore(opts) {
       return enqueue(() => commit((nextOverlay, nextLog) => {
         const named = cleanName(input.name);
         if (named.error) return { error: { status: 400, body: { ok: false, error: named.error } } };
+        if (staleClient(input)) return refuse(409, "Tanker TV was updated. Refresh the page.");
         const entry = nextLog.find((row) => row.id === String(input.id));
         if (!entry) return { error: { status: 404, body: { ok: false, error: "That change is not in the log." } } };
+        if (entry.kind === "plane" && entry.bundle) {
+          const shipName = shipKey(entry.after || {}) || String(entry.key || "");
+          const liveShip = (overlay.ships && (overlay.ships[shipName] || overlay.ships[String((entry.after && entry.after.h) || "").toLowerCase()] || overlay.ships[String(entry.key || "").toUpperCase()])) || null;
+          const sameShip = (left, right) => ["h", "r", "t", "sil", "o", "spd", "color", "off", "offWhy"].every((field) => String((left && left[field]) ?? "") === String((right && right[field]) ?? ""));
+          if (!sameShip(liveShip, entry.after)) return refuse(409, "Someone else changed this leadplane since that save. Undo was not applied.");
+          const hex = String((entry.after && entry.after.h) || (liveShip && liveShip.h) || "").toLowerCase();
+          const nowHeld = (overlay.assigns || []).filter((row) => row && !row.to && hex && String(row.h || "").toLowerCase() === hex).map((row) => row.cs).sort().join(",");
+          const thenHeld = (entry.afterAssigns || overlay.assigns || []).filter((row) => row && !row.to && hex && String(row.h || "").toLowerCase() === hex).map((row) => row.cs).sort().join(",");
+          if (entry.afterAssigns && JSON.stringify(overlay.assigns || []) !== JSON.stringify(entry.afterAssigns)) return refuse(409, "Someone else changed who has this leadplane since that save. Undo was not applied.");
+          if (entry.afterAssigns && nowHeld !== thenHeld) return refuse(409, "Someone else changed who has this leadplane since that save. Undo was not applied.");
+          const beforeShip = entry.bundle.ships && (entry.bundle.ships[shipName] || entry.bundle.ships[String(entry.key || "")] || Object.values(entry.bundle.ships)[0]);
+          if (beforeShip) nextOverlay.ships[shipName] = clone(beforeShip);
+          else if (shipName) delete nextOverlay.ships[shipName];
+          if (entry.bundle.assigns) nextOverlay.assigns = clone(entry.bundle.assigns);
+          nextOverlay.rev += 1;
+          nextLog.push({ id: String(nextOverlay.rev), at: nowMs(), name: named.name, kind: "plane", key: entry.key, action: "undo", before: entry.after, after: entry.before, summary: "Undo · " + entry.summary, version: nextOverlay.rev });
+          return {};
+        }
         if ((entry.kind === "lead" || entry.kind === "lead-days") && entry.touch) {
           if (touchChanged(entry)) return refuse(409, "Someone else changed this Lead since that save. Undo was not applied.");
           restoreTouch(nextOverlay, entry.touch);
@@ -1372,6 +1656,11 @@ export function createRosterStore(opts) {
         } else {
           nextOverlay.rev += 1;
         }
+        if (kind === "fleet" && entry.before && splitsTail(entry.before.k) && !entry.bundle) {
+          applyCrewSave(nextOverlay, entry.before, { day: denverDay(nowMs()), moveTail: true, pilotOnly: entry.before.k === "lead" }, denverDay(nowMs()));
+        } else if (kind === "fleet" && !entry.before && entry.after && splitsTail(entry.after.k) && !entry.bundle) {
+          assignOnly(nextOverlay, entry.after.id, "", "", denverDay(nowMs()));
+        }
         nextLog.push({
           id: String(nextOverlay.rev),
           at: nowMs(),
@@ -1425,7 +1714,7 @@ export function createRosterStore(opts) {
     },
     leadPage(id, extra) {
       const snap = resolved(extra);
-      const row = snap.fleet.find((item) => item.id === id);
+      const row = findPilot(snap, id);
       if (!row || row.k !== "lead" || row.role === "hlco") return null;
       const saved = (overlay.leads[id] && overlay.leads[id].record) || { org: defaultOrg(id), days: {}, dayRev: {} };
       const profile = { ...saved };
@@ -1461,10 +1750,20 @@ export function createRosterStore(opts) {
         suggested,
         oldCrew,
         aits: knownAits(),
-        fleet: snap.fleet.filter((item) => item.k === "lead" && item.role !== "hlco" && !item.loose).map((item) => {
+        fleet: (snap.pilots || []).map((item) => {
           const saved = (overlay.leads[item.id] && overlay.leads[item.id].record) || {};
           return { id: item.id, r: item.r, h: item.h, q: item.q, trainFor: item.trainFor, leadShow: item.leadShow, withPilot: item.withPilot, leadTrainee: item.leadTrainee, org: saved.org || defaultOrg(item.id), flyingFor: saved.flyingFor || "fs", first: saved.first || "", last: saved.last || "" };
         }),
+        planes: (snap.fleet || []).filter((item) => item.k === "lead" && item.role !== "hlco").map((item) => ({
+          id: item.aircraftId || item.r || item.id,
+          r: item.r,
+          h: item.h,
+          t: item.t,
+          pilotId: item.pilotId || (item.loose ? "" : item.id),
+          leadShow: item.loose ? "" : item.leadShow,
+          off: !!(item.aircraftOff || (item.loose && item.off)),
+          offWhy: item.aircraftOffWhy || (item.loose ? item.offWhy : "") || "",
+        })),
         qualsChanged: lastQualDay(id),
         row: { id: row.id, r: row.r, h: row.h, q: row.q, trainFor: row.trainFor, ms: row.ms, leadShow: row.leadShow, leadRole: row.leadRole, leadWhy: row.leadWhy, withPilot: row.withPilot, leadTrainee: row.leadTrainee },
       };
@@ -1476,7 +1775,13 @@ export function createRosterStore(opts) {
         const named = cleanName(input.name);
         if (named.error) return refuse(400, named.error);
         const id = String(input.key || "");
-        const live = before.fleet.find((row) => row.id === id);
+        if (staleClient(input)) return refuse(409, "Tanker TV was updated. Refresh the page.");
+        let live = findPilot(before, id);
+        if ((!live || live.k !== "lead" || live.role === "hlco") && input.add && /^[A-Z]-\d+$/i.test(id)) {
+          nextOverlay.crews[id] = { cs: id, kind: "lead", q: emptyQuals() };
+          nextOverlay.fleet[id] = { v: (nextOverlay.rev || 0) + 1, record: { id, k: "lead", r: "", h: "", t: "", o: "", g: 0, v: false } };
+          live = { id, k: "lead", r: "", h: "" };
+        }
         if (!live || live.k !== "lead" || live.role === "hlco") return refuse(400, "That Lead is not on this page.");
         const version = Number(input.version || 0);
         const liveVersion = (overlay.leads[id] && overlay.leads[id].v) || 0;
@@ -1633,7 +1938,7 @@ export function createRosterStore(opts) {
         if (crewRecord) nextOverlay.leadCrews[crewRecord.id] = crewRecord;
         const shownPilot = crewRecord ? shownId(crewRecord) || id : id;
         const crewMembers = crewRecord ? crewRecord.members || [id] : [id];
-        if (input.record || (aircraft && aircraft !== "auto")) {
+        if (input.record || input.q || (aircraft && aircraft !== "auto") || crewRecord) {
           const nextTail = { ...live, ...(input.record || {}) };
           nextTail.id = id;
           if (input.q) nextTail.q = migrateLeadQuals(input.q, "");
@@ -1674,13 +1979,19 @@ export function createRosterStore(opts) {
             tailH = (shownLive && shownLive.h) || "";
           }
           const holder = tailH ? tailHolder(nextOverlay.assigns, tailH, shownPilot) : null;
-          if (holder && !crewMembers.includes(holder) && input.moveTail !== true) return refuse(409, "Move " + tailR + " from " + holder + " to " + shownPilot + "? " + holder + " will have no aircraft.", { moveTail: true, from: holder, to: shownPilot, tail: tailR });
+          if (holder && !crewMembers.includes(holder) && input.moveTail !== true) return refuse(409, callSignOf(holder) + " has " + tailR + ". Give it to " + callSignOf(shownPilot) + "? " + callSignOf(holder) + " will have no aircraft.", { moveTail: true, from: holder, to: shownPilot, tail: tailR });
           for (const member of crewMembers) {
             if (member !== shownPilot) assignOnly(nextOverlay, member, "", "", day);
           }
           nextTail.r = shownPilot === id ? tailR : "";
           nextTail.h = shownPilot === id ? tailH : "";
-          applyCrewSave(nextOverlay, nextTail, { ...input, q: nextTail.q, day, moveTail: true }, day);
+          if (tailH || tailR) {
+            const key = shipKey({ h: tailH, r: tailR });
+            if (key && !nextOverlay.ships[key]) {
+              nextOverlay.ships[key] = { h: tailH, r: tailR, t: "", sil: "", o: "", g: 0, k: "lead" };
+            }
+          }
+          applyCrewSave(nextOverlay, nextTail, { ...input, q: nextTail.q, day, moveTail: true, pilotOnly: true }, day);
           nextOverlay.fleet[id] = { v: nextOverlay.rev, record: rosterFields(nextTail) };
           if (shownPilot !== id) assignOnly(nextOverlay, shownPilot, tailR, tailH, day);
         } else if (crewRecord && shownPilot !== id) {
@@ -1707,10 +2018,107 @@ export function createRosterStore(opts) {
         nextLog.push({
           id: String(nextOverlay.rev), at: nowMs(), name: named.name, kind: "lead", key: id, action: "save",
           before: prev, after: record,
-          summary: spokenLead(id) + " · Lead page saved" + dayNote + (input.record && !!live.off !== !!input.record.off ? (input.record.off ? " · Unavailable" + (input.record.offWhy ? ": " + input.record.offWhy : "") : " · Unavailable removed") : ""),
+          summary: spokenLead(id) + " · Lead page saved" + (aircraft === "none" && (live.r || live.h) ? " · took off " + (live.r || live.h) : (aircraft && aircraft !== "auto" && aircraft !== "none" && String(aircraft === "other" ? input.otherTail || "" : aircraft).toUpperCase() !== String(live.r || "").toUpperCase() ? " · attached " + String(aircraft === "other" ? input.otherTail || "" : aircraft).toUpperCase() : "")) + (input.q && JSON.stringify(migrateLeadQuals(input.q, "")) !== JSON.stringify(migrateLeadQuals(live.q, live.trainFor)) ? " · quals" : "") + dayNote + (input.record && !!live.off !== !!input.record.off ? (input.record.off ? " · Unavailable" + (input.record.offWhy ? ": " + input.record.offWhy : "") : " · Unavailable removed") : ""),
           version: nextOverlay.rev,
           touch,
           saved,
+        });
+        return {};
+      }, input.day ? { day: input.day } : undefined));
+    },
+    planePage(id) {
+      const snap = resolved();
+      const key = String(id || "").toUpperCase();
+      const row = snap.fleet.find((item) => item.k === "lead" && item.role !== "hlco" && (String(item.aircraftId || "").toUpperCase() === key || String(item.r || "").toUpperCase() === key || String(item.id || "").toUpperCase() === key || String(item.h || "").toLowerCase() === String(id || "").toLowerCase()));
+      if (!row) return null;
+      const shipKeyName = shipKey(row);
+      const ship = (overlay.ships && (overlay.ships[shipKeyName] || overlay.ships[row.h] || overlay.ships[row.r])) || {};
+      const history = (overlay.assigns || []).filter((item) => item && ((row.h && String(item.h || "").toLowerCase() === String(row.h).toLowerCase()) || (row.r && String(item.r || "").toUpperCase() === String(row.r).toUpperCase()))).slice().sort((a, b) => String(b.from || "").localeCompare(String(a.from || "")) || Number(b.at || 0) - Number(a.at || 0));
+      return {
+        id: row.aircraftId || row.r || row.id,
+        row: {
+          id: row.aircraftId || row.r || row.id,
+          r: row.r || "",
+          h: row.h || "",
+          t: row.t || "",
+          sil: row.sil || "",
+          o: row.o || "",
+          spd: row.spd,
+          color: row.color || ship.color || "",
+          off: !!(ship.off || row.aircraftOff),
+          offWhy: ship.offWhy || row.aircraftOffWhy || "",
+          offSince: ship.offSince || row.aircraftOffSince || "",
+          pilotId: row.loose ? "" : (row.pilotId || row.id),
+          leadShow: row.loose ? "" : row.leadShow,
+        },
+        pilots: snap.pilots || [],
+        history: history.map((item) => ({ cs: item.cs, from: item.from, to: item.to, at: item.at || null, leadShow: callSignOf(item.cs) })),
+        version: (overlay.ships[shipKeyName] && overlay.ships[shipKeyName].v) || 0,
+      };
+    },
+    savePlane(input) {
+      return enqueue(() => commit((nextOverlay, nextLog, before) => {
+        if (staleClient(input)) return refuse(409, "Tanker TV was updated. Refresh the page.");
+        const named = cleanName(input.name);
+        if (named.error) return refuse(400, named.error);
+        ensureSplit(nextOverlay);
+        const keyIn = String(input.key || "");
+        const live = before.fleet.find((item) => item.k === "lead" && item.role !== "hlco" && (item.aircraftId === keyIn || item.r === keyIn || item.id === keyIn || item.h === keyIn));
+        if (!live && !input.add) return refuse(404, "That leadplane is not on this page.");
+        const day = input.day && /^\d{4}-\d{2}-\d{2}$/.test(input.day) ? input.day : denverDay(nowMs());
+        const rec = input.record || {};
+        const reg = String(rec.r || (live && live.r) || "").trim().toUpperCase();
+        const hex = String(rec.h || (live && live.h) || hexForNNumber(reg) || "").trim().toLowerCase();
+        const key = shipKey({ h: hex, r: reg });
+        if (!key) return refuse(400, "A leadplane needs an N-number.");
+        const color = String(rec.color || "").trim();
+        if (color.length > 30) return refuse(400, "Color must be 30 characters or less.");
+        const prev = nextOverlay.ships[key] || {};
+        const beforeShip = clone(prev);
+        nextOverlay.ships[key] = {
+          ...prev,
+          h: hex,
+          r: reg,
+          t: rec.t != null ? String(rec.t) : (prev.t || ""),
+          sil: rec.sil != null ? String(rec.sil) : (prev.sil || ""),
+          o: rec.o != null ? String(rec.o) : (prev.o || ""),
+          spd: rec.spd != null && rec.spd !== "" ? Number(rec.spd) : prev.spd,
+          su: rec.su != null ? rec.su : prev.su,
+          delay: rec.delay != null ? rec.delay : prev.delay,
+          color,
+          k: "lead",
+          off: rec.off === true,
+          offWhy: rec.off ? String(rec.offWhy || "") : "",
+          offSince: rec.off ? (prev.offSince || day) : "",
+        };
+        if (input.pilotId) {
+          const pilotId = String(input.pilotId);
+          const current = live && !live.loose ? (live.pilotId || live.id) : "";
+          if (pilotId !== current) {
+            const held = heldTail(before.fleet, pilotId);
+            if ((held.h || held.r) && input.movePilot !== true) {
+              return refuse(409, callSignOf(pilotId) + " has " + (held.r || held.h) + " now. Move them to " + reg + "?", { movePilot: true, from: held.r, to: reg, pilot: pilotId });
+            }
+            const holder = hex ? tailHolder(nextOverlay.assigns, hex, pilotId) : null;
+            if (holder && input.moveTail !== true) {
+              return refuse(409, callSignOf(holder) + " has " + reg + ". Give it to " + callSignOf(pilotId) + "? " + callSignOf(holder) + " will have no aircraft.", { moveTail: true, from: holder, to: pilotId, tail: reg });
+            }
+            if (holder) assignOnly(nextOverlay, holder, "", "", day);
+            if (current && current !== pilotId) assignOnly(nextOverlay, current, "", "", day);
+            assignOnly(nextOverlay, pilotId, reg, hex, day);
+          }
+        } else if (input.takeOff) {
+          const current = live && !live.loose ? (live.pilotId || live.id) : "";
+          if (current) assignOnly(nextOverlay, current, "", "", day);
+        }
+        nextOverlay.rev += 1;
+        nextLog.push({
+          id: String(nextOverlay.rev), at: nowMs(), name: named.name, kind: "plane", key: reg || key, action: "save",
+          before: beforeShip, after: clone(nextOverlay.ships[key]),
+          summary: (reg || key) + " · leadplane saved" + (input.takeOff ? " · took the pilot off" : input.pilotId && String(input.pilotId) !== String((live && live.pilotId) || "") ? " · attached " + callSignOf(String(input.pilotId)) : "") + (beforeShip && rec.o != null && String(rec.o) !== String(beforeShip.o || "") ? " · owner" : "") + (beforeShip && rec.color != null && String(rec.color) !== String(beforeShip.color || "") ? " · color" : ""),
+          version: nextOverlay.rev,
+          afterAssigns: clone(nextOverlay.assigns || []),
+          bundle: { ships: { [key]: beforeShip }, assigns: clone(before.assigns || []) },
         });
         return {};
       }, input.day ? { day: input.day } : undefined));
@@ -1720,7 +2128,8 @@ export function createRosterStore(opts) {
         const named = cleanName(input.name);
         if (named.error) return refuse(400, named.error);
         const id = String(input.key || "");
-        const live = before.fleet.find((row) => row.id === id);
+        if (staleClient(input)) return refuse(409, "Tanker TV was updated. Refresh the page.");
+        const live = findPilot(before, id);
         if (!live || live.k !== "lead" || live.role === "hlco") return refuse(400, "My days is only for a Lead.");
         const today = input.day && /^\d{4}-\d{2}-\d{2}$/.test(input.day) ? input.day : denverDay(nowMs());
         const changes = Array.isArray(input.days) ? input.days : [];

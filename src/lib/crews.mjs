@@ -268,17 +268,56 @@ export function rangesOverlap(a, b) {
   return a && b && a[0] <= b[1] && b[0] <= a[1];
 }
 
-export function callSignOnDay(assigns, hex, day, fallback) {
+function assignWhenMs(row, end) {
+  if (!row) return null;
+  if (end) {
+    if (row.toAt != null && Number.isFinite(Number(row.toAt))) return Number(row.toAt);
+    return null;
+  }
+  if (row.at != null && Number.isFinite(Number(row.at))) return Number(row.at);
+  return null;
+}
+
+function assignCovers(row, hex, day, whenMs) {
+  if (String(row.h || "").toLowerCase() !== hex) return false;
+  const ymd = String(day || "").slice(0, 10);
+  const startAt = assignWhenMs(row, false);
+  const endAt = assignWhenMs(row, true);
+  if (whenMs != null) {
+    if (startAt != null) {
+      if (whenMs < startAt) return false;
+    } else if (row.from && ymd && ymd < row.from) return false;
+    if (endAt != null) {
+      if (whenMs >= endAt) return false;
+    } else if (row.to && ymd && ymd >= row.to) return false;
+    return true;
+  }
+  if (row.from && ymd && ymd < row.from) return false;
+  if (row.to && ymd && ymd >= row.to) return false;
+  return true;
+}
+
+export function callSignOnDay(assigns, hex, day, fallback, whenMs) {
   const h = String(hex || "").toLowerCase();
   const ymd = String(day || "").slice(0, 10);
+  const at = whenMs == null || whenMs === "" ? null : Number(whenMs);
   let found = null;
   for (const row of assigns || []) {
-    if (String(row.h || "").toLowerCase() !== h) continue;
-    if (row.from && ymd < row.from) continue;
-    if (row.to && ymd >= row.to) continue;
-    if (!found || String(row.from || "") >= String(found.from || "")) found = row;
+    if (!assignCovers(row, h, ymd, Number.isFinite(at) ? at : null)) continue;
+    const rank = assignWhenMs(row, false) != null ? assignWhenMs(row, false) : Date.parse(String(row.from || ASSIGN_START) + "T00:00:00Z");
+    const prev = found ? (assignWhenMs(found, false) != null ? assignWhenMs(found, false) : Date.parse(String(found.from || ASSIGN_START) + "T00:00:00Z")) : -Infinity;
+    if (!found || rank >= prev) found = row;
   }
   return found ? found.cs : fallback || "";
+}
+
+export function callSignAt(assigns, hex, when, fallback) {
+  const ms = when == null || when === "" ? null : (Number(when) < 1e12 ? Number(when) * 1000 : Number(when));
+  let day = "";
+  if (ms != null && Number.isFinite(ms)) {
+    day = new Date(ms).toISOString().slice(0, 10);
+  }
+  return callSignOnDay(assigns, hex, day, fallback, ms);
 }
 
 export function currentAssign(assigns, cs) {
@@ -320,6 +359,7 @@ export function migrateSplit(fleet) {
         spd: row.spd,
         su: row.su,
         delay: row.delay,
+        color: row.color || "",
         k: row.k,
       };
     }
@@ -344,8 +384,31 @@ export function migrateSplit(fleet) {
   return { ships, crews, assigns };
 }
 
-const SHIP_FIELDS = ["h", "r", "t", "sil", "o", "g", "spd", "su", "delay"];
+const SHIP_FIELDS = ["h", "r", "t", "sil", "o", "g", "spd", "su", "delay", "color"];
 const CREW_CAL = ["mp", "sc", "do", "wk", "wkAdd", "wkSkip", "staff7", "leadMatch", "hb", "src"];
+
+export function aircraftId(ship) {
+  const reg = String(ship && ship.r || "").trim().toUpperCase();
+  if (reg) return reg;
+  const hex = String(ship && ship.h || "").trim().toLowerCase();
+  return hex || "";
+}
+
+export function isLeadPlane(row) {
+  return !!row && row.k === "lead" && row.role !== "hlco";
+}
+
+function shipOffFields(ship) {
+  const next = {};
+  if (ship && ship.off) {
+    next.aircraftOff = true;
+    next.aircraftOffWhy = ship.offWhy || "";
+    if (ship.offSince) next.aircraftOffSince = ship.offSince;
+    if (ship.offUntil) next.aircraftOffUntil = ship.offUntil;
+  }
+  if (ship && ship.color) next.color = ship.color;
+  return next;
+}
 
 export function resolveFleet(fleet, split) {
   if (!split || !split.crews) return (fleet || []).map((row) => ({ ...row }));
@@ -359,6 +422,7 @@ export function resolveFleet(fleet, split) {
     const crew = split.crews[row.id] || { cs: row.id, kind: row.k, q: emptyQuals() };
     const assign = currentAssign(split.assigns, row.id);
     const ship = assign ? split.ships[assign.h] || split.ships[String(assign.r || "").toUpperCase()] : null;
+    const leadPlane = (crew.kind || row.k) === "lead" && crew.role !== "hlco" && row.role !== "hlco";
     const next = { ...row, id: row.id, k: crew.kind || row.k };
     for (const key of CREW_CAL) {
       if (crew[key] != null) next[key] = crew[key];
@@ -372,6 +436,15 @@ export function resolveFleet(fleet, split) {
       if (assign.h) next.h = assign.h;
       if (assign.r) next.r = assign.r;
       used.add(shipKey(ship) || assign.h);
+      if (leadPlane) {
+        next.pilotId = row.id;
+        next.aircraftId = aircraftId(ship) || aircraftId(assign);
+        Object.assign(next, shipOffFields(ship));
+        if (row.off) {
+          next.pilotOff = true;
+          next.pilotOffWhy = row.offWhy || "";
+        }
+      }
     } else {
       next.r = "";
       next.h = "";
@@ -401,7 +474,10 @@ export function resolveFleet(fleet, split) {
       spd: ship.spd,
       su: ship.su,
       delay: ship.delay,
+      color: ship.color || "",
+      aircraftId: aircraftId(ship) || id,
       loose: true,
+      ...shipOffFields(ship),
     });
   }
   return out;
@@ -433,6 +509,7 @@ export function applyOverlaySplit(base, overlayFleet) {
       spd: row.spd,
       su: row.su,
       delay: row.delay,
+      color: row.color || (split.ships[key] && split.ships[key].color) || "",
       k: row.k,
     };
     const open = currentAssign(split.assigns, row.id);

@@ -32,6 +32,7 @@ export type TacKind = "base" | "air" | "fire" | "gndoff" | "nosig";
 
 export type TacShip = {
   id: string;
+  label?: string;
   reg: string;
   type: string;
   daysOff: boolean;
@@ -284,8 +285,9 @@ export function tacLastSeenPlace(row: LastSeenRow, atBase: Pick<Base, "c" | "n" 
 
 /** One ship line on the Tac Report page. */
 export function tacShipHTML(s: TacShip, loose: boolean, extraHTML = ""): string {
-  const id = `<span class="mono tacid">${esc(s.id)}</span>`;
-  if (loose && s.outside) return `<li><button type="button" class="mono tacid tacfind" data-tacfind="${esc(s.id)}" title="Show on the map">${esc(s.id)}</button><span class="tacwhere">${esc(s.where)}</span>${extraHTML}</li>`;
+  const shown = s.label || s.id;
+  const id = `<span class="mono tacid">${esc(shown)}</span>`;
+  if (loose && s.outside) return `<li><button type="button" class="mono tacid tacfind" data-tacfind="${esc(s.id)}" title="Show on the map">${esc(shown)}</button><span class="tacwhere">${esc(s.where)}</span>${extraHTML}</li>`;
   if (loose && (s.seen || s.worded)) return `<li>${id}<span class="tacwhere">${esc(s.where)}</span>${extraHTML}</li>`;
   const dutyCls = s.daysOff ? "off" : s.duty === "Off MAP" ? "shut" : s.onContract ? "contract" : "";
   const extra = loose ? `<span class="mono">${s.near ? esc(s.near) : "—"}</span>` : `<span class="${dutyCls}">${esc(s.duty)}</span>`;

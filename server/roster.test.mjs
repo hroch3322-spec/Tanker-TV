@@ -69,7 +69,7 @@ describe("shared roster", () => {
   it("refuses writes when signed out, without a token, or with a bad token", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "atv-roster-"));
     const port = await boot(dataDir);
-    const body = JSON.stringify({ kind: "fleet", key: "T-900", version: 0, record: sampleTail(), name: "Pat" });
+    const body = JSON.stringify({ kind: "fleet", key: "T-900", version: 0, record: sampleTail(), name: "Pat", pilotsPlanes: 1 });
     const signedOut = await fetch(`http://127.0.0.1:${port}/api/roster/save`, { method: "POST", headers: { "Content-Type": "application/json" }, body });
     expect(signedOut.status).toBe(401);
     const cookie = await signIn(port);
@@ -87,15 +87,15 @@ describe("shared roster", () => {
     const cookie = await signIn(port);
     const token = await editorToken(port, cookie);
     const headers = { "Content-Type": "application/json", Cookie: cookie, "X-Editor-Token": token };
-    const saved = await fetch(`http://127.0.0.1:${port}/api/roster/save`, { method: "POST", headers, body: JSON.stringify({ kind: "fleet", key: "T-900", version: 0, record: sampleTail(), name: "Pat" }) });
+    const saved = await fetch(`http://127.0.0.1:${port}/api/roster/save`, { method: "POST", headers, body: JSON.stringify({ kind: "fleet", key: "T-900", version: 0, record: sampleTail(), name: "Pat", pilotsPlanes: 1 }) });
     expect(saved.status).toBe(200);
     const again = await fetch(`http://127.0.0.1:${port}/api/roster`, { headers: { Cookie: cookie } }).then((r) => r.json());
     expect(again.fleet.some((row) => row.id === "T-900")).toBe(true);
-    const stale = await fetch(`http://127.0.0.1:${port}/api/roster/save`, { method: "POST", headers, body: JSON.stringify({ kind: "fleet", key: "T-900", version: 0, record: { ...sampleTail(), o: "Other" }, name: "Pat" }) });
+    const stale = await fetch(`http://127.0.0.1:${port}/api/roster/save`, { method: "POST", headers, body: JSON.stringify({ kind: "fleet", key: "T-900", version: 0, record: { ...sampleTail(), o: "Other" }, name: "Pat", pilotsPlanes: 1 }) });
     expect(stale.status).toBe(409);
     const [a, b] = await Promise.all([
-      fetch(`http://127.0.0.1:${port}/api/roster/save`, { method: "POST", headers, body: JSON.stringify({ kind: "fleet", key: "T-900", version: 1, record: { ...sampleTail(), o: "One" }, name: "Pat" }) }),
-      fetch(`http://127.0.0.1:${port}/api/roster/save`, { method: "POST", headers, body: JSON.stringify({ kind: "fleet", key: "T-900", version: 1, record: { ...sampleTail(), o: "Two" }, name: "Sam" }) }),
+      fetch(`http://127.0.0.1:${port}/api/roster/save`, { method: "POST", headers, body: JSON.stringify({ kind: "fleet", key: "T-900", version: 1, record: { ...sampleTail(), o: "One" }, name: "Pat", pilotsPlanes: 1 }) }),
+      fetch(`http://127.0.0.1:${port}/api/roster/save`, { method: "POST", headers, body: JSON.stringify({ kind: "fleet", key: "T-900", version: 1, record: { ...sampleTail(), o: "Two" }, name: "Sam", pilotsPlanes: 1 }) }),
     ]);
     expect([a.status, b.status].sort()).toEqual([200, 409]);
     child.kill("SIGTERM");
@@ -127,7 +127,7 @@ describe("shared roster", () => {
     const saved = await fetch(`http://127.0.0.1:${port}/api/roster/save`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie, "X-Editor-Token": token },
-      body: JSON.stringify({ kind: "fleet", key: "T-900", version: 0, record: sampleTail(), name: "Pat" }),
+      body: JSON.stringify({ kind: "fleet", key: "T-900", version: 0, record: sampleTail(), name: "Pat", pilotsPlanes: 1 }),
     });
     expect(saved.status).toBe(503);
   }, 20000);
@@ -141,7 +141,7 @@ describe("shared roster", () => {
     const saved = await fetch(`http://127.0.0.1:${port}/api/roster/save`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie, "X-Editor-Token": token },
-      body: JSON.stringify({ kind: "fleet", key: "T-900", version: 0, record: sampleTail(), name: "Pat" }),
+      body: JSON.stringify({ kind: "fleet", key: "T-900", version: 0, record: sampleTail(), name: "Pat", pilotsPlanes: 1 }),
     });
     expect(saved.status).toBe(503);
     const roster = await fetch(`http://127.0.0.1:${port}/api/roster`, { headers: { Cookie: cookie } }).then((r) => r.json());
@@ -155,24 +155,24 @@ describe("shared roster", () => {
     const token = await editorToken(port, cookie);
     const headers = { "Content-Type": "application/json", Cookie: cookie, "X-Editor-Token": token };
     const ship = fleet.find((row) => row.id === "T-01");
-    const renamed = await fetch(`http://127.0.0.1:${port}/api/roster/save`, { method: "POST", headers, body: JSON.stringify({ kind: "fleet", key: "T-01", version: 0, record: { ...ship, id: "T-01A" }, name: "Pat" }) }).then((r) => r.json());
+    const renamed = await fetch(`http://127.0.0.1:${port}/api/roster/save`, { method: "POST", headers, body: JSON.stringify({ kind: "fleet", key: "T-01", version: 0, record: { ...ship, id: "T-01A" }, name: "Pat", pilotsPlanes: 1 }) }).then((r) => r.json());
     expect(renamed.fleet.some((row) => row.id === "T-01A")).toBe(true);
     expect(renamed.fleet.some((row) => row.id === "T-01")).toBe(false);
     const log = await fetch(`http://127.0.0.1:${port}/api/roster/log`, { headers: { Cookie: cookie, "X-Editor-Token": token } }).then((r) => r.json());
-    const undo = await fetch(`http://127.0.0.1:${port}/api/roster/undo`, { method: "POST", headers, body: JSON.stringify({ id: log.rows[0].id, name: "Pat" }) }).then((r) => r.json());
+    const undo = await fetch(`http://127.0.0.1:${port}/api/roster/undo`, { method: "POST", headers, body: JSON.stringify({ id: log.rows[0].id, name: "Pat", pilotsPlanes: 1 }) }).then((r) => r.json());
     expect(undo.fleet.some((row) => row.id === "T-01")).toBe(true);
     const version = undo.versions.fleet["T-01"];
-    await fetch(`http://127.0.0.1:${port}/api/roster/save`, { method: "POST", headers, body: JSON.stringify({ kind: "fleet", key: "T-01", version, record: { ...ship, o: "Changed" }, name: "Pat" }) });
+    await fetch(`http://127.0.0.1:${port}/api/roster/save`, { method: "POST", headers, body: JSON.stringify({ kind: "fleet", key: "T-01", version, record: { ...ship, o: "Changed" }, name: "Pat", pilotsPlanes: 1 }) });
     const later = await fetch(`http://127.0.0.1:${port}/api/roster/log`, { headers: { Cookie: cookie, "X-Editor-Token": token } }).then((r) => r.json());
     const oldUndo = later.rows.find((row) => row.summary.includes("renamed"));
-    const refused = await fetch(`http://127.0.0.1:${port}/api/roster/undo`, { method: "POST", headers, body: JSON.stringify({ id: oldUndo.id, name: "Pat" }) });
+    const refused = await fetch(`http://127.0.0.1:${port}/api/roster/undo`, { method: "POST", headers, body: JSON.stringify({ id: oldUndo.id, name: "Pat", pilotsPlanes: 1 }) });
     expect(refused.status).toBe(409);
   }, 20000);
 
   it("lets an untouched record follow a new bundled roster and keeps an edit", () => {
     const dataDir = mkdtempSync(join(tmpdir(), "atv-roster-"));
     const store = createRosterStore({ dataDir, fleet, bases });
-    return store.save({ kind: "fleet", key: "T-01", version: 0, record: { ...fleet.find((row) => row.id === "T-01"), o: "Edited" }, name: "Pat" }).then(() => {
+    return store.save({ kind: "fleet", key: "T-01", version: 0, record: { ...fleet.find((row) => row.id === "T-01"), o: "Edited" }, name: "Pat", pilotsPlanes: 1 }).then(() => {
       const nextFleet = fleet.map((row) => (row.id === "T-02" ? { ...row, o: "New release" } : row.id === "T-01" ? { ...row, o: "New release" } : row));
       const again = createRosterStore({ dataDir, fleet: nextFleet, bases });
       const snap = again.snapshot();
@@ -185,11 +185,11 @@ describe("shared roster", () => {
     const dataDir = mkdtempSync(join(tmpdir(), "atv-roster-"));
     const store = createRosterStore({ dataDir, fleet, bases });
     const hex = fleet.find((row) => row.h).h;
-    const dup = await store.save({ kind: "fleet", key: "T-900", version: 0, record: { ...sampleTail(), h: hex }, name: "Pat" });
+    const dup = await store.save({ kind: "fleet", key: "T-900", version: 0, record: { ...sampleTail(), h: hex }, name: "Pat", pilotsPlanes: 1 });
     expect(dup.status).toBe(400);
-    const proto = await store.save({ kind: "fleet", key: "__proto__", version: 0, record: { ...sampleTail(), id: "__proto__" }, name: "Pat" });
+    const proto = await store.save({ kind: "fleet", key: "__proto__", version: 0, record: { ...sampleTail(), id: "__proto__" }, name: "Pat", pilotsPlanes: 1 });
     expect(proto.status).toBe(400);
-    const long = await store.save({ kind: "fleet", key: "T-900", version: 0, record: { ...sampleTail(), o: "x".repeat(501) }, name: "Pat" });
+    const long = await store.save({ kind: "fleet", key: "T-900", version: 0, record: { ...sampleTail(), o: "x".repeat(501) }, name: "Pat", pilotsPlanes: 1 });
     expect(long.status).toBe(400);
     expect(existsSync(join(dataDir, "roster", "current.json"))).toBe(false);
   });
@@ -197,7 +197,7 @@ describe("shared roster", () => {
   it("ignores replace and still returns 409 for a stale version", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "atv-roster-"));
     const store = createRosterStore({ dataDir, fleet, bases });
-    await store.save({ kind: "fleet", key: "T-900", version: 0, record: sampleTail(), name: "Pat" });
+    await store.save({ kind: "fleet", key: "T-900", version: 0, record: sampleTail(), name: "Pat", pilotsPlanes: 1 });
     await store.save({ kind: "fleet", key: "T-900", version: 1, record: { ...sampleTail(), o: "Bob" }, name: "Bob" });
     const stale = await store.save({ kind: "fleet", key: "T-900", version: 1, record: { ...sampleTail(), o: "Ann" }, name: "Ann", replace: true });
     expect(stale.status).toBe(409);
@@ -207,9 +207,9 @@ describe("shared roster", () => {
   it("lets a removed aircraft be added back with the removal version", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "atv-roster-"));
     const store = createRosterStore({ dataDir, fleet, bases });
-    await store.remove({ kind: "fleet", key: "T-01", version: 0, name: "Pat" });
+    await store.remove({ kind: "fleet", key: "T-01", version: 0, name: "Pat", pilotsPlanes: 1 });
     const removedVersion = store.snapshot().versions.fleet["T-01"];
-    const back = await store.save({ kind: "fleet", key: "T-01", version: removedVersion, record: fleet.find((row) => row.id === "T-01"), name: "Pat" });
+    const back = await store.save({ kind: "fleet", key: "T-01", version: removedVersion, record: fleet.find((row) => row.id === "T-01"), name: "Pat", pilotsPlanes: 1 });
     expect(back.status).toBe(200);
     expect(store.snapshot().fleet.some((row) => row.id === "T-01")).toBe(true);
   });
@@ -219,7 +219,7 @@ describe("shared roster", () => {
     mkdirSync(join(dataDir, "roster"), { recursive: true });
     writeFileSync(join(dataDir, "roster", "daily"), "not a folder");
     const store = createRosterStore({ dataDir, fleet, bases });
-    const saved = await store.save({ kind: "fleet", key: "T-900", version: 0, record: sampleTail(), name: "Pat" });
+    const saved = await store.save({ kind: "fleet", key: "T-900", version: 0, record: sampleTail(), name: "Pat", pilotsPlanes: 1 });
     expect(saved.status).toBe(200);
     const disk = JSON.parse(readFileSync(join(dataDir, "roster", "current.json"), "utf8"));
     expect(disk.fleet["T-900"].record.o).toBe("Test");
@@ -240,7 +240,7 @@ describe("shared roster", () => {
   it("sets a damaged log aside instead of replacing it with an empty one", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "atv-roster-"));
     const store = createRosterStore({ dataDir, fleet, bases });
-    await store.save({ kind: "fleet", key: "T-900", version: 0, record: sampleTail(), name: "Pat" });
+    await store.save({ kind: "fleet", key: "T-900", version: 0, record: sampleTail(), name: "Pat", pilotsPlanes: 1 });
     writeFileSync(join(dataDir, "roster", "log.json"), "{bad");
     const again = createRosterStore({ dataDir, fleet, bases });
     expect(again.warning()).toMatch(/log/);
@@ -251,8 +251,8 @@ describe("shared roster", () => {
     const dataDir = mkdtempSync(join(tmpdir(), "atv-roster-"));
     const store = createRosterStore({ dataDir, fleet, bases });
     const ship = fleet.find((row) => row.id === "T-02");
-    await store.save({ kind: "fleet", key: "T-02", version: 0, record: { ...ship, o: "Edited" }, name: "Pat" });
-    const restored = await store.restore({ kind: "fleet", key: "T-02", version: 1, name: "Pat" });
+    await store.save({ kind: "fleet", key: "T-02", version: 0, record: { ...ship, o: "Edited" }, name: "Pat", pilotsPlanes: 1 });
+    const restored = await store.restore({ kind: "fleet", key: "T-02", version: 1, name: "Pat", pilotsPlanes: 1 });
     expect(restored.status).toBe(200);
     const nextFleet = fleet.map((row) => (row.id === "T-02" ? { ...row, o: "New release" } : row));
     const again = createRosterStore({ dataDir, fleet: nextFleet, bases });
@@ -262,11 +262,11 @@ describe("shared roster", () => {
   it("refuses unsafe tanker text and wrong field types", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "atv-roster-"));
     const store = createRosterStore({ dataDir, fleet, bases });
-    const badId = await store.save({ kind: "fleet", key: "T-900", version: 0, record: { ...sampleTail(), id: "<img src=x onerror=alert(1)>" }, name: "Pat" });
+    const badId = await store.save({ kind: "fleet", key: "T-900", version: 0, record: { ...sampleTail(), id: "<img src=x onerror=alert(1)>" }, name: "Pat", pilotsPlanes: 1 });
     expect(badId.status).toBe(400);
-    const badRole = await store.save({ kind: "fleet", key: "T-900", version: 0, record: { ...sampleTail(), role: "captain" }, name: "Pat" });
+    const badRole = await store.save({ kind: "fleet", key: "T-900", version: 0, record: { ...sampleTail(), role: "captain" }, name: "Pat", pilotsPlanes: 1 });
     expect(badRole.status).toBe(400);
-    const badFlag = await store.save({ kind: "fleet", key: "T-900", version: 0, record: { ...sampleTail(), nia: "yes" }, name: "Pat" });
+    const badFlag = await store.save({ kind: "fleet", key: "T-900", version: 0, record: { ...sampleTail(), nia: "yes" }, name: "Pat", pilotsPlanes: 1 });
     expect(badFlag.status).toBe(400);
   });
 
@@ -275,9 +275,9 @@ describe("shared roster", () => {
     const store = createRosterStore({ dataDir, fleet, bases });
     const ship = fleet.find((row) => row.id === "T-101") || fleet.find((row) => row.id === "T-02");
     const key = ship.id;
-    await store.save({ kind: "fleet", key, version: 0, record: { ...ship, o: "First" }, name: "Pat" });
+    await store.save({ kind: "fleet", key, version: 0, record: { ...ship, o: "First" }, name: "Pat", pilotsPlanes: 1 });
     const opened = store.snapshot().versions.fleet[key];
-    const restored = await store.restore({ kind: "fleet", key, version: opened, name: "Pat" });
+    const restored = await store.restore({ kind: "fleet", key, version: opened, name: "Pat", pilotsPlanes: 1 });
     expect(restored.status).toBe(200);
     expect(store.snapshot().versions.fleet[key]).toBeGreaterThan(opened);
     const next = await store.save({ kind: "fleet", key, version: store.snapshot().versions.fleet[key], record: { ...ship, o: "Second" }, name: "Bob" });
@@ -287,7 +287,7 @@ describe("shared roster", () => {
     expect(store.snapshot().fleet.find((row) => row.id === key).o).toBe("Second");
     const log = store.logPage(0, 50);
     const restoreRow = log.rows.find((row) => row.action === "restore");
-    const undone = await store.undo({ id: restoreRow.id, name: "Pat" });
+    const undone = await store.undo({ id: restoreRow.id, name: "Pat", pilotsPlanes: 1 });
     expect(undone.status).toBe(409);
     const undoRestore = await store.undo({ id: restoreRow.id, name: "Pat", version: store.snapshot().versions.fleet[key] });
     expect(undoRestore.status).toBe(200);
@@ -295,11 +295,11 @@ describe("shared roster", () => {
 
     const againDir = mkdtempSync(join(tmpdir(), "atv-roster-"));
     const again = createRosterStore({ dataDir: againDir, fleet, bases });
-    await again.save({ kind: "fleet", key, version: 0, record: { ...ship, o: "First" }, name: "Pat" });
-    const restoredAgain = await again.restore({ kind: "fleet", key, version: again.snapshot().versions.fleet[key], name: "Pat" });
+    await again.save({ kind: "fleet", key, version: 0, record: { ...ship, o: "First" }, name: "Pat", pilotsPlanes: 1 });
+    const restoredAgain = await again.restore({ kind: "fleet", key, version: again.snapshot().versions.fleet[key], name: "Pat", pilotsPlanes: 1 });
     expect(restoredAgain.status).toBe(200);
     const restoreAgain = again.logPage(0, 50).rows.find((row) => row.action === "restore");
-    const undoNow = await again.undo({ id: restoreAgain.id, name: "Pat" });
+    const undoNow = await again.undo({ id: restoreAgain.id, name: "Pat", pilotsPlanes: 1 });
     expect(undoNow.status).toBe(200);
     expect(again.snapshot().fleet.find((row) => row.id === key).o).toBe("First");
     expect(again.snapshot().versions.fleet[key]).toBeGreaterThan(restoreAgain.version);

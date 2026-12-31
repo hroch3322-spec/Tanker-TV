@@ -98,6 +98,15 @@ export type Tail = {
   updatedBy?: string;
   /** True when this row is a tail with no crew number. */
   loose?: boolean;
+  /** Leadplane N-number or hex. Stars and Watch follow this, not the pilot. */
+  aircraftId?: string;
+  pilotId?: string;
+  color?: string;
+  aircraftOff?: boolean;
+  aircraftOffWhy?: string;
+  aircraftOffSince?: string;
+  pilotOff?: boolean;
+  pilotOffWhy?: string;
   /** Day the current crew was entered, YYYY-MM-DD. */
   crewEntered?: string;
   /** A crew saved for a later day. Initials only. */

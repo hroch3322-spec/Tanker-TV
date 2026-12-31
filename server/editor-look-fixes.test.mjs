@@ -76,7 +76,7 @@ describe("editor look fixes", () => {
       try {
         const page = await (await fetch(`http://127.0.0.1:${server.port}/api/lead?id=L-12&day=2026-12-30`, { headers: { Cookie: server.cookie, "X-Editor-Token": server.token } })).json();
         const snap = await (await fetch(`http://127.0.0.1:${server.port}/api/roster?day=2026-12-30`, { headers: { Cookie: server.cookie } })).json();
-        const row = snap.fleet.find((item) => item.id === "L-12");
+        const row = snap.fleet.find((item) => item.id === "L-12") || (snap.pilots || []).find((item) => item.id === "L-12");
         expect(page.profile.org, withLeadPage ? "saved default org" : "no lead page").toBe("contract");
         expect(page.profile.flyingFor).toBe("fs");
         expect(row.q.asm).toBe(true);

@@ -23,6 +23,8 @@ export function automaticShown(crew: object, countedRole: string): string;
 export function openShownPick(saved: string, crew: object, countedRole: string): string;
 export function parseTypedNumber(raw: string, leads: object[]): { id?: string; choices?: string[]; unknown?: boolean; initials?: string; text?: string };
 export function seatListName(id: string, setup: number, profile: object, initials?: string, trainee?: boolean): string;
+export function orgWord(profile: object, id: string): string;
+export function disambiguateNames(rows: { name: string; orgWord?: string; initials?: string }[]): string[];
 export function compareLeadNumbers(a: string, b: string): number;
 export function leadSearchBits(id: string, leadShow?: string): string[];
 export function tidyCallSign(raw: string, kind: string): string;
