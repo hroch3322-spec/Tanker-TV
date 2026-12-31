@@ -1101,6 +1101,183 @@ async function loadBounds(kind: BoundKind, layer: L.GeoJSON) {
   appendBoundsNote();
 }
 
+const MAP_FULL_IN = "Make map full screen";
+const MAP_FULL_OUT = "Back to normal size";
+let mapFullOn = false;
+let mapFullFallback = false;
+let mapFullScroll = 0;
+let mapFullPushed = false;
+let mapFullIgnorePop = false;
+let mapFullLeaving = false;
+let mapFullGen = 0;
+let mapFullDragWas = true;
+
+function mapFullLabel(on: boolean) {
+  return on ? MAP_FULL_OUT : MAP_FULL_IN;
+}
+
+function paintMapFullButton() {
+  const btn = document.getElementById("mapFull");
+  if (!btn) return;
+  const on = mapIsFullscreen();
+  btn.setAttribute("aria-label", mapFullLabel(on));
+  btn.setAttribute("title", mapFullLabel(on));
+  btn.setAttribute("aria-pressed", on ? "true" : "false");
+  btn.innerHTML = on
+    ? `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M9 3v6H3M15 3v6h6M9 21v-6H3M15 21v-6h6" fill="none" stroke="#16232E" stroke-width="2" stroke-linecap="round"/></svg>`
+    : `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="#16232E" stroke-width="2" stroke-linecap="round"/></svg>`;
+}
+
+function mapIsFullscreen() {
+  const el = document.getElementById("mapEl");
+  return mapFullFallback || document.fullscreenElement === el;
+}
+
+function redrawMapFull() {
+  if (!map) return;
+  const apply = () => {
+    if (!map) return;
+    const center = map.getCenter();
+    const zoom = map.getZoom();
+    map.invalidateSize({ animate: false, pan: false });
+    map.setView(center, zoom, { animate: false });
+  };
+  apply();
+  window.requestAnimationFrame(apply);
+  window.setTimeout(apply, 80);
+}
+
+function restorePageScroll(scroll: number) {
+  const apply = () => window.scrollTo(0, scroll);
+  apply();
+  window.requestAnimationFrame(() => {
+    apply();
+    window.requestAnimationFrame(apply);
+  });
+  window.setTimeout(apply, 40);
+  window.setTimeout(apply, 180);
+}
+
+function pushMapFullHistory() {
+  if (mapFullPushed) return;
+  history.pushState({ mapFull: true }, "");
+  mapFullPushed = true;
+}
+
+function showMapFallback() {
+  mapFullFallback = true;
+  document.body.classList.add("mapfill");
+  paintMapFullButton();
+  redrawMapFull();
+}
+
+function enterMapFullscreen() {
+  const el = document.getElementById("mapEl");
+  if (!el || !map || mapFullOn || mapFullLeaving) return;
+  const gen = ++mapFullGen;
+  mapFullScroll = window.scrollY || document.documentElement.scrollTop || 0;
+  mapFullOn = true;
+  mapFullDragWas = map.dragging.enabled();
+  map.dragging.enable();
+  pushMapFullHistory();
+  const request = el.requestFullscreen?.bind(el);
+  const native = !!request && document.fullscreenEnabled !== false;
+  if (!native) {
+    showMapFallback();
+    return;
+  }
+  Promise.resolve(request()).then(() => {
+    if (gen !== mapFullGen || !mapFullOn) {
+      if (document.fullscreenElement === el) void document.exitFullscreen();
+      return;
+    }
+    if (document.fullscreenElement !== el) {
+      showMapFallback();
+      return;
+    }
+    mapFullFallback = false;
+    paintMapFullButton();
+    redrawMapFull();
+  }).catch(() => {
+    if (gen !== mapFullGen || !mapFullOn) return;
+    showMapFallback();
+  });
+}
+
+function leaveMapFullscreen(fromPop = false) {
+  if (mapFullLeaving) return;
+  if (!mapFullOn && !mapIsFullscreen() && !document.body.classList.contains("mapfill")) {
+    paintMapFullButton();
+    return;
+  }
+  mapFullLeaving = true;
+  mapFullGen += 1;
+  const scroll = mapFullScroll;
+  const finish = () => {
+    mapFullOn = false;
+    mapFullFallback = false;
+    document.body.classList.remove("mapfill");
+    if (map && !mapFullDragWas) map.dragging.disable();
+    paintMapFullButton();
+    redrawMapFull();
+    restorePageScroll(scroll);
+    writeURL();
+    mapFullLeaving = false;
+  };
+  if (document.fullscreenElement) {
+    void document.exitFullscreen().then(finish).catch(finish);
+  } else finish();
+  if (!fromPop && mapFullPushed) {
+    mapFullPushed = false;
+    mapFullIgnorePop = true;
+    history.back();
+  } else mapFullPushed = false;
+}
+
+function toggleMapFullscreen() {
+  if (mapIsFullscreen() || mapFullOn) leaveMapFullscreen();
+  else enterMapFullscreen();
+}
+
+function addMapFullscreen(target: L.Map) {
+  const control = new L.Control({ position: "topright" });
+  control.onAdd = () => {
+    const btn = L.DomUtil.create("button", "mapfull") as HTMLButtonElement;
+    btn.type = "button";
+    btn.id = "mapFull";
+    L.DomEvent.disableClickPropagation(btn);
+    L.DomEvent.disableScrollPropagation(btn);
+    btn.addEventListener("click", (event) => {
+      event.preventDefault();
+      toggleMapFullscreen();
+    });
+    window.setTimeout(() => paintMapFullButton(), 0);
+    return btn;
+  };
+  control.addTo(target);
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement && mapFullOn && !mapFullFallback) leaveMapFullscreen();
+    else paintMapFullButton();
+    if (mapFullOn && !mapFullLeaving) redrawMapFull();
+  });
+  window.addEventListener("popstate", () => {
+    if (mapFullIgnorePop) {
+      mapFullIgnorePop = false;
+      return;
+    }
+    if (mapFullOn || mapIsFullscreen()) leaveMapFullscreen(true);
+  });
+  window.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    if (mapFullFallback || (mapFullOn && !document.fullscreenElement)) leaveMapFullscreen();
+  });
+  const redrawIfFull = () => {
+    if (mapFullOn && !mapFullLeaving) redrawMapFull();
+  };
+  window.addEventListener("orientationchange", redrawIfFull);
+  window.visualViewport?.addEventListener("resize", redrawIfFull);
+}
+
 function initMap() {
   const el = $("mapEl");
   try {
@@ -1202,6 +1379,7 @@ function initMap() {
     },
     { position: "topright" },
   ).addTo(map);
+  addMapFullscreen(map);
   map.on("overlayadd", (e: L.LayersControlEvent) => {
     if (e.layer === seatLayer) setSeats(true);
     if (e.layer === gaccLayer) void loadBounds("gacc", gaccLayer);
@@ -1560,7 +1738,7 @@ function fitMapAroundPopup(popup: L.Popup, rewriteContent: boolean) {
   if (!el) return;
   if (rewriteContent) popup.update();
   const need = Math.ceil(el.offsetHeight + 48);
-  if (mapEl.clientHeight < need) {
+  if (!mapIsFullscreen() && mapEl.clientHeight < need) {
     mapEl.style.height = need + "px";
     mapEl.style.flexShrink = "0";
     card.style.maxHeight = "none";
@@ -7765,7 +7943,10 @@ function bind() {
   window.addEventListener("resize", () => {
     window.clearTimeout(mapResizeTimer);
     mapResizeTimer = window.setTimeout(() => {
-      if (map && document.body.dataset.mode !== "editor") map.invalidateSize();
+      if (map && document.body.dataset.mode !== "editor") {
+        if (mapFullOn && !mapFullLeaving) redrawMapFull();
+        else map.invalidateSize({ animate: false, pan: false });
+      }
     }, 150);
   });
   bindFireSearch();
