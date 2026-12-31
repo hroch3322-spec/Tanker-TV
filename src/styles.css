@@ -634,4 +634,10 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
 @media(max-width:520px){.edform .edoff{padding-left:14px;padding-right:14px}.edform .edoff .edcheck{max-width:none}}
 #editorUI .ednote,#editorUI .hint,#edQ,#edName,#editorUI .sharebar button{font-family:inherit}
 #edQ,#edName{min-height:46px;font-size:16px;border:1px solid #b9c1c7;border-radius:8px}
+label[for="edName"]{display:block;margin-top:12px}
+#rosterLogBox>summary{min-height:44px;display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:700}
+#rosterLogBox>summary::before{content:"›";font-size:20px}
+#rosterLogBox[open]>summary::before{transform:rotate(90deg)}
+#edOpenLog{border:0;padding:0;background:none;color:var(--blue);font:inherit;cursor:pointer;text-decoration:underline}
+#leadCallSign{display:block;min-height:46px;margin-top:6px;padding:8px 12px;border:1px solid var(--edge, #b9c1c7);border-radius:8px;background:#f0f2f3}
 #editorUI .sharebar button,#rosterLog button{min-height:46px;font:500 15px inherit;border:1px solid #b9c1c7;border-radius:8px;background:#fff;color:var(--ink);padding:8px 14px}

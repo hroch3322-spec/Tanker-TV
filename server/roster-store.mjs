@@ -1461,7 +1461,10 @@ export function createRosterStore(opts) {
         suggested,
         oldCrew,
         aits: knownAits(),
-        fleet: snap.fleet.filter((item) => item.k === "lead" && item.role !== "hlco" && !item.loose).map((item) => ({ id: item.id, r: item.r, h: item.h, q: item.q, trainFor: item.trainFor, leadShow: item.leadShow, withPilot: item.withPilot })),
+        fleet: snap.fleet.filter((item) => item.k === "lead" && item.role !== "hlco" && !item.loose).map((item) => {
+          const saved = (overlay.leads[item.id] && overlay.leads[item.id].record) || {};
+          return { id: item.id, r: item.r, h: item.h, q: item.q, trainFor: item.trainFor, leadShow: item.leadShow, withPilot: item.withPilot, leadTrainee: item.leadTrainee, org: saved.org || defaultOrg(item.id), flyingFor: saved.flyingFor || "fs", first: saved.first || "", last: saved.last || "" };
+        }),
         qualsChanged: lastQualDay(id),
         row: { id: row.id, r: row.r, h: row.h, q: row.q, trainFor: row.trainFor, ms: row.ms, leadShow: row.leadShow, leadRole: row.leadRole, leadWhy: row.leadWhy, withPilot: row.withPilot, leadTrainee: row.leadTrainee },
       };
