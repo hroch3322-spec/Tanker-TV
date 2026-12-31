@@ -1099,6 +1099,7 @@ let mapFullOn = false;
 let mapFullFallback = false;
 let mapFullScroll = 0;
 let mapFullPushed = false;
+let mapFullIgnorePop = false;
 let mapFullLeaving = false;
 let mapFullGen = 0;
 let mapFullDragWas = true;
@@ -1220,7 +1221,8 @@ function leaveMapFullscreen(fromPop = false) {
   } else finish();
   if (!fromPop && mapFullPushed) {
     mapFullPushed = false;
-    history.replaceState(null, "", location.href);
+    mapFullIgnorePop = true;
+    history.back();
   } else mapFullPushed = false;
 }
 
@@ -1251,6 +1253,10 @@ function addMapFullscreen(target: L.Map) {
     if (mapFullOn && !mapFullLeaving) redrawMapFull();
   });
   window.addEventListener("popstate", () => {
+    if (mapFullIgnorePop) {
+      mapFullIgnorePop = false;
+      return;
+    }
     if (mapFullOn || mapIsFullscreen()) leaveMapFullscreen(true);
   });
   window.addEventListener("keydown", (event) => {

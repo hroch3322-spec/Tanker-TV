@@ -70,6 +70,25 @@ describe("map full screen", () => {
     }
     await send("Page.enable");
     await send("Runtime.enable");
+    await send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
+      let realL;
+      Object.defineProperty(window, "L", {
+        configurable: true,
+        set(value) {
+          realL = value;
+          if (!value || value.__mapHook) return;
+          value.__mapHook = true;
+          const orig = value.map.bind(value);
+          value.map = function () {
+            const map = orig.apply(value, arguments);
+            window.__atvMaps = window.__atvMaps || [];
+            window.__atvMaps.push(map);
+            return map;
+          };
+        },
+        get() { return realL; },
+      });
+    })();` });
     await send("Page.navigate", { url: `http://127.0.0.1:${port}/` });
     const until = Date.now() + 15000;
     while (Date.now() < until) {
@@ -104,6 +123,59 @@ describe("map full screen", () => {
     expect(info.editor).toBe(false);
     page.close();
   });
+
+  it("keeps every marker on its latitude and longitude", async () => {
+    const port = await boot();
+    const page = await open(port);
+    async function measure() {
+      await new Promise((r) => setTimeout(r, 350));
+      return page.evalExpr(`(() => {
+        const map = (window.__atvMaps || []).find((item) => item.getContainer() && item.getContainer().id === "mapEl");
+        if (!map) return { error: "no map", maps: (window.__atvMaps || []).length, hooked: !!(window.L && window.L.__mapHook) };
+        const misses = [];
+        let count = 0;
+        map.eachLayer((layer) => {
+          if (!layer.getLatLng || !layer.getElement) return;
+          const el = layer.getElement();
+          if (!el || !map.getContainer().contains(el)) return;
+          const want = map.latLngToContainerPoint(layer.getLatLng());
+          const rect = el.getBoundingClientRect();
+          if (rect.width < 1 && rect.height < 1) return;
+          const box = map.getContainer().getBoundingClientRect();
+          let x, y;
+          if (layer.options && layer.options.icon) {
+            const anchor = layer.options.icon.options.iconAnchor || [0, 0];
+            x = rect.left - box.left + anchor[0];
+            y = rect.top - box.top + anchor[1];
+          } else {
+            x = rect.left - box.left + rect.width / 2;
+            y = rect.top - box.top + rect.height / 2;
+          }
+          count += 1;
+          const dx = Math.abs(x - want.x), dy = Math.abs(y - want.y);
+          if (dx > 2 || dy > 2) misses.push({ cls: el.className && el.className.baseVal || el.className, dx: +dx.toFixed(2), dy: +dy.toFixed(2) });
+        });
+        return { count, misses, zoom: map.getZoom() };
+      })()`);
+    }
+    await page.evalExpr(`(() => { const map = window.__atvMaps.find((item) => item.getContainer().id === "mapEl"); map.setZoom(map.getMinZoom(), { animate: false }); return true; })()`);
+    const low = await measure();
+    expect(low.error, JSON.stringify(low)).toBeUndefined();
+    expect(low.count).toBeGreaterThan(10);
+    expect(low.misses, JSON.stringify(low.misses.slice(0, 8))).toEqual([]);
+    await page.evalExpr(`window.__atvMaps.find((item) => item.getContainer().id === "mapEl").setZoom(10, { animate: false }); true`);
+    const high = await measure();
+    expect(high.zoom).toBe(10);
+    expect(high.misses, JSON.stringify(high.misses.slice(0, 8))).toEqual([]);
+    await page.evalExpr(`document.getElementById("mapFull").click(); true`);
+    await new Promise((r) => setTimeout(r, 400));
+    const fullHigh = await measure();
+    expect(fullHigh.misses, JSON.stringify(fullHigh.misses.slice(0, 8))).toEqual([]);
+    await page.evalExpr(`(() => { const map = window.__atvMaps.find((item) => item.getContainer().id === "mapEl"); map.setZoom(map.getMinZoom(), { animate: false }); return true; })()`);
+    const fullLow = await measure();
+    expect(fullLow.misses, JSON.stringify(fullLow.misses.slice(0, 8))).toEqual([]);
+    page.close();
+  }, 40000);
 
   it("falls back to filling the window when browser full screen is off", async () => {
     const port = await boot();
