@@ -1,0 +1,219 @@
+/** Lead pilot page rules. Initials only. No phone numbers, emails, or full names. */
+import { cleanInitials, phoneDay } from "./crews.mjs";
+
+export const ORGS = {
+  fs: { words: "Forest Service", call: "Bravo" },
+  blm: { words: "U.S. Wildland Fire Service / BLM", call: "Kilo" },
+  cal: { words: "Cal Fire", call: "Charlie" },
+  ak: { words: "State of Alaska", call: "Alpha" },
+  contract: { words: "Contract company", call: "" },
+};
+
+export const DAY_STATUS = {
+  av: { words: "Available", code: "AV", color: "#3B6D11" },
+  ana: { words: "Available, not assigned", code: "ANA", color: "#854F0B" },
+  tvl: { words: "Travel", code: "TVL", color: "#185FA5" },
+  do: { words: "Day off", code: "DO", color: "#5E5E5E" },
+  c: { words: "Other project", code: "C", color: "#534AB7" },
+  ua: { words: "Unavailable", code: "UA", color: "#A32D2D" },
+  mech: { words: "Mechanical", code: "Mech", color: "#2C2C2C" },
+};
+
+export const SETUPS = [
+  { id: 1, name: "Leadplane, just me", seats: [{ key: "left", seat: "Left seat", role: "pilot", kind: "pilot" }] },
+  { id: 2, name: "Leadplane, trainee watching", seats: [{ key: "left", seat: "Left seat", role: "evaluator", kind: "pilot" }, { key: "right", seat: "Right seat", role: "trainee pilot", kind: "pilot", trainee: true }] },
+  { id: 3, name: "Leadplane, trainee flying", seats: [{ key: "left", seat: "Left seat", role: "trainee pilot", kind: "pilot", trainee: true }, { key: "right", seat: "Right seat", role: "evaluator", kind: "pilot" }] },
+  { id: 4, name: "ASM", seats: [{ key: "left", seat: "Left seat", role: "ATP", kind: "pilot" }, { key: "right", seat: "Right seat", role: "AITS", kind: "aits" }] },
+  { id: 5, name: "ASM, AITS trainee, early training", seats: [{ key: "left", seat: "Left seat", role: "ATP", kind: "pilot" }, { key: "right", seat: "Right seat", role: "AITS trainee", kind: "aits", trainee: true }, { key: "extra", seat: "Extra person", role: "AITS evaluator", kind: "aits" }] },
+  { id: 6, name: "ASM, AITS trainee, later training", seats: [{ key: "left", seat: "Left seat", role: "ATP, evaluator", kind: "pilot" }, { key: "right", seat: "Right seat", role: "AITS trainee", kind: "aits", trainee: true }] },
+  { id: 7, name: "ASM, pilot trainee", seats: [{ key: "left", seat: "Left seat", role: "trainee pilot", kind: "pilot", trainee: true }, { key: "right", seat: "Right seat", role: "AITS", kind: "aits" }, { key: "extra", seat: "Extra person", role: "ATP evaluator", kind: "pilot" }] },
+];
+
+export function isLeadPage(fl) {
+  return !!fl && fl.k === "lead" && fl.role !== "hlco" && !fl.loose;
+}
+
+export function defaultOrg(id) {
+  const letter = String(id || "").trim().charAt(0).toUpperCase();
+  if (letter === "K") return "blm";
+  if (letter === "C") return "cal";
+  if (letter === "A") return "ak";
+  return "fs";
+}
+
+export function hyphenNumber(id) {
+  const match = /^[A-Z]-(\d+)$/i.exec(String(id || ""));
+  if (!match) return String(id || "");
+  const n = match[1];
+  return n.length >= 2 ? n[0] + "-" + n.slice(1) : n;
+}
+
+export function orgCall(profile, id) {
+  const org = profile && profile.org ? profile.org : defaultOrg(id);
+  if (org === "contract") return (ORGS[profile && profile.flyingFor] || ORGS.fs).call;
+  return (ORGS[org] || ORGS.fs).call;
+}
+
+export function isAsmSetup(setup) {
+  return setup >= 4 && setup <= 7;
+}
+
+export function traineeSeat(setup, seats, id) {
+  const spec = SETUPS.find((row) => row.id === setup);
+  if (!spec || !seats) return false;
+  return spec.seats.some((seat) => seat.trainee && seats[seat.key] && seats[seat.key].id === id);
+}
+
+export function leadShown(fl) {
+  if (!fl || fl.k !== "lead") return fl && fl.id ? fl.id : "";
+  if (fl.leadShow) return fl.leadShow;
+  const role = fl.leadRole || "";
+  const num = hyphenNumber(fl.id);
+  const trainee = fl.leadTrainee ? "T" : "";
+  if (role === "asm") return orgCall(fl.leadOrg, fl.id) + " " + num + trainee;
+  if (role === "leadplane" || role === "training") return "Lead " + num + trainee;
+  return String(fl.id || "");
+}
+
+function qualsOf(id, roster) {
+  const row = roster && roster[id];
+  return (row && row.q) || {};
+}
+
+function isEvaluator(q) {
+  return !!(q && (q.evaluator || q.finalEvaluator));
+}
+
+function isAtp(q) {
+  return !!(q && (q.asm || q.contractAtp));
+}
+
+export function seatWarning(setup, seats, roster) {
+  const spec = SETUPS.find((row) => row.id === setup);
+  if (!spec) return "";
+  const notes = [];
+  for (const seat of spec.seats) {
+    const who = seats && seats[seat.key];
+    if (!who || who.other || !who.id) continue;
+    const q = qualsOf(who.id, roster);
+    if (/evaluator/i.test(seat.role) && !isEvaluator(q)) notes.push(who.id + " is not an evaluator.");
+    if (/\bATP\b/.test(seat.role) && !seat.trainee && !isAtp(q) && seat.kind === "pilot") notes.push(who.id + " is not an ATP.");
+  }
+  return notes.join(" ");
+}
+
+export function countLead(crew, roster) {
+  if (!crew || !crew.setup) return { role: "", why: "No crew setup is saved." };
+  const setup = Number(crew.setup);
+  const seats = crew.seats || {};
+  const person = (key) => seats[key] || null;
+  const known = (who) => who && who.id && !who.other && roster && roster[who.id];
+  const q = (who) => (known(who) ? qualsOf(who.id, roster) : {});
+  if (setup === 1) {
+    const pilot = person("left");
+    if (!known(pilot)) return { role: "", why: "The pilot is not a known Lead number." };
+    if (q(pilot).training && !q(pilot).lead) return { role: "", why: "A trainee with no trainer on board is never counted." };
+    if (q(pilot).lead) return { role: "leadplane", why: "" };
+    return { role: "", why: "The pilot does not have the Leadplane qual." };
+  }
+  if (setup === 2 || setup === 3) {
+    const evaluator = setup === 2 ? person("left") : person("right");
+    const trainee = setup === 2 ? person("right") : person("left");
+    if (!known(evaluator) || !isEvaluator(q(evaluator))) return { role: "", why: "The evaluator seat needs a mission evaluator." };
+    if (!trainee) return { role: "", why: "The trainee seat is empty." };
+    if (q(evaluator).lead) return { role: "leadplane", why: "" };
+    return { role: "", why: "The qualified evaluator does not have the Leadplane qual." };
+  }
+  if (setup === 4 || setup === 5 || setup === 7) {
+    const atp = setup === 7 ? person("extra") : person("left");
+    const aits = setup === 5 ? person("extra") : person("right");
+    if (!known(atp) || !isAtp(q(atp))) return { role: "", why: "ASM needs a qualified ATP." };
+    if (!aits || aits.kind === "aits" && !String(aits.initials || "").trim() && !aits.other) return { role: "", why: "ASM needs a qualified AITS." };
+    if (setup === 5 && (!known(aits) || !isEvaluator(q(aits)))) return { role: "", why: "The AITS evaluator seat needs a mission evaluator." };
+    if (setup !== 5 && !(aits && (aits.initials || aits.id))) return { role: "", why: "ASM needs a qualified AITS." };
+    if (setup === 4 || setup === 7) {
+      if (aits.other || !aits.initials) return { role: "", why: "A typed AITS with no quals on file is not counted." };
+    }
+    return { role: "asm", why: "" };
+  }
+  if (setup === 6) {
+    const pilot = person("left");
+    if (!known(pilot)) return { role: "", why: "The pilot is not a known Lead number." };
+    if (q(pilot).lead) return { role: "leadplane", why: "Setup 6 has no qualified AITS, so it is not counted as an ASM." };
+    return { role: "", why: "Setup 6 has no qualified AITS, and the pilot does not have the Leadplane qual." };
+  }
+  return { role: "", why: "That setup is not known." };
+}
+
+export function qualifiedId(setup, seats) {
+  if (setup === 2) return seats && seats.left && seats.left.id;
+  if (setup === 3) return seats && seats.right && seats.right.id;
+  if (setup === 7) return seats && seats.extra && seats.extra.id;
+  return seats && seats.left && seats.left.id;
+}
+
+export function shownId(crew) {
+  if (!crew) return "";
+  if ((crew.setup === 3 || crew.setup === 7) && crew.shown) return crew.shown;
+  return qualifiedId(crew.setup, crew.seats) || "";
+}
+
+export function cleanLetter(value) {
+  const text = String(value || "").trim().toUpperCase();
+  if (!text) return { text: "" };
+  if (!/^[A-Z]$/.test(text)) return { error: "Use one letter." };
+  return { text };
+}
+
+export function cleanCompany(value) {
+  const text = String(value || "").trim();
+  if (text.length > 60) return { error: "Company name: 60 characters at most." };
+  if (/[<>]/.test(text)) return { error: "Company name: use plain text." };
+  return { text };
+}
+
+export function cleanLocText(value) {
+  const text = String(value || "").trim();
+  if (text.length > 40) return { error: "Location: 40 characters at most." };
+  return { text };
+}
+
+export function cleanAits(value) {
+  return cleanInitials(value);
+}
+
+export function dayAllowed(day, today) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const start = addIso(today, -365);
+  const end = addIso(today, 730);
+  return day >= start && day <= end;
+}
+
+export function addIso(iso, days) {
+  const when = new Date(String(iso) + "T12:00:00Z");
+  when.setUTCDate(when.getUTCDate() + days);
+  return when.toISOString().slice(0, 10);
+}
+
+export function eachDay(from, to) {
+  const a = from < to ? from : to;
+  const b = from < to ? to : from;
+  const out = [];
+  for (let day = a; day <= b; day = addIso(day, 1)) out.push(day);
+  return out;
+}
+
+export function convertOldCrew(onboard, id) {
+  if (!onboard) return { setup: 1, seats: { left: { id } }, certain: true };
+  const pic = String(onboard.pic || "").trim();
+  const aits = String(onboard.aits || "").trim();
+  const instructor = String(onboard.instructor || "").trim();
+  const trainee = String(onboard.aitsTrainee || "").trim();
+  if (pic && !aits && !instructor && !trainee) return { setup: 1, seats: { left: { id, initials: pic } }, certain: true };
+  if (pic && aits && !instructor && !trainee) return { setup: 4, seats: { left: { id, initials: pic }, right: { initials: aits, kind: "aits" } }, certain: true };
+  return { certain: false, onboard };
+}
+
+export function localDay(when, tz) {
+  return phoneDay(when, tz);
+}

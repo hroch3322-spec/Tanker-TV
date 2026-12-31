@@ -23,6 +23,8 @@ import {
   waitingCrews,
   phoneDay,
 } from "../src/lib/crews.mjs";
+import { addIso, cleanCompany, cleanLetter, cleanLocText, countLead, DAY_STATUS, dayAllowed, defaultOrg, leadShown, shownId, traineeSeat } from "../src/lib/leadPage.mjs";
+import { cleanInitials } from "../src/lib/crews.mjs";
 
 const refuse = (status, error, extra = {}) => ({ error: { status, body: { ok: false, error, ...extra } } });
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -70,7 +72,7 @@ export function createRosterStore(opts) {
   const dailyDir = join(root, "daily");
   const savingOffFile = join(root, "saving-off");
 
-  let overlay = { rev: 0, fleet: {}, bases: {}, ships: {}, crews: {}, assigns: [], onboard: {}, status: {} };
+  let overlay = { rev: 0, fleet: {}, bases: {}, ships: {}, crews: {}, assigns: [], onboard: {}, status: {}, leads: {}, leadCrews: {}, leadDaysMoved: false };
   let log = [];
   let saving = true;
   let warning = "";
@@ -78,6 +80,47 @@ export function createRosterStore(opts) {
 
   function dayText(day) {
     return day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : "";
+  }
+
+  function lastQualDay(id) {
+    for (let i = log.length - 1; i >= 0; i--) {
+      const row = log[i];
+      if (row && row.key === id && /qual/i.test(String(row.summary || ""))) return denverDay(row.at);
+    }
+    return "";
+  }
+
+  function migrateLeadDays() {
+    if (overlay.leadDaysMoved) return;
+    overlay.leads = overlay.leads || {};
+    for (const [id, row] of Object.entries(overlay.status || {})) {
+      const rec = row && row.record;
+      if (!rec || !rec.status) continue;
+      const live = bundledFleet.find((item) => item.id === id);
+      if (!live || live.k !== "lead") continue;
+      const profile = (overlay.leads[id] && overlay.leads[id].record) || { days: {}, dayRev: {}, org: defaultOrg(id) };
+      const days = { ...(profile.days || {}) };
+      const start = rec.since || denverDay(nowMs());
+      const end = rec.until || start;
+      for (let day = start; day <= end; day = addIso(day, 1)) days[day] = rec.status === "a" ? "av" : rec.status;
+      overlay.leads[id] = { v: row.v || 1, record: { ...profile, days, dayRev: profile.dayRev || {} } };
+    }
+    overlay.leadDaysMoved = true;
+    try { writeAtomic(currentFile, JSON.stringify(overlay)); } catch { /* keep going with the moved days in memory */ }
+  }
+
+  function crewFor(id) {
+    for (const row of Object.values(overlay.leadCrews || {})) {
+      if (row && Array.isArray(row.members) && row.members.includes(id)) return row;
+    }
+    return null;
+  }
+
+  function rosterById() {
+    const map = {};
+    for (const row of bundledFleet) map[row.id] = { id: row.id, q: row.q || {} };
+    for (const [id, crew] of Object.entries(overlay.crews || {})) map[id] = { id, q: (crew && crew.q) || (map[id] && map[id].q) || {} };
+    return map;
   }
 
   function shipDay(fl, extra) {
@@ -122,7 +165,34 @@ export function createRosterStore(opts) {
         if (savedStatus.since) next.statusSince = savedStatus.since;
         if (savedStatus.until) next.statusUntil = savedStatus.until;
       }
-      if (next.k === "lead") {
+      if (next.k === "lead" && next.role !== "hlco") {
+        const profile = overlay.leads && overlay.leads[row.id] && overlay.leads[row.id].record;
+        const square = profile && profile.days && profile.days[day];
+        if (square) {
+          next.ms = square;
+          delete next.statusUntil;
+        }
+        const crew = crewFor(row.id);
+        if (crew) {
+          const counted = countLead(crew, rosterById(extra));
+          next.leadRole = counted.role;
+          next.leadWhy = counted.why;
+          next.leadShow = leadShown({ id: shownId(crew) || row.id, k: "lead", leadRole: counted.role === "asm" ? "asm" : "leadplane", leadTrainee: traineeSeat(crew.setup, crew.seats, shownId(crew) || row.id), leadOrg: profile || { org: defaultOrg(row.id) } });
+          next.leadTrainee = traineeSeat(crew.setup, crew.seats, row.id);
+          const shown = shownId(crew);
+          if (shown && shown !== row.id) {
+            next.withPilot = shown;
+            next.r = "";
+            next.h = "";
+          }
+          if (counted.role === "asm" || counted.role === "leadplane") next.role = counted.role;
+          else if (next.role !== "hlco") delete next.role;
+        } else {
+          const role = todayRole(next);
+          if (role === "asm" || role === "leadplane") next.role = role;
+          else if (next.role !== "hlco") delete next.role;
+        }
+      } else if (next.k === "lead") {
         const role = todayRole(next);
         if (role === "asm" || role === "leadplane") next.role = role;
         else if (next.role !== "hlco") delete next.role;
@@ -258,6 +328,9 @@ export function createRosterStore(opts) {
         onboard: saved.onboard || {},
         morning: saved.morning || {},
         status: saved.status || {},
+        leads: saved.leads || {},
+        leadCrews: saved.leadCrews || {},
+        leadDaysMoved: saved.leadDaysMoved === true,
         crewSplit: saved.crewSplit === true,
       };
       if (Array.isArray(saved.log)) log = saved.log;
@@ -331,6 +404,7 @@ export function createRosterStore(opts) {
       const cleaned = cleanQuals(input.q);
       if (!cleaned.error) crew.q = cleaned.q;
     } else if (record.q) crew.q = { ...emptyQuals(), ...record.q };
+    if (record.trainFor === "lead" || record.trainFor === "asm" || record.trainFor === "") crew.trainFor = record.trainFor;
     if (record.role === "hlco") crew.role = "hlco";
     nextOverlay.crews[record.id] = crew;
     const hex = String(record.h || "").trim().toLowerCase();
@@ -436,6 +510,7 @@ export function createRosterStore(opts) {
     }
     if (Array.isArray(value)) return value.join(", ") || "blank";
     if (typeof value === "boolean") return value ? "Yes" : "No";
+    if (typeof value === "object") return "";
     return String(value);
   }
 
@@ -453,7 +528,8 @@ export function createRosterStore(opts) {
     for (const key of keys) {
       const left = before?.[key];
       const right = after?.[key];
-      if (["ms", "statusSince", "statusUntil", "updatedAt", "updatedBy", "onboard", "crewEntered", "q", "role", "loose"].includes(key)) continue;
+      if (["ms", "statusSince", "statusUntil", "updatedAt", "updatedBy", "onboard", "crewEntered", "nextCrew", "q", "role", "loose", "leadShow", "leadRole", "leadTrainee", "leadOrg", "leadWhy", "withPilot", "leadDays"].includes(key)) continue;
+      if ((left && typeof left === "object" && !Array.isArray(left)) || (right && typeof right === "object" && !Array.isArray(right))) continue;
       if (sameWhenOff(key, left, right)) continue;
       if (key === "s" || key === "s2" || key === "ja" || key === "src") {
         const [was, now] = [baseValueText(key, left), baseValueText(key, right)];
@@ -901,6 +977,27 @@ export function createRosterStore(opts) {
         if (named.error) return { error: { status: 400, body: { ok: false, error: named.error } } };
         const entry = nextLog.find((row) => row.id === String(input.id));
         if (!entry) return { error: { status: 404, body: { ok: false, error: "That change is not in the log." } } };
+        if (entry.kind === "lead" && entry.bundle) {
+          nextOverlay.leads = clone(entry.bundle.leads || {});
+          nextOverlay.leadCrews = clone(entry.bundle.leadCrews || {});
+          nextOverlay.assigns = clone(entry.bundle.assigns || []);
+          nextOverlay.fleet = clone(entry.bundle.fleet || nextOverlay.fleet);
+          nextOverlay.rev += 1;
+          nextLog.push({ id: String(nextOverlay.rev), at: nowMs(), name: named.name, kind: "lead", key: entry.key, action: "undo", before: entry.after, after: entry.before, summary: "Undo · " + entry.summary, version: nextOverlay.rev });
+          return {};
+        }
+        if (entry.kind === "lead-days" && entry.before) {
+          const profile = (nextOverlay.leads[entry.key] && nextOverlay.leads[entry.key].record) || { days: {}, dayRev: {} };
+          const days = { ...(profile.days || {}) };
+          for (const [day, status] of Object.entries(entry.before)) {
+            if (status) days[day] = status;
+            else delete days[day];
+          }
+          nextOverlay.rev += 1;
+          nextOverlay.leads[entry.key] = { v: nextOverlay.rev, record: { ...profile, days } };
+          nextLog.push({ id: String(nextOverlay.rev), at: nowMs(), name: named.name, kind: "lead-days", key: entry.key, action: "undo", before: entry.after, after: entry.before, summary: "Undo · " + entry.summary, version: nextOverlay.rev });
+          return {};
+        }
         if (entry.bundle) {
           const saved = entry.savedVersions || {};
           const assignsChanged = JSON.stringify(overlay.assigns || []) !== JSON.stringify(entry.afterAssigns || []);
@@ -1050,5 +1147,162 @@ export function createRosterStore(opts) {
         return {};
       }));
     },
+    leadPage(id, extra) {
+      migrateLeadDays();
+      const snap = resolved(extra);
+      const row = snap.fleet.find((item) => item.id === id);
+      if (!row || row.k !== "lead" || row.role === "hlco") return null;
+      const profile = (overlay.leads[id] && overlay.leads[id].record) || { org: defaultOrg(id), days: {}, dayRev: {} };
+      const crew = crewFor(id);
+      return {
+        id,
+        version: (overlay.leads[id] && overlay.leads[id].v) || 0,
+        profile,
+        crew,
+        fleet: snap.fleet.filter((item) => item.k === "lead" && item.role !== "hlco" && !item.loose).map((item) => ({ id: item.id, r: item.r, h: item.h, q: item.q, leadShow: item.leadShow })),
+        qualsChanged: lastQualDay(id),
+      };
+    },
+    saveLead(input) {
+      return enqueue(() => commit((nextOverlay, nextLog, before) => {
+        if (input.phone != null || input.email != null) return refuse(400, "Phone and email come with logins.");
+        const named = cleanName(input.name);
+        if (named.error) return refuse(400, named.error);
+        const id = String(input.key || "");
+        const live = before.fleet.find((row) => row.id === id);
+        if (!live || live.k !== "lead" || live.role === "hlco") return refuse(400, "That Lead is not on this page.");
+        const version = Number(input.version || 0);
+        const liveVersion = (overlay.leads[id] && overlay.leads[id].v) || 0;
+        if (version !== liveVersion) return refuse(409, "Someone else changed this Lead first.", { conflict: true, version: liveVersion, key: id });
+        const first = cleanLetter(input.first);
+        const last = cleanLetter(input.last);
+        if (first.error || last.error) return refuse(400, "Name: " + (first.error || last.error));
+        if ((first.text && first.text.length > 1) || (last.text && last.text.length > 1)) return refuse(400, "Name: initials only.");
+        const org = ["fs", "blm", "cal", "ak", "contract"].includes(input.org) ? input.org : defaultOrg(id);
+        const company = cleanCompany(input.company);
+        if (company.error) return refuse(400, company.error);
+        const flyingFor = ["fs", "blm", "cal", "ak"].includes(input.flyingFor) ? input.flyingFor : "fs";
+        const locText = cleanLocText(input.locText);
+        if (locText.error) return refuse(400, locText.error);
+        const prev = (nextOverlay.leads[id] && nextOverlay.leads[id].record) || { days: {}, dayRev: {} };
+        const day = input.day && /^\d{4}-\d{2}-\d{2}$/.test(input.day) ? input.day : denverDay(nowMs());
+        nextOverlay.rev += 1;
+        nextOverlay.leads[id] = {
+          v: nextOverlay.rev,
+          record: {
+            ...prev,
+            first: first.text,
+            last: last.text,
+            org,
+            company: company.text,
+            flyingFor,
+            aircraft: String(input.aircraft || "auto"),
+            locMode: input.locMode === "set" ? "set" : "auto",
+            locText: locText.text,
+            gaccMode: input.gaccMode === "set" ? "set" : "auto",
+            gacc: String(input.gacc || "").slice(0, 40),
+            days: prev.days || {},
+            dayRev: prev.dayRev || {},
+          },
+        };
+        if (input.crew && input.crew.setup) {
+          const setup = Number(input.crew.setup);
+          if (![1, 2, 3, 4, 5, 6, 7].includes(setup)) return refuse(400, "Who's on board: pick a setup.");
+          const seats = input.crew.seats || {};
+          const members = [];
+          const seen = new Set();
+          for (const seat of Object.values(seats)) {
+            const who = seat && seat.id ? String(seat.id) : "";
+            if (who) {
+              if (seen.has(who)) return refuse(400, "The same person can't be in two seats.");
+              seen.add(who);
+              members.push(who);
+            }
+            if (seat && seat.initials) {
+              const cleaned = cleanInitials(seat.initials);
+              if (cleaned.error) return refuse(400, cleaned.error);
+            }
+          }
+          if (!members.includes(id)) members.push(id);
+          for (const member of members) {
+            const old = Object.values(nextOverlay.leadCrews || {}).find((row) => row && row.members && row.members.includes(member) && (!input.crew.id || row.id !== input.crew.id));
+            if (old && input.crew.confirmJoin !== true) return refuse(409, member + " is already in a crew.", { joinCrew: true, other: member });
+            if (old) delete nextOverlay.leadCrews[old.id];
+          }
+          const crewId = input.crew.id || ("crew-" + nextOverlay.rev);
+          const shown = (setup === 3 || setup === 7) && input.crew.shown ? String(input.crew.shown) : "";
+          nextOverlay.leadCrews[crewId] = { id: crewId, setup, seats, shown, enteredDay: day, members };
+        }
+        if (input.notWithThem) {
+          const crew = Object.values(nextOverlay.leadCrews || {}).find((row) => row && row.members && row.members.includes(id));
+          if (crew) delete nextOverlay.leadCrews[crew.id];
+        }
+        if (input.aircraft && input.aircraft !== "auto") {
+          const record = { ...live };
+          if (input.aircraft === "none") {
+            record.r = "";
+            record.h = "";
+          } else {
+            record.r = String(input.aircraft === "other" ? input.otherTail || "" : input.aircraft).toUpperCase();
+            record.h = hexForNNumber(record.r) || record.h;
+          }
+          const holder = record.h ? tailHolder(nextOverlay.assigns, record.h, id) : null;
+          if (holder && input.moveTail !== true) return refuse(409, "Move " + record.r + " from " + holder + " to " + id + "? " + holder + " will have no aircraft.", { moveTail: true, from: holder, to: id, tail: record.r });
+          applyCrewSave(nextOverlay, record, { ...input, moveTail: true }, day);
+          nextOverlay.fleet[id] = { v: nextOverlay.rev, record: rosterFields(record) };
+        }
+        nextLog.push({
+          id: String(nextOverlay.rev), at: nowMs(), name: named.name, kind: "lead", key: id, action: "save",
+          before: prev, after: nextOverlay.leads[id].record,
+          summary: spokenLead(id) + " · Lead page saved",
+          version: nextOverlay.rev,
+          bundle: { leads: clone(overlay.leads || {}), leadCrews: clone(overlay.leadCrews || {}), assigns: clone(overlay.assigns || []), fleet: clone(overlay.fleet || {}) },
+        });
+        return {};
+      }, input.day ? { day: input.day } : undefined));
+    },
+    saveLeadDays(input) {
+      return enqueue(() => commit((nextOverlay, nextLog) => {
+        const named = cleanName(input.name);
+        if (named.error) return refuse(400, named.error);
+        const id = String(input.key || "");
+        const today = input.day && /^\d{4}-\d{2}-\d{2}$/.test(input.day) ? input.day : denverDay(nowMs());
+        const changes = Array.isArray(input.days) ? input.days : [];
+        if (!changes.length || changes.length > 800) return refuse(400, "My days: send only the days that changed.");
+        const prev = (nextOverlay.leads[id] && nextOverlay.leads[id].record) || { days: {}, dayRev: {}, org: defaultOrg(id) };
+        const days = { ...(prev.days || {}) };
+        const dayRev = { ...(prev.dayRev || {}) };
+        for (const change of changes) {
+          const day = String(change.day || "");
+          if (!dayAllowed(day, today)) return refuse(400, "My days: that date is out of range.");
+          const status = String(change.status || "");
+          if (status && !DAY_STATUS[status]) return refuse(400, "My days: pick a status.");
+          if (Number(change.version || 0) !== Number(dayRev[day] || 0)) return refuse(409, "Someone else changed " + day + " first.", { conflict: true });
+        }
+        nextOverlay.rev += 1;
+        const beforeDays = {};
+        for (const change of changes) {
+          const day = String(change.day);
+          beforeDays[day] = days[day] || "";
+          if (change.status) days[day] = change.status;
+          else delete days[day];
+          dayRev[day] = nextOverlay.rev;
+        }
+        nextOverlay.leads[id] = { v: nextOverlay.rev, record: { ...prev, days, dayRev } };
+        const first = changes[0].day;
+        const last = changes[changes.length - 1].day;
+        const words = changes[0].status ? DAY_STATUS[changes[0].status].words : "Erase days";
+        nextLog.push({
+          id: String(nextOverlay.rev), at: nowMs(), name: named.name, kind: "lead-days", key: id, action: "save",
+          before: beforeDays, after: changes, summary: spokenLead(id) + " · My days · " + words + " " + monthDay(first) + (first === last ? "" : " to " + monthDay(last)),
+          version: nextOverlay.rev,
+        });
+        return {};
+      }));
+    },
   };
+}
+
+function spokenLead(id) {
+  return leadShown({ id, k: "lead", leadRole: "leadplane" });
 }

@@ -1326,6 +1326,40 @@ async function handleApi(req, res) {
     json(res, 200, { ok: true, rev: snap.rev, daySig: snap.daySig, fleet: snap.fleet, bases: snap.bases, versions: snap.versions, assigns: snap.assigns, warning: snap.warning || undefined, saving: snap.saving });
     return true;
   }
+  if (path === "/api/lead" && req.method === "GET") {
+    const id = url.searchParams.get("id") || "";
+    const day = url.searchParams.get("day") || "";
+    const page = rosterStore.leadPage(id, { day });
+    if (!page) {
+      json(res, 404, { ok: false, error: "That Lead is not on this page." });
+      return true;
+    }
+    json(res, 200, { ok: true, ...page });
+    return true;
+  }
+  if ((path === "/api/roster/lead" || path === "/api/roster/lead-days") && req.method === "POST") {
+    if (!sessionApproved(req)) {
+      json(res, 401, { ok: false, error: "Editor locked, sign in again" });
+      return true;
+    }
+    let raw = "";
+    try {
+      raw = await readRosterBody(req);
+    } catch {
+      json(res, 413, { ok: false, error: "That save is too large." });
+      return true;
+    }
+    let body;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      json(res, 400, { ok: false, error: "The save was not valid." });
+      return true;
+    }
+    const result = path.endsWith("/lead-days") ? await rosterStore.saveLeadDays(body || {}) : await rosterStore.saveLead(body || {});
+    json(res, result.status, result.body);
+    return true;
+  }
   if (path === "/api/roster/log" && req.method === "GET") {
     if (!sessionApproved(req)) {
       json(res, 401, { ok: false, error: "Editor locked, sign in again" });

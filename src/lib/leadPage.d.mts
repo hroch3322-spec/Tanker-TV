@@ -1,0 +1,17 @@
+export const ORGS: Record<string, { words: string; call: string }>;
+export const DAY_STATUS: Record<string, { words: string; code: string; color: string }>;
+export const SETUPS: { id: number; name: string; seats: { key: string; seat: string; role: string; kind: string; trainee?: boolean }[] }[];
+export function isLeadPage(fl: object): boolean;
+export function defaultOrg(id: string): string;
+export function leadShown(fl: object): string;
+export function countLead(crew: object, roster: object): { role: string; why: string };
+export function convertOldCrew(onboard: object | null, id: string): { setup?: number; seats?: object; certain: boolean; onboard?: object };
+export function eachDay(from: string, to: string): string[];
+export function dayAllowed(day: string, today: string): boolean;
+export function seatWarning(setup: number, seats: object, roster: object): string;
+export function shownId(crew: object): string;
+export function traineeSeat(setup: number, seats: object, id: string): boolean;
+export function isAsmSetup(setup: number): boolean;
+export function qualifiedId(setup: number, seats: object): string;
+export function orgCall(profile: object, id: string): string;
+export function hyphenNumber(id: string): string;

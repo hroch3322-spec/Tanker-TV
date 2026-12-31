@@ -182,6 +182,7 @@ export function supervisionLabel(fl) {
   if (fl.role === "hlco") return (fl.id || "") + ", HLCO";
   if (fl.k === "aa") return (fl.id || "") + ", Air Attack";
   if (fl.k !== "lead") return fl.id || "";
+  if (fl.leadShow) return fl.leadShow + (fl.leadRole === "asm" ? ", ASM" : fl.leadRole === "leadplane" ? ", Lead" : fl.leadWhy ? ", " + fl.leadWhy : "");
   const role = todayRole(fl);
   if (role === "training") {
     const instructor = (fl.onboard && fl.onboard.instructor) || "";
@@ -191,6 +192,7 @@ export function supervisionLabel(fl) {
 }
 
 export function canBeGreen(fl) {
+  if (fl && fl.leadRole) return fl.leadRole === "leadplane" || fl.leadRole === "asm";
   const role = todayRole(fl);
   return role === "leadplane" || role === "asm";
 }
