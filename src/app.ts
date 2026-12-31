@@ -3348,7 +3348,7 @@ function bindEditorLook() {
       const faa = document.querySelector('#edForm [data-f="bf"]') as HTMLInputElement | null;
       if (faa) faa.checked = false;
       const note = document.getElementById("edFaaNote");
-      if (note) note.hidden = false;
+      if (note) note.classList.add("on");
     };
   }
   document.querySelectorAll<HTMLInputElement>("[data-jala],[data-jalo]").forEach((box) => {
@@ -3381,9 +3381,15 @@ function bindLeadPage() {
   const air = document.getElementById("leadAir") as HTMLSelectElement | null;
   const airOther = document.getElementById("leadAirOther") as HTMLInputElement | null;
   if (air && airOther) air.onchange = () => { airOther.hidden = air.value !== "other"; editorDirty = true; };
-  document.querySelectorAll<HTMLInputElement>("input[name=leadShow]").forEach((radio) => {
-    radio.onchange = () => { rememberLeadTyping(); leadShownPick = radio.value; editorDirty = true; renderEditor(); };
-  });
+  const who = document.getElementById("leadWho");
+  if (who) who.onchange = (event) => {
+    const radio = (event.target as HTMLElement | null)?.closest?.("input[name=leadShow]") as HTMLInputElement | null;
+    if (!radio || !radio.checked) return;
+    rememberLeadTyping();
+    leadShownPick = radio.value;
+    editorDirty = true;
+    previewLeadNow();
+  };
   document.querySelectorAll<HTMLButtonElement>("[data-dayst]").forEach((btn) => {
     btn.onclick = () => { leadStatusPick = btn.dataset.dayst || ""; leadRangeStart = ""; paintLeadTip(); };
   });
@@ -4462,8 +4468,8 @@ function edFormHTML(): string {
     </div>
     <div id="edBaseMap" class="edmap" role="application" aria-label="Base map"></div>
     <div class="edmapbar"><p class="ednote">${esc(L.Browser.mobile ? "One finger scrolls the page. Two fingers move the map. One finger on a marker drags it." : "Drag the house to the base, or tap the spot. Drag a number to move a jettison area.")}</p><button type="button" id="edUndoMove">Undo move</button></div>
-    <p class="ednote" id="edElevNote" hidden>Check the elevation too</p>
-    <p class="ednote" id="edFaaNote" hidden>FAA coordinates turned off because the house was set by hand.</p>
+    <p class="ednote edslot" id="edElevNote">Check the elevation too</p>
+    <p class="ednote edslot" id="edFaaNote">FAA coordinates turned off because the house was set by hand.</p>
     <div class="edsub">Retardant jettison areas</div>
     <div class="ednote">Up to 5 points. West longitude can be typed without a minus sign.</div>
     <div id="edJa">${ja}</div>
@@ -4840,7 +4846,7 @@ async function saveEditor(forcedVersion?: number) {
         if (!window.confirm(`This moves ${read.base.c} ${moved.toFixed(1)} NM. Tanker ETAs and distances to every fire will change. Save it?`)) return;
         confirmMove = true;
         const elev = document.getElementById("edElevNote");
-        if (elev) elev.hidden = false;
+        if (elev) elev.classList.add("on");
       }
     }
     let result: { status: number; body: Record<string, unknown> };

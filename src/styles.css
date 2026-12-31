@@ -534,8 +534,8 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
 .edform .edtitle{flex:1 1 220px;min-width:0}
 .edform .edtitle h2,.edform #leadBig{font-size:24px;line-height:1.2;font-weight:700;margin:0}
 .edform .edstick .ednote,.edform .edstick #edUpdated{margin:2px 0 0}
-.edform .edstick .ederr{flex:1 0 100%;order:3;margin:4px 0 0}
-.edform .edstick .ederr:empty{display:none}
+.edform .edstick .ederr{flex:1 0 100%;order:3;margin:4px 0 0;min-height:2.6em}
+.edform .edstick .ederr:empty{visibility:hidden}
 .edform .edcols{display:grid;gap:0 36px;padding:0 20px;align-items:start}
 .edform .edcol{min-width:0}
 .edform .edbox{display:grid;grid-template-columns:28px minmax(0,1fr);gap:0 12px;border-top:1px solid var(--line);padding:16px 0}
@@ -562,7 +562,14 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
 .edform .edchecks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:8px}
 .edform #leadWho{display:grid;gap:8px}
 .edform #edCrewClear{margin-top:12px}
-.edform #edSpdNote{display:block;margin-bottom:8px}
+.edform #edSpdNote{display:block;min-height:2.8em;margin-bottom:8px}
+.edform .edslot{visibility:hidden;min-height:1.4em}
+.edform .edslot.on{visibility:visible}
+.edform #edJaFar{min-height:1.4em}
+.edform #edOffLeft{min-height:1.4em}
+.edform #edErrBottom{min-height:1.4em}
+.edform #leadWarn{min-height:2.8em}
+.edform #edMaffs,.edform #edNia,.edform #edLock{margin-top:8px}
 .edform .edcheck + .edcheck{margin-top:8px}
 .edform .edcheck{display:grid;grid-template-columns:22px minmax(0,1fr);gap:0 10px;align-items:center;min-height:46px;padding:8px 12px;border:1px solid var(--edge);border-radius:8px;background:#fff;cursor:pointer;font-size:14px;font-weight:500}
 .edform .edcheck input{width:20px;height:20px;margin:0;accent-color:var(--ink)}
