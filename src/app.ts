@@ -3189,6 +3189,7 @@ async function loadLeadPage(id: string) {
   }
   if (!r.ok) throw new Error("lead");
   const page = (await r.json()) as LeadPageData;
+  if (planeOpen() || edKey !== id) return;
   leadPageData = page;
   const days = (page.profile.days || {}) as Record<string, string>;
   leadDays = { ...days };
@@ -3569,7 +3570,7 @@ function readLeadSeats() {
 }
 
 function previewLeadNow() {
-  if (!document.getElementById("leadBig") || !leadPageData) return;
+  if (planeOpen() || !document.getElementById("leadBig") || !leadPageData) return;
   readLeadSeats();
   const org = (document.getElementById("leadOrg") as HTMLSelectElement | null)?.value || defaultOrg(edKey || "");
   const fly = (document.getElementById("leadFly") as HTMLSelectElement | null)?.value || "fs";
@@ -3735,6 +3736,7 @@ function bindLeadPage() {
     const found = F.find((row) => row.aircraftId === tail || row.r === tail);
     edDraft = found ? structuredClone(found) : ({ id: tail, r: tail, k: "lead", loose: true } as Tail);
     planePageData = null;
+    leadPageData = null;
     editorDirty = false;
     clearMoveAsk();
     render();
@@ -4770,6 +4772,7 @@ function edEndHTML(): string {
 }
 
 function planeEditorHTML(): string {
+  leadPageData = null;
   const t = edDraft as Tail;
   const key = t.aircraftId || t.r || t.id;
   if (!edNew && (!planePageData || planePageData.id !== key)) {
@@ -5287,6 +5290,7 @@ async function savePlaneEditor(name: string, extra: Record<string, unknown> = {}
   planePilotPick = "";
   await loadSharedRoster();
   planePageData = null;
+  leadPageData = null;
   edKey = record.r || key;
   const found = F.find((row) => row.aircraftId === edKey || row.r === edKey);
   if (found) edDraft = structuredClone(found);

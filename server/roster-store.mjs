@@ -347,6 +347,66 @@ export function createRosterStore(opts) {
     return name + (mine && mine.org ? " · " + mine.org : "");
   }
 
+  function ownCall(id) {
+    const snap = resolved();
+    const pilot = (snap.pilots || []).find((row) => row.id === id);
+    const profile = (overlay.leads[id] && overlay.leads[id].record) || { org: defaultOrg(id), flyingFor: "fs" };
+    const trainee = !!(pilot && pilot.leadTrainee) || !!(pilot && pilot.q && pilot.q.leadT && !pilot.q.lead);
+    const asm = !!(pilot && pilot.q && pilot.q.asm && !pilot.q.lead);
+    return leadShown({ id, k: "lead", leadRole: asm ? "asm" : trainee ? "training" : "leadplane", leadTrainee: trainee, leadOrg: profile });
+  }
+
+  function assignDayCovers(row, day) {
+    if (!row || !day) return false;
+    if (row.from && day < row.from) return false;
+    if (row.to && day >= row.to) return false;
+    return true;
+  }
+
+  function assignsOverlap(left, right) {
+    if (!left || !right) return false;
+    const leftHex = String(left.h || "").toLowerCase();
+    const rightHex = String(right.h || "").toLowerCase();
+    if (!leftHex || leftHex !== rightHex) return false;
+    const leftStart = left.from || "2000-01-01";
+    const rightStart = right.from || "2000-01-01";
+    const leftEnd = left.to || "9999-12-31";
+    const rightEnd = right.to || "9999-12-31";
+    return leftStart < rightEnd && rightStart < leftEnd;
+  }
+
+  function historyLeadShow(assign, hex) {
+    const own = ownCall(assign.cs);
+    const mates = new Set();
+    for (const other of overlay.assigns || []) {
+      if (!other || other.cs === assign.cs || !assignsOverlap(assign, other)) continue;
+      mates.add(other.cs);
+    }
+    const day = denverDay(nowMs());
+    for (const crew of Object.values(overlay.leadCrews || {})) {
+      if (!crew || !(crew.members || []).includes(assign.cs)) continue;
+      const entered = crew.enteredDay || "";
+      const coversJoin = !assign.to && (!entered || assignDayCovers(assign, entered) || assignDayCovers(assign, day));
+      if (!coversJoin) continue;
+      const holder = (crew.members || []).find((member) => {
+        const open = currentAssign(overlay.assigns, member);
+        return open && String(open.h || "").toLowerCase() === String(hex || assign.h || "").toLowerCase();
+      });
+      if (!holder) continue;
+      for (const member of crew.members || []) {
+        if (member !== assign.cs) mates.add(member);
+      }
+    }
+    if (!mates.size) return own;
+    const people = [assign.cs, ...mates].map((id) => {
+      const snap = resolved();
+      const pilot = (snap.pilots || []).find((row) => row.id === id);
+      return { id, name: ownCall(id), trainee: !!(pilot && pilot.leadTrainee) };
+    });
+    people.sort((a, b) => Number(b.trainee) - Number(a.trainee) || String(a.name).localeCompare(String(b.name)));
+    return people[0].name + " with " + people.slice(1).map((row) => row.name).join(" and ");
+  }
+
   function staleClient(input) {
     return overlay.pilotsPlanesMoved && input && input.fromHttp && input.pilotsPlanes !== 1;
   }
@@ -2089,7 +2149,7 @@ export function createRosterStore(opts) {
           leadShow: row.loose ? "" : row.leadShow,
         },
         pilots: snap.pilots || [],
-        history: history.map((item) => ({ cs: item.cs, from: item.from, to: item.to, at: item.at || null, leadShow: callSignOf(item.cs) })),
+        history: history.map((item) => ({ cs: item.cs, from: item.from, to: item.to, at: item.at || null, leadShow: historyLeadShow(item, row.h) })),
         version: (overlay.ships[shipKeyName] && overlay.ships[shipKeyName].v) || 0,
       };
     },

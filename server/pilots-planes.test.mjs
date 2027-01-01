@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -227,40 +226,9 @@ describe("pilots and planes", () => {
   });
 
   it("keeps assigns as the only aircraft truth when old live data is upgraded", async () => {
-    const oldRoot = mkdtempSync(join(tmpdir(), "atv-old-tv-"));
-    execFileSync("bash", ["-lc", `git archive 8d6318e | tar -x -C ${JSON.stringify(oldRoot)}`], { cwd: ROOT });
     const dataDir = mkdtempSync(join(tmpdir(), "atv-old-data-"));
-    const script = join(oldRoot, "make-old.mjs");
-    writeFileSync(script, `
-      import { createRosterStore } from "./server/roster-store.mjs";
-      import { hexForNNumber } from "./src/lib/roster-rules.mjs";
-      const n = (reg) => ({ r: reg, h: hexForNNumber(reg) });
-      const fleet = [
-        { id: "Z-21", k: "lead", ...n("N211ZZ"), t: "King Air 200", o: "Owner A", g: 0, v: false, q: { lead: true } },
-        { id: "Z-22", k: "lead", ...n("N222ZZ"), t: "King Air 90", o: "Owner B", g: 0, v: false, q: { lead: true } },
-        { id: "Z-23", k: "lead", r: "", h: "", t: "", o: "", g: 0, v: false, q: { lead: true } },
-        { id: "Z-31", k: "lead", ...n("N311ZZ"), t: "King Air 200", o: "Owner C", g: 0, v: false, q: { lead: true, evaluator: true } },
-        { id: "Z-32", k: "lead", ...n("N322ZZ"), t: "King Air 200", o: "Owner D", g: 0, v: false, q: { leadT: true } },
-        { id: "Z-41", k: "lead", ...n("N411ZZ"), t: "King Air 200", o: "Owner E", g: 0, v: false, q: { asm: true } },
-      ];
-      const bases = [{ n: "Made Field", c: "ZZZ", g: "RMCC", la: 39.1, lo: -105.2, el: 6000, v: false, l: true, m: false }];
-      const store = createRosterStore({ dataDir: ${JSON.stringify(dataDir)}, fleet, bases, nowMs: () => Date.parse("2026-12-30T18:00:00Z") });
-      const save = async (key, extra) => {
-        const page = store.leadPage(key);
-        const crew = extra.crew ? { ...extra.crew, confirmJoin: true } : undefined;
-        const result = await store.saveLead({ key, version: page ? page.version : 0, name: "Q", day: "2026-12-30", first: "Q", last: "Z", org: "fs", ...extra, crew });
-        if (result.status !== 200) throw new Error(key + " " + JSON.stringify(result.body));
-      };
-      await save("Z-22", { aircraft: "N211ZZ", moveTail: true });
-      await save("Z-22", { aircraft: "N222ZZ", moveTail: true });
-      await save("Z-23", { aircraft: "none" });
-      await save("Z-31", { aircraft: "N311ZZ", crew: { setup: 2, seats: { left: { id: "Z-31" }, right: { id: "Z-32" } } } });
-      await save("Z-41", { aircraft: "N411ZZ", crew: { setup: 4, seats: { left: { id: "Z-41" }, right: { initials: "Q Z" } } } });
-      await save("Z-41", { aircraft: "none", crew: { setup: 4, seats: { left: { id: "Z-41" }, right: { initials: "Q Z" } } } });
-      const imported = await store.importCrews({ name: "Q", file: { asOf: "2026-12-30", crews: [{ cs: "Z-22", kind: "lead", tail: "N222ZZ", q: { lead: true }, pilot: "Q Z" }] } });
-      if (imported.status !== 200) throw new Error(JSON.stringify(imported.body));
-    `);
-    execFileSync(process.execPath, [script], { cwd: oldRoot });
+    mkdirSync(join(dataDir, "roster"), { recursive: true });
+    writeFileSync(join(dataDir, "roster", "current.json"), readFileSync(join(ROOT, "server", "fixtures", "old-live-roster.json")));
     const oldFleet = [
       { id: "Z-21", k: "lead", r: "N211ZZ", h: hexForNNumber("N211ZZ"), t: "King Air 200", o: "Owner A", g: 0, v: false, q: { lead: true } },
       { id: "Z-22", k: "lead", r: "N222ZZ", h: hexForNNumber("N222ZZ"), t: "King Air 90", o: "Owner B", g: 0, v: false, q: { lead: true } },
@@ -312,6 +280,22 @@ describe("pilots and planes", () => {
     expect(shipOnDay("aa90b0", when).id).toBe("Z-11");
     setLegFleet([]);
     setLegAssigns([]);
+  });
+
+  it("shows each person's own number in who has had it", async () => {
+    const { store } = open();
+    const save = async (key, extra) => {
+      const page = store.leadPage(key);
+      const crew = extra.crew ? { ...extra.crew, confirmJoin: true } : undefined;
+      const result = await store.saveLead({ key, version: page ? page.version : 0, name: "Q", day: "2026-12-30", first: "Q", last: "Z", org: "fs", ...extra, crew });
+      expect(result.status, JSON.stringify(result.body)).toBe(200);
+    };
+    await save("Z-15", { aircraft: "N222ZZ", moveTail: true });
+    await save("Z-15", { aircraft: "N222ZZ", crew: { setup: 3, seats: { left: { id: "Z-12" }, right: { id: "Z-15" } }, shown: "Z-12:lead" } });
+    const history = store.planePage("N222ZZ").history.map((row) => row.leadShow);
+    expect(history).toContain("Lead 1-5");
+    expect(history).toContain("Lead 1-2T with Lead 1-5");
+    expect(history.every((line) => line !== "Lead 1-2T")).toBe(true);
   });
 
   it("finds a shared aircraft by either pilot and names a contractor by who they fly for", () => {
