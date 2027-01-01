@@ -18,6 +18,7 @@ COPY --from=build /app/src/lib/tz-shared.mjs ./src/lib/tz-shared.mjs
 COPY --from=build /app/src/lib/roster-rules.mjs ./src/lib/roster-rules.mjs
 COPY --from=build /app/src/lib/crews.mjs ./src/lib/crews.mjs
 COPY --from=build /app/src/lib/leadPage.mjs ./src/lib/leadPage.mjs
+COPY --from=build /app/src/lib/pilotLegs.mjs ./src/lib/pilotLegs.mjs
 COPY --from=build /app/src/lib/place-rules.mjs ./src/lib/place-rules.mjs
 EXPOSE 43147
 CMD ["node", "server/index.mjs"]

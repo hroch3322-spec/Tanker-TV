@@ -6,6 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { buildDayItems, rulesVersion, setLegBases, setLegFleet, setLegAssigns } from "./legs.mjs";
 import { createRosterStore } from "./roster-store.mjs";
+import { hexesForPilotDay, unmatchedNotes, whoOnLeg } from "../src/lib/pilotLegs.mjs";
 import { legTrack } from "./leg-track.mjs";
 import { fetchGroups, groupLimit } from "./feed-groups.mjs";
 import { createFireHistory } from "./fire-history.mjs";
@@ -87,6 +88,24 @@ function shiftDay(day, delta) {
   const [y, m, d] = day.split("-").map(Number);
   const utc = new Date(Date.UTC(y, m - 1, d + delta, 12));
   return utc.toISOString().slice(0, 10);
+}
+
+function leadPlaneHex(hex) {
+  const snap = rosterStore.snapshot();
+  const row = (snap.fleet || []).find((item) => String(item.h || "").toLowerCase() === String(hex || "").toLowerCase());
+  if (row) return row.k === "lead" && row.role !== "hlco";
+  const ship = (snap.ships && (snap.ships[hex] || Object.values(snap.ships).find((item) => String(item.h || "").toLowerCase() === hex))) || null;
+  if (ship && ship.k === "lead") return true;
+  return (snap.assigns || []).some((row) => String(row.h || "").toLowerCase() === String(hex || "").toLowerCase());
+}
+
+function markLeadLegs(items, hex, day, ctx) {
+  const starts = (items || []).filter((item) => item.kind === "leg").map((item) => item.start);
+  return (items || []).map((item) => {
+    if (item.kind !== "leg") return item;
+    const who = whoOnLeg({ hex, startMs: item.start, day, assigns: ctx.assigns, spans: ctx.crewSpans, notes: ctx.legNotes, legStarts: starts, pilots: ctx.pilots });
+    return { ...item, who: who.words, people: who.people, training: who.training };
+  });
 }
 
 function legCachePath(hex, day) {
@@ -1607,12 +1626,16 @@ async function handleApi(req, res) {
     }
     const version = rulesVersion(settings);
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Denver", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    const leadHex = leadPlaneHex(hex);
+    const ctx = leadHex ? rosterStore.legContext() : null;
     const out = [];
     for (let i = 0; i < days; i++) {
       const day = shiftDay(start, -i);
       const found = legsForDay(hex, day, today, version, settings);
       const fires = fireHistory.answers(hex, found.items);
       if (fires.size) found.items = found.items.map((item) => (item.kind === "leg" && fires.has(item.start) ? { ...item, fire: fires.get(item.start) } : item));
+      if (ctx) found.items = markLeadLegs(found.items, hex, day, ctx);
+      if (ctx) found.unmatched = unmatchedNotes(ctx.legNotes, hex, found.items.filter((item) => item.kind === "leg").map((item) => item.start)).map((note) => ({ start: note.start, words: "This note could not be matched to a leg." }));
       out.push(found);
     }
     dropOldLegCache(settings);
@@ -1625,6 +1648,80 @@ async function handleApi(req, res) {
       recordingStarted: recorder.oldestDay(),
       rulesVersion: version,
     });
+    return true;
+  }
+  if (path === "/api/pilot-legs") {
+    if (!appSignedIn(req)) {
+      json(res, 401, { ok: false, error: "Sign in required" });
+      return true;
+    }
+    const id = String(url.searchParams.get("id") || "").trim();
+    if (!id) {
+      json(res, 400, { ok: false, error: "Pick a Lead pilot." });
+      return true;
+    }
+    const settings = loadRecorderSettings();
+    const days = Number(url.searchParams.get("days") || "7");
+    if (!Number.isInteger(days) || days < 1 || days > settings.legsMaxDays) {
+      json(res, 400, { ok: false, error: "Ask for 14 days or less." });
+      return true;
+    }
+    const start = url.searchParams.get("start") || new Intl.DateTimeFormat("en-CA", { timeZone: "America/Denver", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    if (!realDay(start)) {
+      json(res, 400, { ok: false, error: "Enter a start date." });
+      return true;
+    }
+    const ctx = rosterStore.legContext();
+    const version = rulesVersion(settings);
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Denver", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    const out = [];
+    let legCount = 0;
+    let minutes = 0;
+    for (let i = 0; i < days; i++) {
+      const day = shiftDay(start, -i);
+      const held = hexesForPilotDay(id, day, ctx.assigns, ctx.crewSpans);
+      const legs = [];
+      for (const ship of held) {
+        const found = legsForDay(ship.hex, day, today, version, settings);
+        const fires = fireHistory.answers(ship.hex, found.items);
+        const starts = found.items.filter((item) => item.kind === "leg").map((item) => item.start);
+        for (const item of found.items) {
+          if (item.kind !== "leg") continue;
+          const who = whoOnLeg({ hex: ship.hex, startMs: item.start, day, assigns: ctx.assigns, spans: ctx.crewSpans, notes: ctx.legNotes, legStarts: starts, pilots: ctx.pilots });
+          if (!who.ids.includes(id)) continue;
+          const fire = fires.has(item.start) ? fires.get(item.start) : item.fire;
+          legs.push({ ...item, hex: ship.hex, r: ship.r || item.r || "", fire, who: who.words, people: who.people, training: who.training });
+        }
+      }
+      legs.sort((a, b) => Number(b.start) - Number(a.start));
+      legCount += legs.length;
+      minutes += legs.reduce((sum, item) => sum + (Number(item.minutes) || 0), 0);
+      out.push({ day, legs });
+    }
+    json(res, 200, { ok: true, id, start, days: out, legs: legCount, minutes });
+    return true;
+  }
+  if (path === "/api/roster/leg-pilot" && req.method === "POST") {
+    if (!sessionApproved(req)) {
+      json(res, 401, { ok: false, error: "Editor locked, sign in again" });
+      return true;
+    }
+    let raw = "";
+    try {
+      raw = await readRosterBody(req);
+    } catch {
+      json(res, 413, { ok: false, error: "That save is too large." });
+      return true;
+    }
+    let body;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      json(res, 400, { ok: false, error: "The save was not valid." });
+      return true;
+    }
+    const result = await rosterStore.setLegPilot({ ...(body || {}), fromHttp: true });
+    json(res, result.status, result.body);
     return true;
   }
   if (path === "/api/leg-track") {
