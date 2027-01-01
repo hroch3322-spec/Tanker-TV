@@ -65,6 +65,9 @@ h1 .logo{display:block;height:128px;width:auto;margin:0 0 6px}
 .leadpage .leaddayshead{display:flex;align-items:center;gap:10px;margin-bottom:10px}
 .leadpage .leaddayshead b{margin:0}
 .leadpage .twoin{gap:8px;margin-bottom:8px}
+.leadpage .airacts{margin-top:8px}
+.barenote{font-size:14px;font-weight:600;margin:14px 2px 7px;color:var(--ink)}
+.barenote summary{cursor:pointer;text-transform:none;letter-spacing:0}
 .leadpage .twoin[hidden]{display:none}
 .leadpage .leadst{border-color:transparent}
 .leadpage .leadst[aria-pressed="true"]{outline:3px solid var(--ink);outline-offset:2px}

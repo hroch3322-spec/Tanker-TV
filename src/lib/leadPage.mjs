@@ -243,7 +243,10 @@ export function seatListName(id, setup, profile, initials, trainee) {
 
 export function orgWord(profile, id) {
   const org = profile && profile.org ? profile.org : defaultOrg(id);
-  if (org === "contract") return (profile && profile.company) || ORGS.contract.words;
+  if (org === "contract") {
+    const flying = ORGS[profile && profile.flyingFor] || ORGS.fs;
+    return flying.call || flying.words;
+  }
   return (ORGS[org] && (ORGS[org].call || ORGS[org].words)) || "";
 }
 

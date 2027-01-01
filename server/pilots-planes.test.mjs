@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +9,8 @@ import { disambiguateNames, orgWord } from "../src/lib/leadPage.mjs";
 import { filterFleet } from "../src/lib/fleetFilter.ts";
 import { hexForNNumber } from "../src/lib/roster-rules.mjs";
 import { startTestServer } from "./test-server.mjs";
+import { setLegAssigns, setLegFleet, shipOnDay } from "./legs.mjs";
+import { matchTail } from "../src/lib/roster.ts";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 const bases = [{ n: "Made Field", c: "ZZZ", g: "RMCC", la: 39.1, lo: -105.2, el: 6000, v: false, l: true, m: false }];
@@ -221,6 +224,120 @@ describe("pilots and planes", () => {
     expect((await store.undo({ id: removeId, name: "Q" })).status).toBe(200);
     expect(store.snapshot().pilots.some((row) => row.id === "Z-11")).toBe(true);
     expect(store.snapshot().fleet.find((row) => row.r === "N111ZZ").pilotId).toBe("Z-11");
+  });
+
+  it("keeps assigns as the only aircraft truth when old live data is upgraded", async () => {
+    const oldRoot = mkdtempSync(join(tmpdir(), "atv-old-tv-"));
+    execFileSync("bash", ["-lc", `git archive 8d6318e | tar -x -C ${JSON.stringify(oldRoot)}`], { cwd: ROOT });
+    const dataDir = mkdtempSync(join(tmpdir(), "atv-old-data-"));
+    const script = join(oldRoot, "make-old.mjs");
+    writeFileSync(script, `
+      import { createRosterStore } from "./server/roster-store.mjs";
+      import { hexForNNumber } from "./src/lib/roster-rules.mjs";
+      const n = (reg) => ({ r: reg, h: hexForNNumber(reg) });
+      const fleet = [
+        { id: "Z-21", k: "lead", ...n("N211ZZ"), t: "King Air 200", o: "Owner A", g: 0, v: false, q: { lead: true } },
+        { id: "Z-22", k: "lead", ...n("N222ZZ"), t: "King Air 90", o: "Owner B", g: 0, v: false, q: { lead: true } },
+        { id: "Z-23", k: "lead", r: "", h: "", t: "", o: "", g: 0, v: false, q: { lead: true } },
+        { id: "Z-31", k: "lead", ...n("N311ZZ"), t: "King Air 200", o: "Owner C", g: 0, v: false, q: { lead: true, evaluator: true } },
+        { id: "Z-32", k: "lead", ...n("N322ZZ"), t: "King Air 200", o: "Owner D", g: 0, v: false, q: { leadT: true } },
+        { id: "Z-41", k: "lead", ...n("N411ZZ"), t: "King Air 200", o: "Owner E", g: 0, v: false, q: { asm: true } },
+      ];
+      const bases = [{ n: "Made Field", c: "ZZZ", g: "RMCC", la: 39.1, lo: -105.2, el: 6000, v: false, l: true, m: false }];
+      const store = createRosterStore({ dataDir: ${JSON.stringify(dataDir)}, fleet, bases, nowMs: () => Date.parse("2026-12-30T18:00:00Z") });
+      const save = async (key, extra) => {
+        const page = store.leadPage(key);
+        const crew = extra.crew ? { ...extra.crew, confirmJoin: true } : undefined;
+        const result = await store.saveLead({ key, version: page ? page.version : 0, name: "Q", day: "2026-12-30", first: "Q", last: "Z", org: "fs", ...extra, crew });
+        if (result.status !== 200) throw new Error(key + " " + JSON.stringify(result.body));
+      };
+      await save("Z-22", { aircraft: "N211ZZ", moveTail: true });
+      await save("Z-22", { aircraft: "N222ZZ", moveTail: true });
+      await save("Z-23", { aircraft: "none" });
+      await save("Z-31", { aircraft: "N311ZZ", crew: { setup: 2, seats: { left: { id: "Z-31" }, right: { id: "Z-32" } } } });
+      await save("Z-41", { aircraft: "N411ZZ", crew: { setup: 4, seats: { left: { id: "Z-41" }, right: { initials: "Q Z" } } } });
+      await save("Z-41", { aircraft: "none", crew: { setup: 4, seats: { left: { id: "Z-41" }, right: { initials: "Q Z" } } } });
+      const imported = await store.importCrews({ name: "Q", file: { asOf: "2026-12-30", crews: [{ cs: "Z-22", kind: "lead", tail: "N222ZZ", q: { lead: true }, pilot: "Q Z" }] } });
+      if (imported.status !== 200) throw new Error(JSON.stringify(imported.body));
+    `);
+    execFileSync(process.execPath, [script], { cwd: oldRoot });
+    const oldFleet = [
+      { id: "Z-21", k: "lead", r: "N211ZZ", h: hexForNNumber("N211ZZ"), t: "King Air 200", o: "Owner A", g: 0, v: false, q: { lead: true } },
+      { id: "Z-22", k: "lead", r: "N222ZZ", h: hexForNNumber("N222ZZ"), t: "King Air 90", o: "Owner B", g: 0, v: false, q: { lead: true } },
+      { id: "Z-23", k: "lead", r: "", h: "", t: "", o: "", g: 0, v: false, q: { lead: true } },
+      { id: "Z-31", k: "lead", r: "N311ZZ", h: hexForNNumber("N311ZZ"), t: "King Air 200", o: "Owner C", g: 0, v: false, q: { lead: true, evaluator: true } },
+      { id: "Z-32", k: "lead", r: "N322ZZ", h: hexForNNumber("N322ZZ"), t: "King Air 200", o: "Owner D", g: 0, v: false, q: { leadT: true } },
+      { id: "Z-41", k: "lead", r: "N411ZZ", h: hexForNNumber("N411ZZ"), t: "King Air 200", o: "Owner E", g: 0, v: false, q: { asm: true } },
+    ];
+    const store = createRosterStore({ dataDir, fleet: oldFleet, bases, nowMs: () => Date.parse("2026-12-30T18:00:00Z") });
+    const snap = store.snapshot({ day: "2026-12-30" });
+    expect(snap.pilots.find((row) => row.id === "Z-21").r).toBe("");
+    expect(snap.fleet.find((row) => row.r === "N211ZZ").loose).toBe(true);
+    expect(snap.fleet.find((row) => row.id === "Z-22").r).toBe("N222ZZ");
+    expect(store.leadPage("Z-22", { day: "2026-12-30" }).profile.first).toBe("Q");
+    expect(store.leadPage("Z-22", { day: "2026-12-30" }).profile.last).toBe("Z");
+    expect(snap.pilots.find((row) => row.id === "Z-22").first).toBe("Q");
+    expect(snap.pilots.find((row) => row.id === "Z-22").last).toBe("Z");
+    expect(snap.pilots.find((row) => row.id === "Z-23").r).toBe("");
+    expect(snap.fleet.find((row) => row.id === "Z-31").r).toBe("N311ZZ");
+    expect(snap.pilots.find((row) => row.id === "Z-32").r).toBe("N311ZZ");
+    expect(snap.pilots.find((row) => row.id === "Z-32").withPilot).toBe("Z-31");
+    expect(snap.fleet.some((row) => row.id === "Z-32" && row.r === "N322ZZ")).toBe(false);
+    expect(snap.pilots.find((row) => row.id === "Z-41").leadShow).toBe("Bravo 4-1");
+    expect(snap.pilots.find((row) => row.id === "Z-41").r).toBe("");
+    expect(store.logPage(0, 30).rows.some((row) => String(row.summary).includes("left with no aircraft"))).toBe(false);
+    const planes = store.leadPage("Z-32", { day: "2026-12-30" }).planes;
+    expect(planes.some((row) => !row.r)).toBe(false);
+    expect(planes.find((row) => row.r === "N311ZZ").pilotId).toBe("Z-31");
+  });
+
+  it("keeps tanker, seat, scooper, recon, and air attack names in history", () => {
+    setLegFleet([
+      { id: "T-90", r: "N900ZZ", h: "aa90aa", k: "lat" },
+      { id: "S-90", r: "N901ZZ", h: "aa90ab", k: "seat" },
+      { id: "SC-90", r: "N902ZZ", h: "aa90ac", k: "scooper" },
+      { id: "R-90", r: "N903ZZ", h: "aa90ad", k: "recon" },
+      { id: "AA90", r: "N904ZZ", h: "aa90ae", k: "aa" },
+      { id: "N905ZZ", r: "N905ZZ", h: "aa90af", k: "lead", loose: true },
+      { id: "Z-11", pilotId: "Z-11", r: "N111ZZ", h: "aa90b0", k: "lead" },
+    ]);
+    setLegAssigns([{ cs: "Z-11", h: "aa90b0", r: "N111ZZ", from: "2000-01-01", to: null }, { cs: "AA90", h: "aa90ae", r: "N904ZZ", from: "2000-01-01", to: null }]);
+    const when = Date.parse("2026-12-30T18:00:00Z");
+    expect(shipOnDay("aa90aa", when).id).toBe("T-90");
+    expect(shipOnDay("aa90ab", when).id).toBe("S-90");
+    expect(shipOnDay("aa90ac", when).id).toBe("SC-90");
+    expect(shipOnDay("aa90ad", when).id).toBe("R-90");
+    expect(shipOnDay("aa90ae", when).id).toBe("AA90");
+    expect(shipOnDay("aa90af", when).id).toBe("N905ZZ");
+    expect(shipOnDay("aa90b0", when).id).toBe("Z-11");
+    setLegFleet([]);
+    setLegAssigns([]);
+  });
+
+  it("finds a shared aircraft by either pilot and names a contractor by who they fly for", () => {
+    const plane = { id: "Z-31", pilotId: "Z-31", crewMate: "Z-32", k: "lead", r: "N311ZZ", aircraftId: "N311ZZ", leadShow: "Lead 3-1", t: "King Air" };
+    expect(matchTail("Lead 3-1", plane)).toBe(true);
+    expect(matchTail("Lead 3-2", plane)).toBe(true);
+    expect(orgWord({ org: "contract", flyingFor: "cal", company: "" }, "Z-88")).toBe("Charlie");
+  });
+
+  it("says plainly that an undo can't be undone", async () => {
+    const { store } = open();
+    const plane = store.planePage("N222ZZ");
+    expect((await store.savePlane({ key: "N222ZZ", name: "Q", record: { ...plane.row, color: "Blue" } })).status).toBe(200);
+    const planeId = store.logPage(0, 5).rows[0].id;
+    expect((await store.undo({ id: planeId, name: "Q" })).status).toBe(200);
+    const undoId = store.logPage(0, 5).rows[0].id;
+    const again = await store.undo({ id: undoId, name: "Q" });
+    expect(again.status).toBe(400);
+    expect(again.body.error).toBe("An undo can't be undone.");
+    expect((await store.saveLead({ key: "Z-11", version: store.leadPage("Z-11").version, name: "Q", day: "2026-12-30", first: "Q", last: "Z", org: "fs", aircraft: "N111ZZ", q: { lead: true, evaluator: true, maffs: true } })).status).toBe(200);
+    const leadId = store.logPage(0, 5).rows[0].id;
+    expect((await store.undo({ id: leadId, name: "Q" })).status).toBe(200);
+    const leadUndo = store.logPage(0, 5).rows[0].id;
+    const leadAgain = await store.undo({ id: leadUndo, name: "Q" });
+    expect(leadAgain.status).toBe(400);
+    expect(leadAgain.body.error).toBe("An undo can't be undone.");
   });
 
   it("asks an old page to refresh instead of saving", async () => {

@@ -22,7 +22,7 @@ export function setLegFleet(fleet) {
 export function setLegAssigns(assigns) {
   ASSIGNS = Array.isArray(assigns) ? assigns : [];
 }
-function shipOnDay(hex, when, point) {
+export function shipOnDay(hex, when, point) {
   const ship = FLEET.get(String(hex || "").toLowerCase()) || null;
   if (!ship) return null;
   let day = "";
@@ -33,7 +33,8 @@ function shipOnDay(hex, when, point) {
     const zone = spot ? aircraftZone(spot.lat, spot.lon, base, null) : "UTC";
     day = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
   }
-  const fallback = ship.r || ship.aircraftId || "";
+  const leadPlane = ship.k === "lead" && ship.role !== "hlco";
+  const fallback = leadPlane && (ship.loose || !ship.pilotId) ? (ship.r || ship.aircraftId || ship.id || "") : (ship.id || "");
   const whenMs = when ? (when < 1e12 ? when * 1000 : when) : null;
   const cs = day ? callSignOnDay(ASSIGNS, hex, day, fallback, whenMs) : fallback;
   if (!cs) return { ...ship, id: fallback || ship.id };

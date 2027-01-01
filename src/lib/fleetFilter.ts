@@ -119,7 +119,7 @@ export function classLine(fl: Tail): string {
     return KIND_LABEL[k] + (fl.mf ? " · MAFFS" : "") + (fl.g ? " · " + fl.g.toLocaleString() : "");
   }
   if (k === "lead") {
-    if (fl.loose) return "Leadplane, no pilot";
+    if (fl.loose || (!fl.pilotId && !fl.withPilot)) return "Leadplane, no pilot";
     const role = todayRole(fl);
     if (role === "asm") return "ASM";
     if (role === "training") return "In training";

@@ -176,6 +176,7 @@ export function createRosterStore(opts) {
         writeAtomic(backupFile, readFileSync(currentFile, "utf8"));
       }
       const next = clone(overlay);
+      const hadSplit = next.crewSplit === true && Array.isArray(next.assigns) && next.crews && next.ships;
       ensureSplit(next);
       next.ships = next.ships || {};
       next.crews = next.crews || {};
@@ -187,27 +188,29 @@ export function createRosterStore(opts) {
         else if (!row.follow) fleet.set(row.record.id || id, clone(row.record));
       }
       for (const row of fleet.values()) raw.push(row);
-      for (const row of raw) {
-        if (!row || row.k !== "lead" || row.role === "hlco") continue;
-        const key = shipKey(row);
-        if (!key) continue;
-        const ship = next.ships[key] || next.ships[String(row.h || "").toLowerCase()] || next.ships[String(row.r || "").toUpperCase()] || {};
-        next.ships[key] = {
-          ...ship,
-          h: String(row.h || ship.h || "").toLowerCase(),
-          r: String(row.r || ship.r || "").toUpperCase(),
-          t: ship.t || row.t || "",
-          sil: ship.sil || row.sil || "",
-          o: ship.o || row.o || "",
-          g: ship.g || row.g || 0,
-          spd: ship.spd != null ? ship.spd : row.spd,
-          su: ship.su != null ? ship.su : row.su,
-          delay: ship.delay != null ? ship.delay : row.delay,
-          color: ship.color || row.color || "",
-          k: "lead",
-        };
-        if (!currentAssign(next.assigns, row.id)) {
-          next.assigns.push({ cs: row.id, h: String(row.h || "").toLowerCase(), r: String(row.r || "").toUpperCase(), from: "2000-01-01", to: null });
+      if (!hadSplit) {
+        for (const row of raw) {
+          if (!row || row.k !== "lead" || row.role === "hlco") continue;
+          const key = shipKey(row);
+          if (!key) continue;
+          const ship = next.ships[key] || next.ships[String(row.h || "").toLowerCase()] || next.ships[String(row.r || "").toUpperCase()] || {};
+          next.ships[key] = {
+            ...ship,
+            h: String(row.h || ship.h || "").toLowerCase(),
+            r: String(row.r || ship.r || "").toUpperCase(),
+            t: ship.t || row.t || "",
+            sil: ship.sil || row.sil || "",
+            o: ship.o || row.o || "",
+            g: ship.g || row.g || 0,
+            spd: ship.spd != null ? ship.spd : row.spd,
+            su: ship.su != null ? ship.su : row.su,
+            delay: ship.delay != null ? ship.delay : row.delay,
+            color: ship.color || row.color || "",
+            k: "lead",
+          };
+          if (!currentAssign(next.assigns, row.id)) {
+            next.assigns.push({ cs: row.id, h: String(row.h || "").toLowerCase(), r: String(row.r || "").toUpperCase(), from: "2000-01-01", to: null });
+          }
         }
       }
       const openByHex = new Map();
@@ -229,8 +232,10 @@ export function createRosterStore(opts) {
         rows.sort((a, b) => String(b.from || "").localeCompare(String(a.from || "")) || Number(b.at || 0) - Number(a.at || 0));
         const keep = rows[0];
         for (const extra of rows.slice(1)) {
+          const hadAircraft = !!(extra.h || extra.r);
           extra.to = day;
           extra.toAt = nowMs();
+          if (!hadAircraft) continue;
           log.push({
             id: "upgrade-" + extra.cs,
             at: nowMs(),
@@ -611,6 +616,35 @@ export function createRosterStore(opts) {
         const other = currentAssign(split.assigns, shown);
         return other ? (split.ships[other.h] || split.ships[String(other.r || "").toUpperCase()]) : null;
       })() : null);
+      const profiles = {};
+      for (const [pid, item] of Object.entries(overlay.leads || {})) profiles[pid] = item && item.record;
+      let leadShow = plane && plane.leadShow ? plane.leadShow : "";
+      let leadTrainee = !!(crew.q && crew.q.leadT && !crew.q.lead);
+      if (!leadShow) {
+        const crewRow = shared || certainOldCrew(id, day);
+        if (crewRow) {
+          const counted = countLead(crewRow, rosterById(extra));
+          const shownNow = shownId(crewRow) || id;
+          leadShow = shownCall(crewRow, shownNow, profiles, counted.role);
+          leadTrainee = traineeSeat(crewRow.setup, crewRow.seats, id);
+        } else {
+          const alone = aloneRole({ id, k: "lead", q: migrateLeadQuals(crew.q || live.q, crew.trainFor || live.trainFor), trainFor: crew.trainFor || live.trainFor });
+          leadTrainee = !!(crew.q && crew.q.leadT && !crew.q.lead);
+          leadShow = leadShown({ id, k: "lead", leadRole: alone.role === "leadplane" ? "leadplane" : alone.role === "asm" ? "asm" : "training", leadTrainee, leadOrg: profile.org ? profile : { org: defaultOrg(id) } });
+        }
+      }
+      let first = profile.first || "";
+      let last = profile.last || "";
+      if (!first && !last) {
+        const hist = overlay.onboard && overlay.onboard[id] && overlay.onboard[id].history;
+        const current = crewOnDay(hist, day);
+        const pic = String((current && current.positions && current.positions.pic) || "").trim().toUpperCase();
+        const parts = pic.split(/\s+/).filter(Boolean);
+        if (parts.length === 2 && parts[0].length === 1 && parts[1].length === 1) {
+          first = parts[0];
+          last = parts[1];
+        } else if (parts.length === 1 && parts[0].length === 1) first = parts[0];
+      }
       pilots.push({
         id,
         r: held ? (held.r || "") : "",
@@ -618,12 +652,12 @@ export function createRosterStore(opts) {
         aircraftId: held ? aircraftId(held) : "",
         q: migrateLeadQuals(crew.q || live.q, crew.trainFor || live.trainFor),
         trainFor: crew.trainFor || "",
-        leadShow: plane && plane.leadShow ? plane.leadShow : leadShown({ id, k: "lead", leadRole: "leadplane", leadOrg: profile.org ? profile : { org: defaultOrg(id) } }),
-        leadTrainee: !!(crew.q && crew.q.leadT && !crew.q.lead),
+        leadShow,
+        leadTrainee,
         org: profile.org || defaultOrg(id),
         flyingFor: profile.flyingFor || "fs",
-        first: profile.first || "",
-        last: profile.last || "",
+        first,
+        last,
         off: !!live.off,
         offWhy: live.offWhy || "",
         ms: plane && plane.pilotId === id ? plane.ms : (profile.days && profile.days[day]) || (profile.hold && day >= profile.hold.since ? profile.hold.status : ""),
@@ -1519,6 +1553,9 @@ export function createRosterStore(opts) {
         if (staleClient(input)) return refuse(409, "Tanker TV was updated. Refresh the page.");
         const entry = nextLog.find((row) => row.id === String(input.id));
         if (!entry) return { error: { status: 404, body: { ok: false, error: "That change is not in the log." } } };
+        if (entry.action === "undo" && (entry.kind === "plane" || entry.kind === "lead" || entry.kind === "lead-days" || entry.kind === "fleet")) {
+          return refuse(400, "An undo can't be undone.");
+        }
         if (entry.kind === "plane" && entry.bundle) {
           const shipName = shipKey(entry.after || {}) || String(entry.key || "");
           const liveShip = (overlay.ships && (overlay.ships[shipName] || overlay.ships[String((entry.after && entry.after.h) || "").toLowerCase()] || overlay.ships[String(entry.key || "").toUpperCase()])) || null;
@@ -1754,7 +1791,7 @@ export function createRosterStore(opts) {
           const saved = (overlay.leads[item.id] && overlay.leads[item.id].record) || {};
           return { id: item.id, r: item.r, h: item.h, q: item.q, trainFor: item.trainFor, leadShow: item.leadShow, withPilot: item.withPilot, leadTrainee: item.leadTrainee, org: saved.org || defaultOrg(item.id), flyingFor: saved.flyingFor || "fs", first: saved.first || "", last: saved.last || "" };
         }),
-        planes: (snap.fleet || []).filter((item) => item.k === "lead" && item.role !== "hlco").map((item) => ({
+        planes: (snap.fleet || []).filter((item) => item.k === "lead" && item.role !== "hlco" && !item.withPilot && (item.r || item.h)).map((item) => ({
           id: item.aircraftId || item.r || item.id,
           r: item.r,
           h: item.h,

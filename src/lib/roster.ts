@@ -102,8 +102,8 @@ export function matchTail(q: string, t: Tail): boolean {
   const s = q.trim().toLowerCase();
   if (!s) return true;
   const role = t.role === "asm" ? "asm" : t.k === "lead" ? "leadplane" : "";
-  const leadBits = t.k === "lead" ? leadSearchBits(t.id, t.leadShow) : [];
-  return [t.id, t.pilotId || "", t.aircraftId || "", t.r, t.h, t.t, t.o, t.k, role, t.hb || "", ...leadBits].join(" ").toLowerCase().includes(s);
+  const leadBits = t.k === "lead" ? [...leadSearchBits(t.pilotId || t.id, t.leadShow), ...(t.crewMate ? leadSearchBits(t.crewMate, "") : [])] : [];
+  return [t.id, t.pilotId || "", t.crewMate || "", t.aircraftId || "", t.r, t.h, t.t, t.o, t.k, role, t.hb || "", ...leadBits].join(" ").toLowerCase().includes(s);
 }
 
 export function matchBase(q: string, b: Base): boolean {

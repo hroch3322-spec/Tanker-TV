@@ -164,9 +164,13 @@ describe("shared roster", () => {
     const version = undo.versions.fleet["T-01"];
     await fetch(`http://127.0.0.1:${port}/api/roster/save`, { method: "POST", headers, body: JSON.stringify({ kind: "fleet", key: "T-01", version, record: { ...ship, o: "Changed" }, name: "Pat", pilotsPlanes: 1 }) });
     const later = await fetch(`http://127.0.0.1:${port}/api/roster/log`, { headers: { Cookie: cookie, "X-Editor-Token": token } }).then((r) => r.json());
-    const oldUndo = later.rows.find((row) => row.summary.includes("renamed"));
+    const oldUndo = later.rows.find((row) => row.action !== "undo" && row.summary.includes("renamed"));
     const refused = await fetch(`http://127.0.0.1:${port}/api/roster/undo`, { method: "POST", headers, body: JSON.stringify({ id: oldUndo.id, name: "Pat", pilotsPlanes: 1 }) });
     expect(refused.status).toBe(409);
+    const undoRow = later.rows.find((row) => row.action === "undo");
+    const undoAgain = await fetch(`http://127.0.0.1:${port}/api/roster/undo`, { method: "POST", headers, body: JSON.stringify({ id: undoRow.id, name: "Pat", pilotsPlanes: 1 }) });
+    expect(undoAgain.status).toBe(400);
+    expect(await undoAgain.json()).toMatchObject({ error: "An undo can't be undone." });
   }, 20000);
 
   it("lets an untouched record follow a new bundled roster and keeps an edit", () => {
