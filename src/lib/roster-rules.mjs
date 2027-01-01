@@ -1,7 +1,7 @@
 export const KINDS = ["lat", "vlat", "seat", "scooper", "lead", "aa", "recon"];
 export const isFireBoss = (t) => /fire\s*-?\s*boss/i.test(String(t || ""));
 const GACCS = new Set(["AKCC", "NWCC", "NOCC", "SOCC", "NRCC", "GBCC", "SWCC", "RMCC", "EACC", "SACC"]);
-const TAIL_FIELDS = ["id", "r", "h", "sil", "t", "o", "g", "v", "k", "nia", "aktp", "mf", "role", "spd", "su", "delay", "mp", "do", "wk", "wkAdd", "wkSkip", "staff7", "leadMatch", "hb", "src", "sc", "off", "offWhy", "offSince", "offUntil"];
+const TAIL_FIELDS = ["id", "r", "h", "sil", "t", "o", "g", "v", "k", "nia", "aktp", "mf", "role", "spd", "su", "delay", "mp", "do", "wk", "wkAdd", "wkSkip", "staff7", "leadMatch", "hb", "src", "sc", "off", "offWhy", "offSince", "offUntil", "color"];
 const BASE_FIELDS = ["n", "c", "g", "la", "lo", "el", "v", "l", "m", "p", "pk", "ls", "oc", "hl", "fl", "hr", "rt", "rf", "d", "hz", "bf", "mp", "s", "s2", "ja", "src", "off", "offWhy", "offSince"];
 export const BASE_TEXT_FIELDS = ["n", "c", "g", "p", "pk", "ls", "oc", "rt", "rf", "d", "hz", "src"];
 export const JA_MAX = 5;

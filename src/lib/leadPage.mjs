@@ -241,6 +241,27 @@ export function seatListName(id, setup, profile, initials, trainee) {
   return letters ? name + " · " + letters : name;
 }
 
+export function orgWord(profile, id) {
+  const org = profile && profile.org ? profile.org : defaultOrg(id);
+  if (org === "contract") {
+    const flying = ORGS[profile && profile.flyingFor] || ORGS.fs;
+    return flying.call || flying.words;
+  }
+  return (ORGS[org] && (ORGS[org].call || ORGS[org].words)) || "";
+}
+
+/** When two names in a list match, add the organization to both. */
+export function disambiguateNames(rows) {
+  const counts = new Map();
+  for (const row of rows || []) counts.set(row.name, (counts.get(row.name) || 0) + 1);
+  return (rows || []).map((row) => {
+    if ((counts.get(row.name) || 0) < 2) return row.name;
+    const org = row.orgWord || "";
+    const letters = String(row.initials || "").replace(/\s+/g, "").toUpperCase();
+    return row.name + (org ? " · " + org : "") + (letters && !String(row.name).includes(letters) ? " · " + letters : "");
+  });
+}
+
 export function compareLeadNumbers(a, b) {
   const left = /^[A-Z]-(\d+)$/i.exec(String(a || ""));
   const right = /^[A-Z]-(\d+)$/i.exec(String(b || ""));

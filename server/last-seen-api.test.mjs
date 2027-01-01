@@ -81,7 +81,8 @@ describe("last seen endpoint", () => {
     const first = await fetch(`http://127.0.0.1:${port}/api/last-seen`, { headers: { Cookie: cookie } }).then((r) => r.json());
     const t85row = first.rows.find((row) => row.id === "T-85");
     const t10row = first.rows.find((row) => row.id === "T-10");
-    expect(first.rows).toHaveLength(fleet.length);
+    const roster = await fetch(`http://127.0.0.1:${port}/api/roster`, { headers: { Cookie: cookie } }).then((r) => r.json());
+    expect(first.rows).toHaveLength(roster.fleet.length);
     expect(t85row.status).toBe("parked");
     expect(t85row.code).toBe("HMT");
     expect(t10row.status).toBe("parked");
@@ -122,6 +123,7 @@ describe("last seen endpoint", () => {
         version: 0,
         name: "Pat",
         record: { c: "ZZZ", n: "New Field", la: 39.1, lo: -105.2, el: 6000, g: "RMCC", v: false, l: true, m: false },
+        pilotsPlanes: 1,
       }),
     });
     expect(added.status).toBe(200);
@@ -130,7 +132,7 @@ describe("last seen endpoint", () => {
     const removed = await fetch(`http://127.0.0.1:${port}/api/roster/remove`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ kind: "fleet", key: "T-10", version: 0, name: "Pat" }),
+      body: JSON.stringify({ kind: "fleet", key: "T-10", version: 0, name: "Pat", pilotsPlanes: 1 }),
     });
     expect(removed.status).toBe(200);
     const afterRemove = await fetch(`http://127.0.0.1:${port}/api/last-seen`, { headers: { Cookie: cookie } }).then((r) => r.json());

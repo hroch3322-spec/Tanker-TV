@@ -55,7 +55,7 @@ export function filterFleet(F: Tail[], ff: FleetFilter, customIds: Iterable<stri
   if (ff === "all") return showRecon ? F : F.filter((f) => kindOf(f) !== "recon");
   if (ff === "custom") {
     const want = customIds instanceof Set ? customIds : new Set(customIds);
-    return F.filter((f) => want.has(f.id));
+    return F.filter((f) => want.has(f.id) || want.has(String((f as Tail & { aircraftId?: string }).aircraftId || f.r || "")));
   }
   return F.filter((f) => kindOf(f) === ff);
 }
@@ -119,6 +119,7 @@ export function classLine(fl: Tail): string {
     return KIND_LABEL[k] + (fl.mf ? " · MAFFS" : "") + (fl.g ? " · " + fl.g.toLocaleString() : "");
   }
   if (k === "lead") {
+    if (fl.loose || (!fl.pilotId && !fl.withPilot)) return "Leadplane, no pilot";
     const role = todayRole(fl);
     if (role === "asm") return "ASM";
     if (role === "training") return "In training";

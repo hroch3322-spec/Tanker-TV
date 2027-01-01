@@ -10,6 +10,14 @@ import { appLogin, withCookie } from "./test-login.mjs";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 
+function leadRecord(store, id) {
+  const snap = store.snapshot();
+  const row = snap.fleet.find((item) => item.id === id);
+  if (row) return row;
+  const pilot = (snap.pilots || []).find((item) => item.id === id);
+  return pilot ? { id, k: "lead", r: pilot.r || "", h: pilot.h || "", t: "", o: "", g: 0, v: false, q: pilot.q } : null;
+}
+
 describe("crew store", () => {
   it("moves leads over and still has the same tails, MAP dates, and speeds after a restart", () => {
     const dir = mkdtempSync(join(tmpdir(), "atv-crew-"));
@@ -32,7 +40,7 @@ describe("crew store", () => {
     const dir = mkdtempSync(join(tmpdir(), "atv-crew-"));
     const store = createRosterStore({ dataDir: dir, fleet, bases, nowMs: () => Date.parse("2026-09-20T18:00:00Z") });
     const a = store.snapshot().fleet.find((row) => row.id === "L-12");
-    const b = store.snapshot().fleet.find((row) => row.id === "L-79");
+    const b = leadRecord(store, "L-79");
     const moved = await store.save({ kind: "fleet", key: "L-79", version: 0, name: "Z", moveTail: true, record: { ...b, r: a.r, h: a.h } });
     expect(moved.status).toBe(200);
     const back = await store.save({ kind: "fleet", key: "L-12", version: store.snapshot().versions.fleet["L-12"] || 0, name: "Z", record: { ...a, r: b.r, h: b.h } });
@@ -100,10 +108,10 @@ describe("crew store", () => {
     const b = store.snapshot().fleet.find((row) => row.id === "L-15");
     const moved = await store.save({ kind: "fleet", key: "L-12", version: 0, name: "Z", moveTail: true, q: a.q, record: { ...a, r: b.r, h: b.h } });
     expect(moved.status).toBe(200);
-    const after = store.snapshot().fleet;
-    expect(after.find((row) => row.id === "L-12").r).toBe(b.r);
-    expect(after.find((row) => row.id === "L-15").r).toBe("");
-    expect(after.find((row) => row.id === "L-15").t).toBe("");
+    const after = store.snapshot();
+    expect(after.fleet.find((row) => row.id === "L-12").r).toBe(b.r);
+    expect(after.pilots.find((row) => row.id === "L-15").r).toBe("");
+    expect(after.fleet.some((row) => row.loose && row.r === a.r)).toBe(true);
   });
 
   it("keeps the moved tail's own make and model", async () => {
@@ -113,12 +121,11 @@ describe("crew store", () => {
     const to = store.snapshot().fleet.find((row) => row.id === "L-16");
     const moved = await store.save({ kind: "fleet", key: "L-16", version: 0, name: "Z", moveTail: true, q: to.q, record: { ...to, r: from.r, h: from.h } });
     expect(moved.status).toBe(200);
-    const after = store.snapshot().fleet;
-    expect(after.find((row) => row.id === "L-16").r).toBe("N556MC");
-    expect(after.find((row) => row.id === "L-16").t).toBe(from.t);
-    expect(after.find((row) => row.id === "L-33").r).toBe("");
-    expect(after.find((row) => row.id === "L-33").t).toBe("");
-    const back = after.find((row) => row.id === "L-33");
+    const after = store.snapshot();
+    expect(after.fleet.find((row) => row.id === "L-16").r).toBe(from.r);
+    expect(after.fleet.find((row) => row.id === "L-16").t).toBe(from.t);
+    expect(after.pilots.find((row) => row.id === "L-33").r).toBe("");
+    const back = leadRecord(store, "L-33");
     const restored = await store.save({ kind: "fleet", key: "L-33", version: store.snapshot().versions.fleet["L-33"] || 0, name: "Z", moveTail: true, q: back.q, record: { ...back, r: from.r, h: from.h, t: "", o: "" } });
     expect(restored.status).toBe(200);
     expect(store.snapshot().fleet.find((row) => row.id === "L-33").t).toBe(from.t);

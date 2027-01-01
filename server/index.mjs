@@ -1323,7 +1323,44 @@ async function handleApi(req, res) {
       json(res, 200, { ok: true, unchanged: true, rev: snap.rev, daySig: snap.daySig, warning: snap.warning || undefined, saving: snap.saving });
       return true;
     }
-    json(res, 200, { ok: true, rev: snap.rev, daySig: snap.daySig, fleet: snap.fleet, bases: snap.bases, versions: snap.versions, assigns: snap.assigns, warning: snap.warning || undefined, saving: snap.saving });
+    json(res, 200, { ok: true, rev: snap.rev, daySig: snap.daySig, fleet: snap.fleet, bases: snap.bases, versions: snap.versions, assigns: snap.assigns, pilots: snap.pilots, ships: snap.ships, pilotsPlanesMoved: snap.pilotsPlanesMoved, warning: snap.warning || undefined, saving: snap.saving });
+    return true;
+  }
+  if (path === "/api/plane" && req.method === "GET") {
+    if (!sessionApproved(req)) {
+      json(res, 401, { ok: false, error: "Editor locked, sign in again" });
+      return true;
+    }
+    const page = rosterStore.planePage(url.searchParams.get("id") || "");
+    if (!page) {
+      json(res, 404, { ok: false, error: "That leadplane is not on this page." });
+      return true;
+    }
+    json(res, 200, { ok: true, ...page });
+    return true;
+  }
+  if (path === "/api/roster/plane" && req.method === "POST") {
+    if (!sessionApproved(req)) {
+      json(res, 401, { ok: false, error: "Editor locked, sign in again" });
+      return true;
+    }
+    let raw = "";
+    try {
+      raw = await readRosterBody(req);
+    } catch {
+      json(res, 413, { ok: false, error: "That save is too large." });
+      return true;
+    }
+    let body;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      json(res, 400, { ok: false, error: "The save was not valid." });
+      return true;
+    }
+    const result = await rosterStore.savePlane({ ...(body || {}), fromHttp: true });
+    json(res, result.status, result.body);
+    if (result.tracking) applyRosterRuntime(result.history);
     return true;
   }
   if (path === "/api/lead" && req.method === "GET") {
@@ -1367,7 +1404,8 @@ async function handleApi(req, res) {
       json(res, 400, { ok: false, error: "The save was not valid." });
       return true;
     }
-    const result = path.endsWith("/lead-days") ? await rosterStore.saveLeadDays(body || {}) : await rosterStore.saveLead(body || {});
+    const payload = { ...(body || {}), fromHttp: true };
+    const result = path.endsWith("/lead-days") ? await rosterStore.saveLeadDays(payload) : await rosterStore.saveLead(payload);
     json(res, result.status, result.body);
     return true;
   }
@@ -1411,6 +1449,7 @@ async function handleApi(req, res) {
       return true;
     }
     if (!body || typeof body !== "object") body = {};
+    body = { ...body, fromHttp: true };
     const result = path.endsWith("/import-crews-preview")
       ? rosterStore.previewCrews(body)
         : path.endsWith("/import-crews")
