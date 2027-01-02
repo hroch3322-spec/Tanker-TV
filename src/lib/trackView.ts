@@ -25,6 +25,30 @@ export function segmentStyle(a: TrackPoint, b: TrackPoint) {
   return { color: trackColor(a), dashed: false, weight: 4 };
 }
 
+export function chartFeet(point: TrackPoint) {
+  if (point.ground) return 0;
+  if (point.heightFt == null) return null;
+  return point.heightFt;
+}
+
+export function chartLines(points: TrackPoint[]) {
+  const lines: { style: ReturnType<typeof segmentStyle>; points: { t: number; feet: number }[] }[] = [];
+  for (const line of joinTrackLines(points)) {
+    let run: { t: number; feet: number }[] = [];
+    const flush = () => {
+      if (run.length >= 2) lines.push({ style: line.style, points: run });
+      run = [];
+    };
+    for (const point of line.points) {
+      const feet = chartFeet(point);
+      if (feet == null) flush();
+      else run.push({ t: point.t, feet });
+    }
+    flush();
+  }
+  return lines;
+}
+
 export function joinTrackLines(points: TrackPoint[]) {
   const lines: { style: ReturnType<typeof segmentStyle>; points: TrackPoint[] }[] = [];
   for (let i = 1; i < points.length; i++) {
