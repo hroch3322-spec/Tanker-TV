@@ -12,7 +12,7 @@ body{background:var(--paper);color:var(--ink);font:15px/1.45 -apple-system,'Sego
 .drop{position:relative}
 .corner{border:1.5px solid var(--ink);background:#fff;border-radius:8px;padding:8px 12px;font-weight:800;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink);white-space:nowrap}
 .corner.on{background:var(--ink);color:#fff}
-.dropbox{position:absolute;right:0;top:calc(100% + 6px);z-index:30;width:min(380px,calc(100vw - 24px));background:#fff;border:1.5px solid var(--ink);border-radius:10px;padding:12px;box-shadow:0 8px 24px rgba(22,35,46,.16)}
+.dropbox{position:absolute;right:0;top:calc(100% + 6px);z-index:30;width:min(380px,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);overflow-y:auto;background:#fff;border:1.5px solid var(--ink);border-radius:10px;padding:12px;box-shadow:0 8px 24px rgba(22,35,46,.16)}
 .dropbox textarea{width:100%;font:14px var(--mono);padding:7px 8px;border:1.5px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);min-height:72px;resize:vertical}
 .dropbox .f{margin-top:8px}
 .dropbox .seg{margin-top:0}
@@ -312,6 +312,7 @@ body.leaflet-dragging #mapEl .leaflet-marker-draggable{cursor:default}
 .tnlbl span{display:block;font-family:var(--mono);font-size:11px;font-weight:800;color:#1B2733;white-space:nowrap;line-height:14px;
   text-shadow:0 0 2px #fff,0 0 2px #fff,0 0 3px #fff,0 0 4px #fff}
 .firepop .leaflet-popup-content{margin:10px 12px;font-size:12.5px;line-height:1.45}
+.leaflet-popup{max-width:calc(100vw - 24px)}
 .fp{min-width:200px}
 @media(max-width:520px){.fp h4{font-size:14px}}
 .fp h4{margin:0 0 2px;font-size:15px}

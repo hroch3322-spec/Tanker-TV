@@ -107,7 +107,7 @@ import { selfTest } from "./lib/selftest";
 import { dropCutoff, fmtClock, solarTimes, untilStr } from "./lib/solar";
 import { tzFor } from "./lib/tz";
 import { daySummary as historyDaySummary, histItemLine } from "./lib/historyView";
-import { chartHeightLabels, chartViewBox, createTrackSession, feetLabel, joinTrackLines, markerFacts, segmentStyle, shouldRefreshLeg, takeoffIndex, trackColor, type TrackPoint } from "./lib/trackView";
+import { chartHeightLabels, chartLines, chartViewBox, createTrackSession, feetLabel, joinTrackLines, markerFacts, segmentStyle, shouldRefreshLeg, takeoffIndex, trackColor, type TrackPoint } from "./lib/trackView";
 import { HOUSE_CLOSED, HOUSE_MISSING, HOUSE_OPEN, baseHouseColor, datesNotLoaded, daysOffLabel, dutyStatus, isDayOff, mapClosedNote, mapDatesLabel, mapFirstDayNotes, mapStatus, missingThisYear, staleFirstDaySkips, tankerMapNote, weekdayRowsWords, weekdayWords, yearInZone, type WeekRow } from "./lib/mapdates";
 import { cleanDaysOff, daysOffOutsideMap, daysOffToSave, patternDaysOff } from "./lib/daysOff";
 import { baseValueText, daysOffConflictText, farJettisonNm, hexForNNumber, JA_MAX, jettisonFarError, kindWord, contractLogText, STATES, type StateContract } from "./lib/roster-rules.mjs";
@@ -1352,7 +1352,7 @@ function initMap() {
       layer.on("click", (e: L.LeafletMouseEvent) => {
         L.DomEvent.stopPropagation(e);
         if (!map) return;
-        L.popup({ className: "firepop", maxWidth: 320, autoPan: false })
+        L.popup({ className: "firepop", maxWidth: popupMaxWidth(320), autoPan: false })
           .setLatLng(e.latlng)
           .setContent(tfrPopupHtml(props))
           .openOn(map);
@@ -1432,10 +1432,12 @@ function initMap() {
   });
   map.on("popupopen", (e: L.PopupEvent) => {
     window.clearTimeout(popupFitTimer);
+    openMapPopup = e.popup;
     growMapForPopup(e.popup);
     wireFirePopupActions(e.popup);
   });
   map.on("popupclose", () => {
+    openMapPopup = null;
     window.clearTimeout(popupFitTimer);
     popupFitTimer = window.setTimeout(restoreMapAfterPopup, 260);
   });
@@ -1484,7 +1486,7 @@ const jettison = createJettisonView({
         zIndexOffset: 1000,
         title: p.label,
         icon: L.divIcon({ className: "jettmark", iconSize: [24, 24], iconAnchor: [12, 12], popupAnchor: [0, -10], html: `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M12 1 L23 12 L12 23 L1 12 Z" fill="#B0127A" stroke="#fff" stroke-width="2.5"/><path d="M12 7 V14 M12 16.5 V18" stroke="#fff" stroke-width="2.5"/></svg><span>${esc(p.label)}</span>` }),
-      }).bindPopup(jettisonPopupHTML(b, p), { className: "firepop", maxWidth: 260, autoPanPaddingTopLeft: [50, 60], autoPanPaddingBottomRight: [20, 20] });
+      }).bindPopup(jettisonPopupHTML(b, p), { className: "firepop", maxWidth: popupMaxWidth(260), autoPanPaddingTopLeft: [50, 60], autoPanPaddingBottomRight: [20, 20] });
       m.addTo(gJett);
     }
     const note = $("jettNote");
@@ -1730,7 +1732,8 @@ function fireInfoHTML(fr: Fire) {
 }
 let firePopup: L.Popup | null = null,
   firePopupKey: string | null = null,
-  popupFitTimer = 0;
+  popupFitTimer = 0,
+  openMapPopup: L.Popup | null = null;
 
 /** Grow/pan the map around an open popup. Skip Leaflet update() when the DOM already changed — update() rewrites content and would wipe expand state. */
 function fitMapAroundPopup(popup: L.Popup, rewriteContent: boolean) {
@@ -1754,8 +1757,16 @@ function fitMapAroundPopup(popup: L.Popup, rewriteContent: boolean) {
   if (popRect.bottom > mapRect.bottom - 8) dy = popRect.bottom - (mapRect.bottom - 8);
   else if (popRect.top < mapRect.top + 8) dy = popRect.top - (mapRect.top + 8);
   if (dy) map.panBy([0, dy], { animate: false });
-  const r = el.getBoundingClientRect();
   const pad = 12;
+  const side = el.getBoundingClientRect();
+  const mapBox = mapEl.getBoundingClientRect();
+  const leftLimit = Math.max(pad, mapBox.left);
+  const rightLimit = Math.min(window.innerWidth - pad, mapBox.right);
+  let dx = 0;
+  if (side.left < leftLimit) dx = side.left - leftLimit;
+  else if (side.right > rightLimit) dx = side.right - rightLimit;
+  if (dx) map.panBy([dx, 0], { animate: false });
+  const r = el.getBoundingClientRect();
   if (r.bottom > window.innerHeight - pad) window.scrollBy(0, r.bottom - window.innerHeight + pad);
   else if (r.top < pad) window.scrollBy(0, r.top - pad);
 }
@@ -1793,13 +1804,17 @@ function restoreMapAfterPopup() {
   card.style.position = "";
   map.invalidateSize(false);
 }
+function popupMaxWidth(desired: number) {
+  const mapWidth = map?.getSize().x || window.innerWidth;
+  return Math.max(120, Math.min(desired, window.innerWidth - 52, mapWidth - 28));
+}
 function openFirePopup(fr: Fire) {
   if (!mapReady || !map) return;
   firePopupKey = fireKey(fr);
   const narrow = map.getSize().x < 520;
   firePopup = L.popup({
     className: "firepop",
-    maxWidth: narrow ? 250 : 300,
+    maxWidth: popupMaxWidth(narrow ? 250 : 300),
     autoPan: false,
   })
     .setLatLng([fr.la, fr.lo])
@@ -6769,18 +6784,14 @@ function drawChartNow(points: TrackPoint[]) {
     line.setAttribute("stroke", "#dddddd");
     svg.appendChild(line);
   }
-  for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1];
-    const b = points[i];
-    if (a.heightFt == null || b.heightFt == null || b.t - a.t > 30000 || a.ground || b.ground) continue;
-    const seg = document.createElementNS("http://www.w3.org/2000/svg", "line");
-    seg.setAttribute("x1", String(x(a.t)));
-    seg.setAttribute("y1", String(y(a.heightFt)));
-    seg.setAttribute("x2", String(x(b.t)));
-    seg.setAttribute("y2", String(y(b.heightFt)));
-    seg.setAttribute("stroke", segmentStyle(a, b).color);
-    seg.setAttribute("stroke-width", "2");
-    svg.appendChild(seg);
+  for (const line of chartLines(points)) {
+    const poly = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    poly.setAttribute("fill", "none");
+    poly.setAttribute("points", line.points.map((point) => `${x(point.t)},${y(point.feet)}`).join(" "));
+    poly.setAttribute("stroke", line.style.color);
+    poly.setAttribute("stroke-width", String(line.style.weight));
+    if (line.style.dashed) poly.setAttribute("stroke-dasharray", "4 6");
+    svg.appendChild(poly);
   }
   points.forEach((point, index) => {
     svg.setAttribute("data-x-" + index, String(x(point.t)));
@@ -7006,7 +7017,9 @@ function showEditorGate() {
   $("editorGate").hidden = false;
   $("mEdit").setAttribute("aria-expanded", "true");
   $("edPassErr").textContent = "";
+  placeDropbox($("editorGate"));
   ($("edPass") as HTMLInputElement).focus();
+  placeDropbox($("editorGate"));
 }
 
 /** Copy unsaved editor fields into the draft so a redraw does not wipe them. */
@@ -7044,6 +7057,39 @@ function enterEditor() {
   startFleetPoll();
 }
 
+function placeDropbox(box: HTMLElement) {
+  if (box.hidden) return;
+  const margin = 12;
+  const view = window.visualViewport;
+  const viewLeft = view ? view.offsetLeft : 0;
+  const viewTop = view ? view.offsetTop : 0;
+  const viewWidth = view ? view.width : window.innerWidth;
+  const viewHeight = view ? view.height : window.innerHeight;
+  const anchor = box.parentElement?.getBoundingClientRect();
+  if (!anchor) return;
+  const width = Math.min(380, Math.max(0, viewWidth - margin * 2));
+  let left = anchor.right - width;
+  const minLeft = viewLeft + margin;
+  const maxLeft = viewLeft + viewWidth - margin - width;
+  left = Math.min(Math.max(left, minLeft), Math.max(minLeft, maxLeft));
+  let top = anchor.bottom + 6;
+  const minTop = viewTop + margin;
+  const maxBottom = viewTop + viewHeight - margin;
+  if (top < minTop) top = minTop;
+  if (top > maxBottom - 96) top = Math.max(minTop, maxBottom - 96);
+  box.style.position = "fixed";
+  box.style.right = "auto";
+  box.style.left = Math.round(left) + "px";
+  box.style.top = Math.round(top) + "px";
+  box.style.width = Math.round(width) + "px";
+  box.style.maxHeight = Math.round(Math.max(96, maxBottom - top)) + "px";
+  box.style.overflowY = "auto";
+}
+
+function placeOpenDropboxes() {
+  document.querySelectorAll<HTMLElement>(".dropbox").forEach((box) => placeDropbox(box));
+}
+
 function setSuggestKind(kind: SuggestKind) {
   sugKind = kind;
   $("sugBroken").classList.toggle("on", kind === "broken");
@@ -7052,6 +7098,7 @@ function setSuggestKind(kind: SuggestKind) {
   $("sugHowWrap").hidden = kind !== "broken";
   $("sugWhereWrap").hidden = kind !== "add";
   $("sugErr").textContent = "";
+  placeOpenDropboxes();
 }
 
 async function loadSuggestions() {
@@ -7495,7 +7542,11 @@ function bind() {
     gate.toggleAttribute("hidden", !show);
     $("mEdit").setAttribute("aria-expanded", String(show));
     $("edPassErr").textContent = "";
-    if (show) ($("edPass") as HTMLInputElement).focus();
+    if (show) {
+      placeDropbox(gate);
+      ($("edPass") as HTMLInputElement).focus();
+      placeDropbox(gate);
+    }
   };
   $("editorGate").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -7560,8 +7611,25 @@ function bind() {
     const show = box.hasAttribute("hidden");
     box.toggleAttribute("hidden", !show);
     $("suggestBtn").setAttribute("aria-expanded", String(show));
-    if (show) ($("sugNote") as HTMLTextAreaElement).focus();
+    if (show) {
+      placeDropbox(box);
+      ($("sugNote") as HTMLTextAreaElement).focus();
+      placeDropbox(box);
+    }
   };
+  const refitOpenPopup = () => {
+    if (openMapPopup) fitMapAroundPopup(openMapPopup, false);
+  };
+  window.addEventListener("resize", () => {
+    placeOpenDropboxes();
+    refitOpenPopup();
+  });
+  window.addEventListener("scroll", placeOpenDropboxes, true);
+  window.visualViewport?.addEventListener("resize", () => {
+    placeOpenDropboxes();
+    refitOpenPopup();
+  });
+  window.visualViewport?.addEventListener("scroll", placeOpenDropboxes);
   $("sugBroken").onclick = () => setSuggestKind("broken");
   $("sugAdd").onclick = () => setSuggestKind("add");
   $("suggestBox").addEventListener("submit", async (e) => {

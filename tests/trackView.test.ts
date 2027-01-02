@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chartHeightLabels, chartViewBox, createTrackSession, feetLabel, joinTrackLines, markerFacts, segmentStyle, shouldRefreshLeg, takeoffIndex } from "../src/lib/trackView";
+import { chartFeet, chartHeightLabels, chartLines, chartViewBox, createTrackSession, feetLabel, joinTrackLines, markerFacts, segmentStyle, shouldRefreshLeg, takeoffIndex } from "../src/lib/trackView";
 
 const air = { t: 0, lat: 1, lon: 1, ground: false, gs: 120, altFt: 2000, heightFt: 800, groundFt: 1200 };
 
@@ -87,6 +87,48 @@ describe("track view", () => {
   it("uses the chart box size for the viewBox", () => {
     expect(chartViewBox(412, 88)).toBe("0 0 412 88");
     expect(chartViewBox(412.4, 131.6)).toBe("0 0 412 132");
+  });
+
+  it("draws a practice landing as one connected leg, with ground on 0 ft", () => {
+    const ground = { ...air, ground: true, heightFt: null, altFt: null, gs: 0 };
+    const points = [
+      { ...ground, t: 0 },
+      { ...air, t: 20000, heightFt: 400 },
+      { ...air, t: 40000, heightFt: 1200 },
+      { ...air, t: 60000, heightFt: 300 },
+      { ...ground, t: 80000 },
+      { ...ground, t: 100000 },
+      { ...air, t: 120000, heightFt: 500 },
+      { ...air, t: 140000, heightFt: 1400 },
+    ];
+    const lines = chartLines(points);
+    expect(lines.length).toBeGreaterThan(1);
+    for (let i = 1; i < lines.length; i++) {
+      const prev = lines[i - 1].points[lines[i - 1].points.length - 1];
+      const next = lines[i].points[0];
+      expect(next).toEqual(prev);
+    }
+    const groundLine = lines.find((line) => line.style.color === "#000000" && line.points.some((point, index) => point.feet === 0 && line.points[index + 1]?.feet === 0));
+    expect(groundLine).toBeTruthy();
+    expect(lines.some((line) => line.style.color === "#000000" && line.points.some((point) => point.feet === 0) && line.points.some((point) => point.feet > 0))).toBe(true);
+    expect(chartFeet(points[0])).toBe(0);
+    expect(chartFeet({ ...air, heightFt: null })).toBe(null);
+  });
+
+  it("draws a Not seen gap as a dashed gray line joined to the lines beside it", () => {
+    const points = [
+      { ...air, t: 0, heightFt: 800 },
+      { ...air, t: 20000, heightFt: 900 },
+      { ...air, t: 70000, heightFt: 700 },
+      { ...air, t: 90000, heightFt: 600 },
+    ];
+    const lines = chartLines(points);
+    expect(lines).toHaveLength(3);
+    expect(lines[1].style).toEqual({ color: "#888888", dashed: true, weight: 2 });
+    expect(lines[1].points[0]).toEqual(lines[0].points[lines[0].points.length - 1]);
+    expect(lines[2].points[0]).toEqual(lines[1].points[lines[1].points.length - 1]);
+    expect(chartLines([{ ...air, t: 0 }, { ...air, t: 10000, heightFt: null }, { ...air, t: 20000 }]).every((line) => line.points.every((point) => point.feet !== null))).toBe(true);
+    expect(chartLines([{ ...air, t: 0 }, { ...air, t: 10000, heightFt: null }, { ...air, t: 20000 }])).toHaveLength(0);
   });
 
   it("shows only the second of two quick taps", () => {
