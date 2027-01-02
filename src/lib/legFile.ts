@@ -43,7 +43,7 @@ export type SavedFile = {
   version: number;
   scope: "leg" | "day";
   day: string;
-  aircraft: { id: string; reg: string; type: string };
+  aircraft: { id: string; reg: string; type: string; fileLabel?: string };
   legs: SavedLeg[];
 };
 
@@ -148,7 +148,7 @@ function check(v: unknown): SavedFile {
   const legs = list(f.legs, MAX_LEGS);
   need(legs.length > 0 && (f.scope === "day" || legs.length === 1));
   const b = { points: MAX_POINTS, corners: MAX_CORNERS };
-  return { version: FILE_VERSION, scope: f.scope as SavedFile["scope"], day: day(f.day), aircraft: { id: text(a.id), reg: text(a.reg), type: text(a.type) }, legs: legs.map((l) => leg(l, b)) };
+  return { version: FILE_VERSION, scope: f.scope as SavedFile["scope"], day: day(f.day), aircraft: { id: text(a.id), reg: text(a.reg), type: text(a.type), fileLabel: a.fileLabel == null || a.fileLabel === "" ? undefined : text(a.fileLabel) }, legs: legs.map((l) => leg(l, b)) };
 }
 
 /** Build the saved form from /api/leg-track answers. */
@@ -199,7 +199,7 @@ function local(t: number, tz: string) {
 }
 
 export function fileName(f: SavedFile, ext: "kml" | "csv"): string {
-  const id = f.aircraft.id.trim().replace(/\s+/g, "-").replace(/[^A-Za-z0-9_-]/g, "") || "aircraft";
+  const id = (f.aircraft.fileLabel || f.aircraft.id).trim().replace(/\s+/g, "-").replace(/[^A-Za-z0-9_-]/g, "") || "aircraft";
   if (f.scope === "day") return `${id}_${f.day}_day.${ext}`;
   const l = f.legs[0], at = local(l.start, l.zone);
   return `${id}_${at.date}_${at.hm}_${l.kind === "leg" ? "leg" : "ground-move"}.${ext}`;

@@ -28,6 +28,7 @@ import {
   migrateLeadQuals,
 } from "../src/lib/crews.mjs";
 import { addIso, aloneRole, automaticShown, cleanCompany, cleanLetter, cleanLocText, convertOldCrew, countLead, DAY_STATUS, dayAllowed, dayRuns, defaultOrg, leadShown, orgWord, pilotIds, qualifiedId, seatKeys, SETUPS, shownCall, shownId, shownStyle, traineeSeat } from "../src/lib/leadPage.mjs";
+import { crewTrainees } from "../src/lib/pilotLegs.mjs";
 import { cleanInitials } from "../src/lib/crews.mjs";
 
 const refuse = (status, error, extra = {}) => ({ error: { status, body: { ok: false, error, ...extra } } });
@@ -84,7 +85,7 @@ export function createRosterStore(opts) {
   const dailyDir = join(root, "daily");
   const savingOffFile = join(root, "saving-off");
 
-  let overlay = { rev: 0, fleet: {}, bases: {}, ships: {}, crews: {}, assigns: [], onboard: {}, status: {}, leads: {}, leadCrews: {}, leadDaysMoved: false, editorLookMoved: false, pilotsPlanesMoved: false };
+  let overlay = { rev: 0, fleet: {}, bases: {}, ships: {}, crews: {}, assigns: [], onboard: {}, status: {}, leads: {}, leadCrews: {}, crewSpans: [], legNotes: [], leadDaysMoved: false, editorLookMoved: false, pilotsPlanesMoved: false };
   let log = [];
   let saving = true;
   let warning = "";
@@ -347,12 +348,29 @@ export function createRosterStore(opts) {
     return name + (mine && mine.org ? " · " + mine.org : "");
   }
 
-  function ownCall(id) {
+  function traineeThen(id, assign) {
+    const snap = resolved();
+    const pilot = (snap.pilots || []).find((row) => row.id === id);
+    if (pilot && pilot.leadTrainee) return true;
+    if (pilot && pilot.q && pilot.q.leadT && !pilot.q.lead) return true;
+    const crew = crewFor(id);
+    if (crew && traineeSeat(crew.setup, crew.seats, id)) return true;
+    for (const span of overlay.crewSpans || []) {
+      if (!(span.trainees || []).includes(id)) continue;
+      if (assign && span.hex && assign.h && String(span.hex).toLowerCase() !== String(assign.h).toLowerCase()) continue;
+      if (assign && span.from && assign.to && assign.to < span.from) continue;
+      if (assign && span.to && assign.from && assign.from >= span.to) continue;
+      return true;
+    }
+    return false;
+  }
+
+  function ownCall(id, traineeNow) {
     const snap = resolved();
     const pilot = (snap.pilots || []).find((row) => row.id === id);
     const profile = (overlay.leads[id] && overlay.leads[id].record) || { org: defaultOrg(id), flyingFor: "fs" };
-    const trainee = !!(pilot && pilot.leadTrainee) || !!(pilot && pilot.q && pilot.q.leadT && !pilot.q.lead);
-    const asm = !!(pilot && pilot.q && pilot.q.asm && !pilot.q.lead);
+    const trainee = traineeNow === true || traineeThen(id, null);
+    const asm = !trainee && !!(pilot && pilot.q && pilot.q.asm && !pilot.q.lead);
     return leadShown({ id, k: "lead", leadRole: asm ? "asm" : trainee ? "training" : "leadplane", leadTrainee: trainee, leadOrg: profile });
   }
 
@@ -376,7 +394,7 @@ export function createRosterStore(opts) {
   }
 
   function historyLeadShow(assign, hex) {
-    const own = ownCall(assign.cs);
+    const own = ownCall(assign.cs, traineeThen(assign.cs, assign));
     const mates = new Set();
     for (const other of overlay.assigns || []) {
       if (!other || other.cs === assign.cs || !assignsOverlap(assign, other)) continue;
@@ -399,9 +417,8 @@ export function createRosterStore(opts) {
     }
     if (!mates.size) return own;
     const people = [assign.cs, ...mates].map((id) => {
-      const snap = resolved();
-      const pilot = (snap.pilots || []).find((row) => row.id === id);
-      return { id, name: ownCall(id), trainee: !!(pilot && pilot.leadTrainee) };
+      const trainee = traineeThen(id, assign);
+      return { id, name: ownCall(id, trainee), trainee };
     });
     people.sort((a, b) => Number(b.trainee) - Number(a.trainee) || String(a.name).localeCompare(String(b.name)));
     return people[0].name + " with " + people.slice(1).map((row) => row.name).join(" and ");
@@ -746,6 +763,47 @@ export function createRosterStore(opts) {
     return [...fleet.values()];
   }
 
+  function syncCrewSpans(target) {
+    if (!target) return;
+    if (!Array.isArray(target.crewSpans)) target.crewSpans = [];
+    if (!Array.isArray(target.legNotes)) target.legNotes = [];
+    const day = denverDay(nowMs());
+    const at = nowMs();
+    const live = [];
+    for (const crew of Object.values(target.leadCrews || {})) {
+      if (!crew || !(crew.members || []).length) continue;
+      const shown = shownId(crew) || crew.members[0];
+      const assign = currentAssign(target.assigns, shown);
+      if (!assign || !assign.h) continue;
+      live.push({
+        crewId: crew.id,
+        members: [...crew.members].sort(),
+        trainees: crewTrainees(crew),
+        setup: Number(crew.setup) || 0,
+        hex: String(assign.h).toLowerCase(),
+        r: assign.r || "",
+      });
+    }
+    for (const span of target.crewSpans) {
+      if (!span || span.to) continue;
+      const match = live.find((row) => row.crewId === span.crewId && row.hex === String(span.hex || "").toLowerCase() && row.members.join() === [...(span.members || [])].sort().join());
+      if (!match) {
+        span.to = day;
+        span.toAt = at;
+      }
+    }
+    for (const row of live) {
+      const open = target.crewSpans.find((span) => span && !span.to && span.crewId === row.crewId && String(span.hex || "").toLowerCase() === row.hex);
+      if (!open) target.crewSpans.push({ crewId: row.crewId, members: row.members, trainees: row.trainees, setup: row.setup, hex: row.hex, r: row.r, from: day, to: null, at });
+      else {
+        open.members = row.members;
+        open.trainees = row.trainees;
+        open.setup = row.setup;
+        open.r = row.r;
+      }
+    }
+  }
+
   function ensureSplit(target) {
     if (target.crewSplit && Array.isArray(target.assigns) && target.crews && target.ships) return;
     const raw = [];
@@ -858,6 +916,8 @@ export function createRosterStore(opts) {
         status: saved.status || {},
         leads: saved.leads || {},
         leadCrews: saved.leadCrews || {},
+        crewSpans: Array.isArray(saved.crewSpans) ? saved.crewSpans : [],
+        legNotes: Array.isArray(saved.legNotes) ? saved.legNotes : [],
         leadDaysMoved: saved.leadDaysMoved === true,
         editorLookMoved: saved.editorLookMoved === true,
         crewSplit: saved.crewSplit === true,
@@ -865,6 +925,9 @@ export function createRosterStore(opts) {
       };
       if (Array.isArray(saved.log)) log = saved.log;
       ensureSplit(overlay);
+      if (!Array.isArray(overlay.crewSpans)) overlay.crewSpans = [];
+      if (!Array.isArray(overlay.legNotes)) overlay.legNotes = [];
+      syncCrewSpans(overlay);
     } catch {
       const aside = currentFile + ".bad-" + nowMs();
       try {
@@ -875,6 +938,9 @@ export function createRosterStore(opts) {
       const daily = loadDaily();
       if (daily) {
         overlay = daily;
+        if (!Array.isArray(overlay.crewSpans)) overlay.crewSpans = [];
+        if (!Array.isArray(overlay.legNotes)) overlay.legNotes = [];
+        syncCrewSpans(overlay);
         warning = "The saved roster was damaged. The newest daily copy is in use.";
         try {
           writeAtomic(currentFile, JSON.stringify(overlay));
@@ -882,7 +948,7 @@ export function createRosterStore(opts) {
         holdSavingOff("The saved roster was damaged, and the daily copy could not be saved. Saving is off.");
         }
       } else {
-        overlay = { rev: 0, fleet: {}, bases: {}, ships: {}, crews: {}, assigns: [], onboard: {}, status: {} };
+        overlay = { rev: 0, fleet: {}, bases: {}, ships: {}, crews: {}, assigns: [], onboard: {}, status: {}, crewSpans: [], legNotes: [] };
         holdSavingOff("The saved roster was damaged and no good copy was found. Saving is off. The original roster is in use.");
       }
     }
@@ -1169,6 +1235,7 @@ export function createRosterStore(opts) {
     const nextLog = clone(log);
     const result = mutator(nextOverlay, nextLog, before);
     if (result.error) return result.error;
+    syncCrewSpans(nextOverlay);
     let keptLog;
     try {
       keptLog = persist(nextOverlay, nextLog);
@@ -1613,8 +1680,22 @@ export function createRosterStore(opts) {
         if (staleClient(input)) return refuse(409, "Tanker TV was updated. Refresh the page.");
         const entry = nextLog.find((row) => row.id === String(input.id));
         if (!entry) return { error: { status: 404, body: { ok: false, error: "That change is not in the log." } } };
-        if (entry.action === "undo" && (entry.kind === "plane" || entry.kind === "lead" || entry.kind === "lead-days" || entry.kind === "fleet")) {
+        if (entry.action === "undo" && (entry.kind === "plane" || entry.kind === "lead" || entry.kind === "lead-days" || entry.kind === "fleet" || entry.kind === "leg-pilot")) {
           return refuse(400, "An undo can't be undone.");
+        }
+        if (entry.kind === "leg-pilot" && entry.bundle) {
+          const hex = String(entry.legHex || entry.key || "").toLowerCase();
+          const start = Number(entry.legStart);
+          const sameLeg = (note) => note && String(note.hex || "").toLowerCase() === hex && Math.abs(Number(note.start) - start) < 1;
+          const saved = (entry.afterNotes || []).find(sameLeg) || null;
+          const current = (overlay.legNotes || []).find(sameLeg) || null;
+          if (!Number.isFinite(start) || JSON.stringify(current) !== JSON.stringify(saved)) return refuse(409, "Someone else changed who was flying since that save. Undo was not applied.");
+          const previous = (entry.bundle.legNotes || []).find(sameLeg) || null;
+          nextOverlay.legNotes = (overlay.legNotes || []).filter((note) => !sameLeg(note)).map((note) => clone(note));
+          if (previous) nextOverlay.legNotes.push(clone(previous));
+          nextOverlay.rev += 1;
+          nextLog.push({ id: String(nextOverlay.rev), at: nowMs(), name: named.name, kind: "leg-pilot", key: entry.key, action: "undo", before: entry.after, after: entry.before, summary: "Undo · " + entry.summary, version: nextOverlay.rev });
+          return {};
         }
         if (entry.kind === "plane" && entry.bundle) {
           const shipName = shipKey(entry.after || {}) || String(entry.key || "");
@@ -2122,6 +2203,57 @@ export function createRosterStore(opts) {
         });
         return {};
       }, input.day ? { day: input.day } : undefined));
+    },
+    legContext() {
+      if (!Array.isArray(overlay.crewSpans) || !overlay.crewSpans.length) syncCrewSpans(overlay);
+      const snap = resolved();
+      return {
+        assigns: clone(overlay.assigns || []),
+        crewSpans: clone(overlay.crewSpans || []),
+        legNotes: clone(overlay.legNotes || []),
+        pilots: snap.pilots || [],
+        fleet: snap.fleet || [],
+      };
+    },
+    setLegPilot(input) {
+      return enqueue(() => commit((nextOverlay, nextLog) => {
+        if (staleClient(input)) return refuse(409, "Tanker TV was updated. Refresh the page.");
+        const named = cleanName(input.name);
+        if (named.error) return refuse(400, named.error);
+        const hex = String(input.hex || "").trim().toLowerCase();
+        const start = Number(input.start);
+        if (!/^[0-9a-f]{6}$/.test(hex) || !Number.isFinite(start)) return refuse(400, "Pick the leg to change.");
+        const pilots = (Array.isArray(input.pilots) ? input.pilots.map((id) => String(id || "").trim()).filter(Boolean) : []);
+        if (pilots.length === 2 && pilots[0] === pilots[1]) return refuse(400, "Pick two different pilots.");
+        if (!pilots.length) return refuse(400, "Pick one Lead pilot, a trainer and trainee, or No pilot.");
+        if (pilots.length > 2) return refuse(400, "Pick one Lead pilot, a trainer and trainee, or No pilot.");
+        if (pilots.includes("none") && pilots.length !== 1) return refuse(400, "No pilot is saved by itself.");
+        if (pilots.some((id) => id !== "none" && !(resolved().pilots || []).some((row) => row.id === id))) return refuse(400, "Pick a Lead pilot who is on the roster.");
+        const trainees = pilots.filter((id) => id !== "none" && traineeThen(id, null));
+        const beforeNotes = clone(nextOverlay.legNotes || []);
+        const nextNotes = beforeNotes.filter((row) => !(row && String(row.hex || "").toLowerCase() === hex && Math.abs(Number(row.start) - start) < 1));
+        nextNotes.push({ hex, start, pilots, trainees, name: named.name, at: nowMs(), r: input.r || "" });
+        nextOverlay.legNotes = nextNotes;
+        nextOverlay.rev += 1;
+        const words = pilots[0] === "none" ? "No pilot" : pilots.map((id) => ownCall(id)).join(" with ");
+        nextLog.push({
+          id: String(nextOverlay.rev),
+          at: nowMs(),
+          name: named.name,
+          kind: "leg-pilot",
+          key: hex,
+          action: "save",
+          before: beforeNotes,
+          after: nextNotes,
+          summary: (input.r || hex) + " · who was flying · " + words,
+          version: nextOverlay.rev,
+          bundle: { legNotes: beforeNotes },
+          afterNotes: clone(nextNotes),
+          legHex: hex,
+          legStart: start,
+        });
+        return {};
+      }));
     },
     planePage(id) {
       const snap = resolved();

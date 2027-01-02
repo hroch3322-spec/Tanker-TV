@@ -278,7 +278,7 @@ function assignWhenMs(row, end) {
   return null;
 }
 
-function assignCovers(row, hex, day, whenMs) {
+export function assignCovers(row, hex, day, whenMs) {
   if (String(row.h || "").toLowerCase() !== hex) return false;
   const ymd = String(day || "").slice(0, 10);
   const startAt = assignWhenMs(row, false);

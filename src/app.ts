@@ -550,6 +550,8 @@ let fire: [number, number] | null = null,
   reqM = false,
   showAll = false;
 let fleetFilter: FleetFilter = "all";
+let bareListOpen = false;
+let bareLegsBound = false;
 let customIds = new Set<string>();
 let customOpen = false;
 let customQuery = "";
@@ -2858,7 +2860,20 @@ function bindCustomPanel() {
   };
 }
 
+function bindBareLegs() {
+  if (bareLegsBound) return;
+  bareLegsBound = true;
+  $("list").addEventListener("click", (event) => {
+    const btn = (event.target as HTMLElement).closest<HTMLElement>("[data-pilot-legs]");
+    if (!btn) return;
+    event.preventDefault();
+    event.stopPropagation();
+    void showPilotHistory(btn.dataset.pilotLegs || "");
+  });
+}
+
 function renderFleet() {
+  bindBareLegs();
   renderFleetKindBar();
   renderCustomPanel();
   const states = shownStates();
@@ -2963,9 +2978,15 @@ function renderFleet() {
   const bare = rosterPilots.filter((p) => !p.r && !p.h);
   if ((fleetFilter === "lead" || fleetFilter === "all") && bare.length) {
     const bareNames = disambiguateNames(bare.map((p) => ({ name: p.leadShow || p.id, orgWord: orgWord(pilotOrg(p.id), p.id), initials: [p.first, p.last].filter(Boolean).join("") })));
-    h += `<details class="barenote"><summary>Lead pilots with no aircraft (${bare.length})</summary>${bare.map((p, index) => `<div class="ednote">${esc(bareNames[index])} · ${esc([p.first, p.last].filter(Boolean).join(" ") || "no initials")} · ${esc(p.ms || "not set")}</div>`).join("")}</details>`;
+    h += `<details class="barenote"><summary>Lead pilots with no aircraft (${bare.length})</summary>${bare.map((p, index) => `<div class="ednote">${esc(bareNames[index])} · ${esc([p.first, p.last].filter(Boolean).join(" ") || "no initials")} · ${esc(p.ms || "not set")} <button type="button" class="histbtn" data-pilot-legs="${esc(p.id)}">Legs</button></div>`).join("")}</details>`;
   }
+  const bareWasOpen = !!document.querySelector<HTMLDetailsElement>("details.barenote")?.open || bareListOpen;
   $("list").innerHTML = h;
+  const bareBox = document.querySelector<HTMLDetailsElement>("details.barenote");
+  if (bareBox) {
+    bareBox.open = bareWasOpen;
+    bareBox.addEventListener("toggle", () => { bareListOpen = bareBox.open; });
+  }
   document.querySelectorAll(".arow").forEach((el) => {
     (el as HTMLElement).onclick = () => {
       const hex = (el as HTMLElement).dataset.h || "";
@@ -2980,6 +3001,7 @@ function renderFleet() {
     };
   });
   document.querySelectorAll(".histbtn").forEach((b) => {
+    if ((b as HTMLElement).dataset.pilotLegs) return;
     (b as HTMLElement).onclick = (e) => {
       e.stopPropagation();
       const hex = (b as HTMLElement).dataset.hh as string;
@@ -3345,6 +3367,7 @@ function leadEditorHTML(): string {
       <div class="leadcal" id="leadCal"></div>
       <button type="button" id="leadToday" style="width:100%">Go to today</button>
       <p class="ednote" id="leadDayMsg">${leadChangedDays().length ? "Not saved yet" : ""}</p></div></div>
+    <div class="edbox full"><div class="edboxhead"><span class="ednum">13</span><h3>Legs</h3></div><div id="leadLegs"><p class="ednote">Loading legs…</p></div></div>
     <input type="hidden" data-f="id" value="${esc(t.id)}">
     <input type="hidden" data-f="k" value="lead">
     <input type="hidden" data-f="t" value="${esc(t.t || "")}">
@@ -3699,6 +3722,8 @@ function bindEditorLook() {
 }
 
 function bindLeadPage() {
+  if (document.getElementById("leadLegs") && edKey) void loadLeadLegs(edKey);
+  if (document.getElementById("planeLegs")) void loadPlaneLegs();
   if (!document.getElementById("leadSetup")) return;
   paintLeadCal();
   const org = document.getElementById("leadOrg") as HTMLSelectElement | null;
@@ -4821,6 +4846,7 @@ function planeEditorHTML(): string {
       }).join("") || `<p class="ednote">Nobody yet.</p>`}
       ${hist.length > planeHistShown ? `<button type="button" id="planeHistMore">Show more</button>` : ""}
     </div></div>
+    <div class="edbox"><span class="ednum">4</span><div><h3>Legs</h3><div id="planeLegs"><p class="ednote">Loading legs…</p></div></div></div>
     </div></div>
     <div class="edend"><button type="button" class="edsave" id="edSaveBottom">Save</button><div id="edErrBottom" class="ederr"></div>${edNew ? "" : `<button type="button" class="edquiet" id="edRemove">Remove from Tanker TV</button>`}</div>
     <input type="hidden" data-f="id" value="${esc(key)}">
@@ -5850,11 +5876,22 @@ function daySummary(day: { legs?: number; groundMoves?: number; possibleMoves?: 
   return historyDaySummary(day);
 }
 
+function whoHTML(item: Record<string, unknown>) {
+  if (!item.who) return "";
+  const people = Array.isArray(item.people) ? item.people as { id?: string; name?: string; trainee?: boolean }[] : [];
+  if (!people.length) return `<span class="histwho">${esc(String(item.who))}</span>`;
+  const ordered = people.slice().sort((a, b) => Number(!!b.trainee) - Number(!!a.trainee) || String(a.name || "").localeCompare(String(b.name || "")));
+  const names = ordered.map((person, index) => `${index ? " with " : ""}<button type="button" data-pilot-hist="${esc(person.id || "")}">${esc(person.name || person.id || "")}</button>`).join("");
+  return `<span class="histwho">${names}${item.training ? " · Training" : ""}</span>`;
+}
+
 function itemHtml(item: Record<string, unknown>, showAll: boolean) {
   if (item.kind === "leg") {
     const start = String(item.start || item.t || "");
     const on = trackSession.picked() === "leg:" + start ? " on" : "";
-    return `<button type="button" class="histpick histleg${on}" data-kind="leg" data-start="${esc(start)}">${esc(histItemLine(item))}${fireLineHTML(item.fire as LegFire)}</button>`;
+    const hex = item.hex ? ` data-hex="${esc(String(item.hex))}"` : "";
+    const tail = item.r ? ` · ${esc(String(item.r))}` : "";
+    return `<div class="histlegrow"><button type="button" class="histpick histleg${on}" data-kind="leg" data-start="${esc(start)}"${hex}>${esc(histItemLine(item))}${tail}${fireLineHTML(item.fire as LegFire)}</button>${whoHTML(item)}</div>`;
   }
   if (item.kind === "unseen") {
     return `<div class="histleg">${esc(histItemLine(item))}</div>`;
@@ -5904,6 +5941,7 @@ async function loadHistoryDays(start: string, count: number, tries = 0) {
         if (possibleCount > 5 && !state.showAll[day.day]) html += `<button type="button" class="histmore" data-all="${esc(day.day)}">Show all</button>`;
       }
       const zones = Array.isArray(day.zones) && day.zones.length ? esc(day.zones.join(", ")) : "";
+      rememberLegWho(state.hex, items, state.reg);
       state.days[day.day] = { html, starts: items.filter((i: { kind?: string }) => i.kind === "leg" || i.kind === "ground").map((i: { start?: number; t: number }) => i.start || i.t), summary: [daySummary(day), zones, dayFires(items)].filter(Boolean).join(" · ") };
     }
   } catch {
@@ -5916,6 +5954,24 @@ async function loadHistoryDays(start: string, count: number, tries = 0) {
 
 async function loadHistoryDay(dayKey: string) {
   await loadHistoryDays(dayKey, 1);
+}
+
+function paintOpenHistory() {
+  if (pilotHist) paintPilotHistory();
+  else paintHistory();
+}
+
+function ownPilotCall(pilot: (typeof rosterPilots)[number]) {
+  const ship = F.find((row) => row.k === "lead" && row.role !== "hlco" && (row.pilotId === pilot.id || row.id === pilot.id) && !row.loose);
+  const trainee = !!pilot.leadTrainee || !!(pilot.q && pilot.q.leadT && !pilot.q.lead);
+  const asm = (ship && ship.leadRole === "asm") || (!trainee && !!(pilot.q && pilot.q.asm && !pilot.q.lead));
+  return leadShown({ id: pilot.id, k: "lead", leadRole: asm ? "asm" : trainee ? "training" : "leadplane", leadTrainee: trainee, leadOrg: { org: pilot.org, flyingFor: pilot.flyingFor } });
+}
+
+function historyTitle(state: HistState) {
+  const fl = F.find((row) => row.h === state.hex);
+  if (fl && fl.k === "lead" && fl.role !== "hlco") return state.reg || fl.r || "Leadplane";
+  return `${callSignOnDay(rosterAssigns, state.hex, state.open || recentDayKeys(1, state.zone)[0], state.id) || state.id} · ${state.reg}`;
 }
 
 function paintHistory() {
@@ -5953,7 +6009,7 @@ function paintHistory() {
       .join(" · ") +
     "</div>";
   el.innerHTML = `<div class="card"><button class="histclose" type="button">Close</button>
-    <div class="bname">${esc(callSignOnDay(rosterAssigns, state.hex, state.open || recentDayKeys(1, state.zone)[0], state.id) || state.id)} · ${esc(state.reg)} · history</div>
+    <div class="bname">${esc(historyTitle(state))} · history</div>
     ${rows}${more}
     <div class="hint">From ADS-B. Missing signal can hide movement.</div>
     ${state.hex ? links : ""}${loaderHTML()}</div>`;
@@ -5965,7 +6021,16 @@ function paintHistory() {
   el.querySelectorAll<HTMLButtonElement>(".histpick").forEach((btn) => {
     const key = (btn.dataset.kind || "") + ":" + (btn.dataset.start || "");
     btn.classList.toggle("on", trackSession.picked() === key);
-    btn.onclick = () => void pickHistItem(btn.dataset.kind || "", Number(btn.dataset.start));
+    btn.onclick = () => {
+      if (btn.dataset.hex && histState) histState.hex = btn.dataset.hex;
+      void pickHistItem(btn.dataset.kind || "", Number(btn.dataset.start));
+    };
+  });
+  el.querySelectorAll<HTMLButtonElement>("[data-pilot-hist]").forEach((btn) => {
+    btn.onclick = (event) => {
+      event.stopPropagation();
+      void showPilotHistory(btn.dataset.pilotHist || "");
+    };
   });
   el.querySelectorAll<HTMLButtonElement>(".histdaybtn").forEach((btn) => {
     btn.onclick = () => {
@@ -5992,14 +6057,286 @@ function paintHistory() {
   };
 }
 
+type PilotHistState = {
+  id: string;
+  shown: number;
+  open: string | null;
+  days: Record<string, { loading?: boolean; error?: boolean; html?: string; summary?: string; legs?: number; minutes?: number }>;
+  legs: number;
+  minutes: number;
+};
+
+let pilotHist: PilotHistState | null = null;
+const legWho = new Map<string, { who: string; reg: string }>();
+
+function rememberLegWho(hex: string, items: Record<string, unknown>[], reg: string) {
+  for (const item of items || []) {
+    if (item.kind !== "leg" || !item.who) continue;
+    legWho.set(hex + ":" + String(item.start || ""), { who: String(item.who), reg: String(item.r || reg || "") });
+  }
+}
+
+function leadLegTitle(hex: string, start: number, body: Record<string, unknown>) {
+  const fl = F.find((row) => row.h === hex);
+  const meta = legWho.get(hex + ":" + String(start));
+  if (!fl || fl.k !== "lead" || fl.role === "hlco" || !meta) return "";
+  return `${meta.who} · ${meta.reg || fl.r || ""} · ${body.startClock} to ${body.endClock}`;
+}
+
+function pilotDayLabel(day: string) {
+  return dayLabel(day);
+}
+
+async function loadPilotDays(start: string, count: number) {
+  if (!pilotHist) return;
+  const state = pilotHist;
+  try {
+    const r = await apiFetch(`/api/pilot-legs?id=${encodeURIComponent(state.id)}&days=${count}&start=${start}`, { cache: "no-store" });
+    const j = await r.json();
+    if (!r.ok || !j || !j.ok || !Array.isArray(j.days)) throw new Error("legs");
+    for (const day of j.days) {
+      const legs = Array.isArray(day.legs) ? day.legs : [];
+      for (const item of legs) rememberLegWho(String(item.hex || ""), [item], String(item.r || ""));
+      const html = legs.length
+        ? legs.map((item: Record<string, unknown>) => itemHtml(item, true)).join("")
+        : `<div class="hint">No legs that day</div>`;
+      const minutes = legs.reduce((sum: number, item: { minutes?: number }) => sum + (Number(item.minutes) || 0), 0);
+      state.days[day.day] = { html, summary: legs.length ? legs.length + (legs.length === 1 ? " leg" : " legs") : "", legs: legs.length, minutes };
+    }
+    const keys = recentDayKeys(state.shown);
+    state.legs = keys.reduce((sum, key) => sum + (Number((state.days[key] as { legs?: number } | undefined)?.legs) || 0), 0);
+    state.minutes = keys.reduce((sum, key) => sum + (Number((state.days[key] as { minutes?: number } | undefined)?.minutes) || 0), 0);
+  } catch {
+    for (const key of recentDayKeys(state.shown)) {
+      if (!state.days[key]?.html) state.days[key] = { error: true };
+    }
+  }
+  if (pilotHist === state) paintPilotHistory();
+}
+
+function paintPilotHistory() {
+  if (!pilotHist) return;
+  const el = $("histPanel");
+  const state = pilotHist;
+  const keys = recentDayKeys(state.shown);
+  let rows = "";
+  for (const key of keys) {
+    const open = state.open === key;
+    const day = state.days[key];
+    let body = "";
+    if (open) {
+      if (!day || day.loading) body = `<div class="hint">Loading…</div>`;
+      else if (day.error) body = `<div class="hint">History unavailable right now</div>`;
+      else body = day.html || "";
+    }
+    const label = day?.summary ? `${pilotDayLabel(key)} · ${day.summary}` : pilotDayLabel(key);
+    rows += `<div class="histdayrow"><button type="button" class="histdaybtn" data-day="${key}">${label}</button></div>${open ? `<div class="histdaybody">${body}</div>` : ""}`;
+  }
+  const pilot = rosterPilots.find((row) => row.id === state.id);
+  const title = pilot ? ownPilotCall(pilot) : state.id;
+  el.innerHTML = `<div class="card"><button class="histclose" type="button">Close</button>
+    <div class="bname">${esc(title)} · legs</div>
+    <p class="ednote">${state.legs} ${state.legs === 1 ? "leg" : "legs"} · ${minuteLabel(state.minutes)}</p>
+    ${rows}${state.shown < 365 ? `<button type="button" class="histmore">Show earlier days</button>` : ""}</div>`;
+  el.querySelector(".histclose")?.addEventListener("click", () => {
+    pilotHist = null;
+    el.replaceChildren();
+    clearTrack();
+  });
+  el.querySelectorAll<HTMLButtonElement>(".histpick").forEach((btn) => {
+    const key = (btn.dataset.kind || "") + ":" + (btn.dataset.start || "");
+    btn.classList.toggle("on", trackSession.picked() === key);
+    btn.onclick = () => {
+      if (!btn.dataset.hex) return;
+      histState = { hex: btn.dataset.hex, id: state.id, reg: btn.dataset.hex, shown: 7, open: null, days: {}, showAll: {}, firstRecorded: null, recordingStarted: null, limits: histLimits() };
+      void pickHistItem(btn.dataset.kind || "leg", Number(btn.dataset.start));
+    };
+  });
+  el.querySelectorAll<HTMLButtonElement>("[data-pilot-hist]").forEach((btn) => {
+    btn.onclick = (event) => {
+      event.stopPropagation();
+      void showPilotHistory(btn.dataset.pilotHist || "");
+    };
+  });
+  el.querySelectorAll<HTMLButtonElement>(".histdaybtn").forEach((btn) => {
+    btn.onclick = () => {
+      const key = btn.dataset.day || "";
+      state.open = state.open === key ? null : key;
+      paintPilotHistory();
+    };
+  });
+  const moreBtn = el.querySelector<HTMLButtonElement>(".histmore");
+  if (moreBtn) moreBtn.onclick = () => {
+    const start = recentDayKeys(state.shown + 1)[state.shown];
+    state.shown = Math.min(365, state.shown + 7);
+    void loadPilotDays(start, 7);
+  };
+}
+
+async function showPilotHistory(id: string) {
+  if (!id) return;
+  histState = null;
+  pilotHist = { id, shown: 7, open: recentDayKeys(1)[0], days: {}, legs: 0, minutes: 0 };
+  if (mode === "editor") {
+    mode = "fleet";
+    boardMode = "fleet";
+    setModeUI();
+    render();
+  }
+  paintPilotHistory();
+  $("histPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  await loadPilotDays(pilotHist.open || recentDayKeys(1)[0], 7);
+}
+
+let leadLegsShown = 7;
+
+async function loadLeadLegs(id: string, shown = leadLegsShown) {
+  const box = document.getElementById("leadLegs");
+  if (!box) return;
+  leadLegsShown = shown;
+  try {
+    const days: { day: string; legs: Record<string, unknown>[] }[] = [];
+    let legs = 0;
+    let minutes = 0;
+    for (let offset = 0; offset < shown; offset += 7) {
+      const count = Math.min(7, shown - offset);
+      const start = recentDayKeys(offset + 1)[offset];
+      const r = await apiFetch(`/api/pilot-legs?id=${encodeURIComponent(id)}&days=${count}&start=${start}`, { cache: "no-store", headers: editorHeaders() });
+      const j = await r.json();
+      if (!document.getElementById("leadLegs")) return;
+      if (!r.ok || !j || !j.ok) throw new Error("legs");
+      days.push(...((j.days || []) as { day: string; legs: Record<string, unknown>[] }[]));
+      legs += Number(j.legs) || 0;
+      minutes += Number(j.minutes) || 0;
+    }
+    box.innerHTML = `<p class="ednote">${legs} ${legs === 1 ? "leg" : "legs"} · ${minuteLabel(minutes)}</p>` +
+      days.map((day) => {
+        const rows = (day.legs || []).map((item) => itemHtml(item, true)).join("") || `<p class="ednote">No legs that day</p>`;
+        return `<div class="histday">${esc(dayLabel(day.day))}</div>${rows}`;
+      }).join("") +
+      `${shown < 365 ? `<button type="button" class="histmore" id="leadLegsMore">Show earlier days</button>` : ""}`;
+    box.querySelectorAll<HTMLButtonElement>(".histpick").forEach((btn) => {
+      btn.onclick = () => void openLegOnMap(btn.dataset.hex || "", Number(btn.dataset.start));
+    });
+    box.querySelectorAll<HTMLButtonElement>("[data-pilot-hist]").forEach((btn) => {
+      btn.onclick = (event) => {
+        event.stopPropagation();
+        void showPilotHistory(btn.dataset.pilotHist || "");
+      };
+    });
+    const more = document.getElementById("leadLegsMore");
+    if (more) more.onclick = () => void loadLeadLegs(id, Math.min(365, leadLegsShown + 7));
+  } catch {
+    if (document.getElementById("leadLegs")) box.innerHTML = `<p class="ednote">Legs unavailable right now.</p>`;
+  }
+}
+
+async function openLegOnMap(hex: string, start: number) {
+  if (!hex || !Number.isFinite(start)) return;
+  mode = "fleet";
+  boardMode = "fleet";
+  setModeUI();
+  render();
+  await showHistory(hex);
+  await pickHistItem("leg", start);
+}
+
+async function loadPlaneLegs() {
+  const box = document.getElementById("planeLegs");
+  const t = edDraft as Tail | null;
+  const hex = String((t && t.h) || "").toLowerCase();
+  if (!box || !hex) {
+    if (box) box.innerHTML = `<p class="ednote">No hex, so legs cannot be loaded.</p>`;
+    return;
+  }
+  try {
+    const start = recentDayKeys(1)[0];
+    const r = await apiFetch(`/api/legs?hex=${hex}&days=7&start=${start}`, { cache: "no-store", headers: editorHeaders() });
+    const j = await r.json();
+    if (!document.getElementById("planeLegs")) return;
+    if (!r.ok || !j || !j.ok) throw new Error("legs");
+    for (const day of (j.days || []) as { items?: Record<string, unknown>[] }[]) rememberLegWho(hex, day.items || [], String((t && t.r) || ""));
+    const pilots = [...rosterPilots].sort((a, b) => compareLeadNumbers(a.id, b.id));
+    const ownName = (pilot: (typeof rosterPilots)[number]) => {
+      const trainee = !!pilot.leadTrainee || !!(pilot.q && pilot.q.leadT && !pilot.q.lead);
+      return leadShown({ id: pilot.id, k: "lead", leadRole: trainee ? "training" : "leadplane", leadTrainee: trainee, leadOrg: { org: pilot.org, flyingFor: pilot.flyingFor } });
+    };
+    const optionsFor = (selected: string) => pilots.map((pilot) => `<option value="${esc(pilot.id)}"${pilot.id === selected ? " selected" : ""}>${esc(ownName(pilot))}</option>`).join("");
+    box.innerHTML = ((j.days || []) as { day: string; items: Record<string, unknown>[]; unmatched?: { words: string }[] }[]).map((day) => {
+      const legs = (day.items || []).filter((item) => item.kind === "leg");
+      const notes = (day.unmatched || []).map((note) => `<p class="ednote">${esc(note.words)}</p>`).join("");
+      const rows = legs.map((item) => {
+        const startMs = String(item.start || "");
+        const people = Array.isArray(item.people) ? item.people as { id?: string }[] : [];
+        const first = people[0]?.id || "";
+        const second = people[1]?.id || "";
+        return `<div class="histlegrow">${itemHtml(item, true)}<button type="button" class="edbtn" data-change-pilot="${esc(startMs)}">Change pilot</button>
+          <div class="ednote" data-pilot-form="${esc(startMs)}" hidden>
+            <select data-pilot-one>${first ? optionsFor(first) : `<option value="" selected>Pick a pilot</option>${optionsFor("")}`}<option value="none"${people.length ? "" : " selected"}>No pilot</option></select>
+            <select data-pilot-two><option value="">No second pilot</option>${optionsFor(second)}</select>
+            <button type="button" class="edsave" data-pilot-save="${esc(startMs)}">Save who was flying</button>
+          </div></div><div class="histleggap"></div>`;
+      }).join("") || `<p class="ednote">No legs that day</p>`;
+      return `<div class="histday">${esc(dayLabel(day.day))}</div>${notes}${rows}`;
+    }).join("");
+    box.querySelectorAll<HTMLButtonElement>("[data-change-pilot]").forEach((btn) => {
+      btn.onclick = () => {
+        const form = box.querySelector<HTMLElement>(`[data-pilot-form="${btn.dataset.changePilot}"]`);
+        if (form) form.hidden = !form.hidden;
+      };
+    });
+    box.querySelectorAll<HTMLButtonElement>("[data-pilot-save]").forEach((btn) => {
+      btn.onclick = () => void saveLegPilot(hex, Number(btn.dataset.pilotSave), String((t && t.r) || ""));
+    });
+    box.querySelectorAll<HTMLButtonElement>(".histpick").forEach((btn) => {
+      btn.onclick = () => void openLegOnMap(hex, Number(btn.dataset.start));
+    });
+    box.querySelectorAll<HTMLButtonElement>("[data-pilot-hist]").forEach((btn) => {
+      btn.onclick = (event) => {
+        event.stopPropagation();
+        void showPilotHistory(btn.dataset.pilotHist || "");
+      };
+    });
+  } catch {
+    if (document.getElementById("planeLegs")) box.innerHTML = `<p class="ednote">Legs unavailable right now.</p>`;
+  }
+}
+
+async function saveLegPilot(hex: string, start: number, reg: string) {
+  const form = document.querySelector<HTMLElement>(`[data-pilot-form="${start}"]`);
+  const one = (form?.querySelector("[data-pilot-one]") as HTMLSelectElement | null)?.value || "";
+  const two = (form?.querySelector("[data-pilot-two]") as HTMLSelectElement | null)?.value || "";
+  const name = editorName();
+  if (!name) {
+    showEdErr("Type your name before the first save.");
+    return;
+  }
+  if (one && two && one === two) {
+    showEdErr("Pick two different pilots.");
+    return;
+  }
+  const pilots = one === "none" ? ["none"] : [one, two].filter(Boolean);
+  const result = await postRoster("/api/roster/leg-pilot", { hex, start, pilots, name, r: reg });
+  if (result.status !== 200 || result.body.ok !== true) {
+    showEdErr("Not saved. " + String(result.body.error || "The server did not save it."));
+    return;
+  }
+  const errEl = document.getElementById("edErr");
+  if (errEl) errEl.textContent = "";
+  edToast("Saved for everyone.");
+  void loadPlaneLegs();
+  void paintRosterLog(true);
+}
+
 async function showHistory(hex: string, id = "") {
   const fl = F.find((f) => (hex && f.h === hex) || (!hex && f.id === id));
   if (!fl) return;
+  pilotHist = null;
   if (histState && histState.hex !== hex) clearTrack();
   if (!hex || !/^[0-9a-f]{6}$/.test(hex)) {
     const el = $("histPanel");
     el.innerHTML = `<div class="card"><button class="histclose" type="button">Close</button>
-      <div class="bname">${esc(boardTitle(fl))} · ${esc(fl.r)} · history</div>
+      <div class="bname">${esc(fl.k === "lead" && fl.role !== "hlco" ? (fl.r || "Leadplane") : boardTitle(fl) + " · " + fl.r)} · history</div>
       <div class="hint">Can't be tracked: no hex code</div>${loaderHTML()}</div>`;
     el.querySelector(".histclose")?.addEventListener("click", () => el.replaceChildren());
     return;
@@ -6058,7 +6395,10 @@ async function gatherLegs(scope: SavedFile["scope"], dayKey: string, hex: string
     if (!r?.body || r.body.ok !== true) throw new Error("The track couldn't be loaded. Try again.");
     bodies.push(r.body);
   }
-  const file = makeFile(scope, dayKey || String(bodies[0].day), { id, reg: fl?.r || "", type: fl?.t || "" }, bodies);
+  const lead = fl && fl.k === "lead" && fl.role !== "hlco";
+  const meta = starts.length === 1 ? legWho.get(hex + ":" + String(starts[0])) : null;
+  const fileLabel = lead && meta ? `${meta.who} ${meta.reg || fl?.r || ""}` : lead ? (fl?.r || id) : "";
+  const file = makeFile(scope, dayKey || String(bodies[0].day), { id, reg: fl?.r || "", type: fl?.t || "", fileLabel }, bodies);
   return { file, fireChecking: bodies.some((b) => b.fire === "checking") };
 }
 
@@ -6105,7 +6445,7 @@ function showLoadedLeg(i: number) {
   bar.hidden = false;
   drawChart(trackPoints);
   drawTrack(trackPoints, true);
-  if (histState) paintHistory();
+  if (histState || pilotHist) paintOpenHistory();
   if (window.innerWidth < 700) $("mapCard").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
@@ -6175,7 +6515,8 @@ function clearTrack(keepFile = false) {
   }
   setTrackStatus("");
   fitMapToTrack();
-  if (histState) paintHistory();
+  if (pilotHist) paintPilotHistory();
+  else if (histState) paintHistory();
 }
 
 function drawFireWork(bounds: L.LatLngExpression[]) {
@@ -6539,7 +6880,7 @@ async function pickHistItem(kind: string, start: number, again = false) {
   const key = kind + ":" + start;
   if (!again && trackSession.picked() === key) {
     clearTrack();
-    paintHistory();
+    paintOpenHistory();
     return;
   }
   const markerTime = again ? trackPoints[trackSession.refreshKeeps().marker]?.t : null;
@@ -6547,7 +6888,7 @@ async function pickHistItem(kind: string, start: number, again = false) {
     clearTrack();
     trackSession.begin(key);
     trackOwner = { hex: histState.hex, id: histState.id, title: `${histState.id}` };
-    paintHistory();
+    paintOpenHistory();
     setTrackStatus("Loading track...");
   }
   const id = trackSession.refresh();
@@ -6568,7 +6909,7 @@ async function pickHistItem(kind: string, start: number, again = false) {
   trackMeta = body;
   trackPoints = body.points as TrackPoint[];
   if (trackOwner) {
-    trackOwner.title = trackTitle(trackOwner.id, body);
+    trackOwner.title = leadLegTitle(trackOwner.hex, start, body) || trackTitle(trackOwner.id, body);
   }
   if (markerTime != null) {
     const index = trackPoints.findIndex((point) => point.t === markerTime);
@@ -6578,7 +6919,7 @@ async function pickHistItem(kind: string, start: number, again = false) {
   }
   drawChart(trackPoints);
   drawTrack(trackPoints, trackSession.shouldZoom());
-  paintHistory();
+  paintOpenHistory();
   if (!again && window.innerWidth < 700) document.getElementById("mapCard")?.scrollIntoView({ behavior: "smooth", block: "start" });
   const lastT = trackPoints.length ? trackPoints[trackPoints.length - 1].t : null;
   if (trackTimer) clearInterval(trackTimer);
