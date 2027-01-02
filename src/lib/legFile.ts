@@ -172,7 +172,12 @@ export function legName(l: SavedLeg): string {
 }
 
 export function trackTitle(id: string, l: { kind?: unknown; startClock?: unknown; endClock?: unknown; zoneShort?: unknown; zone?: unknown; from?: unknown; to?: unknown }): string {
-  if (l.kind === "leg") return `${id} · ${l.startClock} to ${l.endClock} ${l.zoneShort} · ${l.from} to ${l.to}`;
+  if (l.kind === "leg") {
+    const first = `${id} · ${l.startClock} to ${l.endClock} ${l.zoneShort} · ${l.from} to ${l.to}`;
+    const extra = l as { dayCross?: unknown; altStartClock?: unknown; altEndClock?: unknown; altZoneShort?: unknown };
+    if (extra.dayCross && extra.altStartClock && extra.altEndClock && extra.altZoneShort) return `${first}\n${extra.altStartClock} to ${extra.altEndClock} ${extra.altZoneShort}`;
+    return first;
+  }
   return l.zone === "UTC" ? `${id} · ground move · ${l.startClock} to ${l.endClock} UTC · ${l.from}` : `${id} · ground move`;
 }
 
@@ -293,7 +298,7 @@ export function csvText(v: string): string {
 }
 const csvNum = (v: number | null | undefined) => (v == null ? "" : String(v));
 
-const COLUMNS = ["Aircraft", "N-number", "Aircraft type", "Leg number", "Leg or ground move", "Local date", "Local time", "Time zone", "UTC time", "Latitude", "Longitude", "On the ground", "Speed (kt)", "Altitude (ft MSL)", "Height above ground (ft)", "Ground elevation (ft)", "Gap since last point (s)", "Leg from", "Leg to", "Leg start", "Leg end", "Leg length", "Fire answer", "Fire answer basis", "Fire reasons", "Note"];
+const COLUMNS = ["Aircraft", "N-number", "Aircraft type", "Leg number", "Leg or ground move", "Local date", "Local time", "Time zone", "UTC time", "Latitude", "Longitude", "On the ground", "Speed (kt)", "Altitude (ft MSL)", "Height above ground (ft AGL)", "Ground elevation (ft)", "Gap since last point (s)", "Leg from", "Leg to", "Leg start", "Leg end", "Leg length", "Fire answer", "Fire answer basis", "Fire reasons", "Note"];
 
 export function toCsv(f: SavedFile): string {
   const a = f.aircraft;

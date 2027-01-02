@@ -229,6 +229,54 @@ function stillFor(points, i, ms, settings) {
   return points[j].t - start.t >= ms;
 }
 
+function movingNow(point, settings) {
+  if (typeof point.gs === "number") return point.gs >= settings.moveSpeedKt;
+  return point.alt_baro !== "ground";
+}
+
+function stoppedNow(point, settings) {
+  if (typeof point.gs === "number") return point.gs < settings.moveSpeedKt;
+  return point.alt_baro === "ground";
+}
+
+function fieldCode(point, settings) {
+  const field = fieldOf(point, settings);
+  return field ? field.code : null;
+}
+
+function likelyLandedCode(point, settings) {
+  if (!point || typeof point.alt_baro !== "number") return null;
+  const base = nearest(point.lat, point.lon, BASES);
+  if (base && base.d <= settings.unseenLandNearNm && base.item.el != null && point.alt_baro - base.item.el < settings.unseenLandAboveFt) return base.item.c;
+  const airport = nearest(point.lat, point.lon, AIRPORTS);
+  if (airport && airport.d <= settings.unseenLandNearNm && airport.item.el != null && point.alt_baro - airport.item.el < settings.unseenLandAboveFt) return airport.item.c;
+  return null;
+}
+
+function taxiStartIndex(pts, ground, airIdx, settings) {
+  let first = airIdx;
+  for (let k = airIdx - 1; k >= 0; k--) {
+    if (!ground[k]) break;
+    if (pts[k + 1].t - pts[k].t >= settings.taxiSitMs) break;
+    if (!movingNow(pts[k], settings) && stillFor(pts, k, settings.taxiSitMs, settings)) break;
+    first = k;
+  }
+  for (let k = first; k < airIdx; k++) {
+    if (movingNow(pts[k], settings)) return k;
+    if (k > first && distFt(pts[k - 1], pts[k], settings.feetPerNm) >= settings.possibleMoveFt) return k;
+  }
+  return airIdx;
+}
+
+function stopIndex(pts, ground, i, settings) {
+  if (!ground[i] || !stoppedNow(pts[i], settings)) return -1;
+  return i;
+}
+
+function parkBegins(pts, i, settings) {
+  return stillFor(pts, i, settings.taxiSitMs, settings);
+}
+
 export function buildDayItems(points, settings, hex, onLeg) {
   const pts = points.filter((p) => p && Number.isFinite(p.t) && p.lat != null && p.lon != null).slice().sort((a, b) => a.t - b.t || a.lat - b.lat);
   const ship = shipOnDay(hex || pts[0]?.hex, pts[0]?.t, pts[0]) || null;
@@ -237,6 +285,35 @@ export function buildDayItems(points, settings, hex, onLeg) {
   const legs = [];
   let cur = null;
   let lastGnd = null;
+  const closeLeg = (leg, endPoint, extra = {}) => {
+    leg.end = endPoint;
+    Object.assign(leg, extra);
+    legs.push(leg);
+  };
+  const beginLeg = (airIdx) => {
+    const startIdx = taxiStartIndex(pts, ground, airIdx, settings);
+    const start = pts[startIdx];
+    const origin = usableOrigin(lastGnd, pts[airIdx], settings);
+    const slice = pts.slice(startIdx, airIdx + 1);
+    return {
+      start,
+      startIdx,
+      origin,
+      originCode: origin ? fieldCode(origin, settings) : fieldCode(start, settings),
+      pts: slice,
+      last: pts[airIdx],
+      end: pts[airIdx],
+      farNm: 0,
+      landCode: null,
+      landPoint: null,
+      sawAir: true,
+      aboutStart: startIdx === 0 && movingNow(start, settings) && ground[startIdx],
+    };
+  };
+  const markFar = (leg, point) => {
+    const from = leg.origin || leg.start;
+    leg.farNm = Math.max(leg.farNm, distNM(from.lat, from.lon, point.lat, point.lon));
+  };
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i];
     if (cur && p.t - cur.last.t >= settings.unseenLandGapMs) {
@@ -247,52 +324,90 @@ export function buildDayItems(points, settings, hex, onLeg) {
       const back = base && distNM(next.lat, next.lon, base.item.la, base.item.lo) <= settings.unseenLandNextNm;
       const gap = p.t - cur.last.t;
       if (near && low && back && gap >= settings.unseenLandGapMs && gap <= settings.legGapMs) {
-        cur.end = cur.last;
-        cur.landingNotSeen = true;
-        cur.aboutEnd = true;
-        cur.reloadBase = base.item.c;
-        legs.push(cur);
-        cur = { start: next, origin: { lat: base.item.la, lon: base.item.lo }, pts: [next], last: next, end: next, landingNotSeen: true, takeoffNotSeen: true, aboutStart: true, reloadBase: base.item.c };
+        closeLeg(cur, cur.last, { landingNotSeen: true, aboutEnd: true, reloadBase: base.item.c });
+        cur = { start: next, startIdx: i, origin: { lat: base.item.la, lon: base.item.lo }, originCode: base.item.c, pts: [next], last: next, end: next, landingNotSeen: true, takeoffNotSeen: true, aboutStart: true, reloadBase: base.item.c, farNm: 0, landCode: null, landPoint: null, sawAir: !ground[i] };
         continue;
       }
     }
     if (cur && p.t - cur.last.t > settings.legGapMs) {
-      cur.end = cur.last;
-      cur.gap = true;
-      legs.push(cur);
+      closeLeg(cur, cur.last, { gap: true, landed: !!cur.landPoint });
       cur = null;
     }
     if (!cur) {
-      if (!ground[i]) cur = { start: p, origin: usableOrigin(lastGnd, p, settings), pts: [p], last: p, end: p };
+      if (!ground[i]) cur = beginLeg(i);
     } else {
-      cur.pts.push(p);
+      if (cur.pts[cur.pts.length - 1] !== p) cur.pts.push(p);
       cur.last = p;
-      if (ground[i]) {
-        cur.end = p;
-        cur.landed = true;
-        legs.push(cur);
-        cur = null;
+      markFar(cur, p);
+      if (!ground[i]) {
+        cur.sawAir = true;
+        cur.landCode = null;
+      } else {
+        if (!cur.landPoint) cur.landPoint = p;
+        const code = fieldCode(p, settings);
+        if (code) cur.landCode = code;
+        const stopped = stopIndex(pts, ground, i, settings) >= 0;
+        if (stopped) {
+          const originCode = cur.originCode;
+          const otherField = !!(originCode && cur.landCode && originCode !== cur.landCode);
+          const reloadStop = cur.farNm > settings.takeoffNearNm;
+          const parked = parkBegins(pts, i, settings);
+          let stayUntil = p.t;
+          let taxiAgain = false;
+          let nextAir = -1;
+          for (let k = i + 1; k < pts.length; k++) {
+            if (pts[k].t - pts[k - 1].t > settings.legGapMs) break;
+            if (!ground[k]) {
+              nextAir = k;
+              break;
+            }
+            if (movingNow(pts[k], settings)) {
+              taxiAgain = true;
+              break;
+            }
+            stayUntil = pts[k].t;
+          }
+          const later = pts[i + 1];
+          const lostOnGround = !later || later.t - p.t > settings.legGapMs;
+          const heldStop = stayUntil - p.t >= settings.groundStillMs || (!taxiAgain && nextAir >= 0) || (!taxiAgain && !later);
+          if (parked || lostOnGround || ((otherField || reloadStop) && heldStop)) {
+            closeLeg(cur, p, { landed: true });
+            cur = null;
+          }
+        }
       }
     }
     if (ground[i]) lastGnd = p;
   }
   if (cur) {
-    cur.end = cur.last;
-    cur.open = true;
-    legs.push(cur);
+    const last = cur.last;
+    const onGround = ground[pts.length - 1] && last === pts[pts.length - 1];
+    if (onGround) closeLeg(cur, last, { landed: !!cur.landPoint || last.alt_baro === "ground" });
+    else closeLeg(cur, last, { open: true });
   }
 
   const items = [];
   for (const leg of legs) {
-    if (onLeg) onLeg({ start: leg.start.t, origin: leg.origin || null, landed: leg.landed ? leg.end : null, pts: leg.pts });
+    const landAt = leg.landed ? (leg.landPoint || leg.end) : null;
+    if (onLeg) onLeg({ start: leg.start.t, origin: leg.origin || null, landed: landAt, pts: leg.pts, ground: leg.pts.map((point) => point.alt_baro === "ground" || ground[pts.findIndex((row) => row.t === point.t && row.lat === point.lat && row.lon === point.lon)]) });
     const zonePoint = leg.origin || leg.start;
     const farStart = farFromFields(zonePoint);
     const farEnd = farFromFields(leg.end);
-    const zone = farStart || farEnd ? "UTC" : tzFor(zonePoint.lat, zonePoint.lon);
+    const zone = farStart ? "UTC" : tzFor(zonePoint.lat, zonePoint.lon);
+    const endZone = farEnd ? "UTC" : tzFor(leg.end.lat, leg.end.lon);
     const from = !leg.origin ? (farStart ? "already airborne at " + farPlace(leg.start.lat, leg.start.lon) : "already airborne") : leg.reloadBase && leg.takeoffNotSeen ? leg.reloadBase : placeName(leg.origin, settings);
     let to = farEnd ? "signal lost at " + farPlace(leg.end.lat, leg.end.lon) : "signal lost";
-    if (leg.landed) to = placeName(leg.end, settings);
+    let landingNotSeen = !!leg.landingNotSeen && !leg.takeoffNotSeen;
+    if (leg.landed) to = placeName(leg.landPoint || leg.end, settings);
     else if (leg.landingNotSeen && leg.reloadBase) to = leg.reloadBase;
+    else {
+      const guessed = likelyLandedCode(leg.end, settings);
+      const originCode = leg.originCode || (leg.origin ? fieldCode(leg.origin, settings) : null);
+      if (guessed && (leg.farNm > settings.takeoffNearNm || (originCode && guessed !== originCode))) {
+        to = guessed;
+        landingNotSeen = true;
+      }
+    }
     items.push({
       kind: "leg",
       t: leg.start.t,
@@ -303,10 +418,15 @@ export function buildDayItems(points, settings, hex, onLeg) {
       zoneShort: zoneShort(leg.start.t, zone),
       startClock: clockParts(leg.start.t, zone).text,
       endClock: clockParts(leg.end.t, zone).text,
+      endZone,
+      endZoneShort: zoneShort(leg.end.t, endZone),
+      endStartClock: clockParts(leg.start.t, endZone).text,
+      endEndClock: clockParts(leg.end.t, endZone).text,
+      crossZone: zone !== endZone,
       minutes: clockMinutes(leg.start.t, leg.end.t, zone),
       from,
       to,
-      landingNotSeen: !!leg.landingNotSeen && !leg.takeoffNotSeen,
+      landingNotSeen,
       takeoffNotSeen: !!leg.takeoffNotSeen,
       aboutStart: !!leg.aboutStart,
       aboutEnd: !!leg.aboutEnd,
@@ -315,6 +435,17 @@ export function buildDayItems(points, settings, hex, onLeg) {
       lastT: leg.end.t,
       countTime: true,
     });
+  }
+  const cross = items.find((item) => item.kind === "leg" && item.crossZone);
+  if (cross) {
+    for (const item of items) {
+      if (item.kind !== "leg" && item.kind !== "ground" && item.kind !== "unseen" && item.kind !== "possible") continue;
+      item.dayCross = true;
+      item.altZone = cross.endZone;
+      item.altZoneShort = zoneShort(item.start || item.t, cross.endZone);
+      item.altStartClock = clockParts(item.start || item.t, cross.endZone).text;
+      item.altEndClock = clockParts(item.end || item.t, cross.endZone).text;
+    }
   }
 
   // Unseen legs: parked at one field, next parked at another, with no airborne point between.
@@ -351,38 +482,8 @@ export function buildDayItems(points, settings, hex, onLeg) {
   // Ground stretches that are not taxi attached to a leg.
   const taxi = new Set();
   for (const leg of legs) {
-    const startIdx = pts.findIndex((p) => p.t === leg.start.t && p.lat === leg.start.lat);
-    const endIdx = pts.findIndex((p) => p.t === leg.end.t && p.lat === leg.end.lat);
-    if (startIdx > 0) {
-      let k = startIdx - 1;
-      while (k >= 0 && ground[k]) {
-        const silence = k + 1 < pts.length && pts[k + 1].t - pts[k].t >= settings.taxiSitMs;
-        if (silence && k < startIdx - 1) break;
-        if (k < startIdx - 1 && stillFor(pts, k, settings.taxiSitMs, settings)) break;
-        taxi.add(k);
-        k -= 1;
-      }
-    }
-    if (leg.landed && endIdx >= 0) {
-      let k = endIdx + 1;
-      let stillSince = pts[endIdx].t;
-      let anchor = pts[endIdx];
-      let still = true;
-      while (k < pts.length && ground[k]) {
-        const moved = distFt(anchor, pts[k], settings.feetPerNm) >= settings.possibleMoveFt;
-        const silence = pts[k].t - pts[k - 1].t >= settings.taxiSitMs;
-        if (silence) break;
-        if (moved && still && pts[k].t - stillSince >= settings.taxiSitMs) break;
-        if (!moved) {
-          if (!still) stillSince = pts[k].t;
-          still = true;
-        } else {
-          still = false;
-          anchor = pts[k];
-        }
-        taxi.add(k);
-        k += 1;
-      }
+    for (let k = 0; k < pts.length; k++) {
+      if (ground[k] && pts[k].t >= leg.start.t && pts[k].t <= leg.end.t) taxi.add(k);
     }
   }
 

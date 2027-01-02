@@ -3,10 +3,6 @@ import { farPlace, isFarPlace } from "../src/lib/place-rules.mjs";
 import { fillAltitudes, heightAboveGround, round50 } from "./heights.mjs";
 import { groundElevations } from "./terrain.mjs";
 
-function hasSpeed(point, settings) {
-  return typeof point.gs === "number" && point.gs >= settings.moveSpeedKt;
-}
-
 function groundMask(points, settings) {
   return groundFlags(points, settings);
 }
@@ -24,39 +20,11 @@ function windowPoints(recorder, hex, day) {
   return points.filter((point) => point && Number.isFinite(point.t)).sort((a, b) => a.t - b.t);
 }
 
-function taxiBefore(points, flags, startT, settings) {
-  const startIdx = points.findIndex((point) => point.t === startT);
-  if (startIdx <= 0) return [];
-  const idx = [];
-  for (let k = startIdx - 1; k >= 0 && flags[k]; k--) {
-    if (points[k + 1].t - points[k].t >= settings.taxiSitMs) break;
-    idx.push(k);
-  }
-  idx.reverse();
-  const firstSpeed = idx.findIndex((k) => hasSpeed(points[k], settings));
-  if (firstSpeed < 0) return [];
-  return idx.slice(firstSpeed).map((k) => points[k]);
-}
-
-function taxiAfter(points, flags, endT, settings) {
-  const endIdx = points.findIndex((point) => point.t === endT);
-  if (endIdx < 0) return [];
-  const idx = [];
-  for (let k = endIdx + 1; k < points.length && flags[k]; k++) {
-    if (points[k].t - points[k - 1].t >= settings.taxiSitMs) break;
-    idx.push(k);
-  }
-  let lastSpeed = -1;
-  for (let i = 0; i < idx.length; i++) if (hasSpeed(points[idx[i]], settings)) lastSpeed = i;
-  if (lastSpeed < 0) return [];
-  return idx.slice(0, lastSpeed + 1).map((k) => points[k]);
-}
-
 function sliceItem(points, item, settings) {
   const flags = groundMask(points, settings);
   if (item.kind === "leg") {
     const core = points.filter((point) => point.t >= item.start && point.t <= item.end);
-    return { points: [...taxiBefore(points, flags, item.start, settings), ...core, ...taxiAfter(points, flags, item.end, settings)], flags, allGround: false };
+    return { points: core, flags, allGround: false };
   }
   const start = item.start || item.t;
   const end = item.end || item.t;
@@ -105,7 +73,7 @@ function labelFor(item, end) {
   if (isFarPlace(spot)) return spot;
   if (item.kind !== "leg") return end ? "End" : "Start";
   if (!end && (item.takeoffNotSeen || item.aboutStart || item.from === "already airborne")) return "Signal lost";
-  if (end && (item.landingNotSeen || item.to === "signal lost" || item.gap)) return "Signal lost";
+  if (end && (item.to === "signal lost" || (item.gap && (!item.to || item.to === "signal lost")))) return "Signal lost";
   const place = end ? item.to : item.from;
   return place && place !== "signal lost" && place !== "airborne now" ? place : "Signal lost";
 }
@@ -135,6 +103,7 @@ export async function legTrack(opts) {
     const firstSpot = first.from || first.place;
     const lastSpot = last.to || last.place;
     const far = first.zone === "UTC" || isFarPlace(firstSpot) || isFarPlace(lastSpot);
+    const cross = todays.find((item) => item.dayCross);
     return {
       status: 200,
       body: {
@@ -142,7 +111,10 @@ export async function legTrack(opts) {
         hex,
         kind: "today",
         day,
-        ...(far ? { zone: first.zone, zoneShort: first.zoneShort, from: firstSpot, to: lastSpot, startLabel: firstSpot, endLabel: lastSpot } : {}),
+        zone: first.zone || null,
+        zoneShort: first.zoneShort,
+        ...(far ? { from: firstSpot, to: lastSpot, startLabel: firstSpot, endLabel: lastSpot } : {}),
+        ...(cross ? { dayCross: true, altZone: cross.altZone, altZoneShort: cross.altZoneShort, altStartClock: cross.altStartClock, altEndClock: cross.altEndClock } : {}),
         points: decorated.points,
         heightsUnavailable: decorated.heightsUnavailable,
         items: todays.map((item) => ({ kind: item.kind, start: item.start || item.t, end: item.end || item.t })),
@@ -171,6 +143,16 @@ export async function legTrack(opts) {
       zoneShort: item.zoneShort,
       startClock: item.startClock,
       endClock: item.endClock,
+      endZone: item.endZone || item.zone || null,
+      endZoneShort: item.endZoneShort || item.zoneShort,
+      endStartClock: item.endStartClock || item.startClock,
+      endEndClock: item.endEndClock || item.endClock,
+      crossZone: !!item.crossZone,
+      dayCross: !!item.dayCross,
+      altZone: item.altZone || null,
+      altZoneShort: item.altZoneShort || null,
+      altStartClock: item.altStartClock || null,
+      altEndClock: item.altEndClock || null,
       startLabel: labelFor(item, false),
       endLabel: labelFor(item, true),
       open: !!item.open,

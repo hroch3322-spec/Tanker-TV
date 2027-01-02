@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,18 +16,19 @@ function point(i: number, extra: Partial<TrackPoint> = {}): TrackPoint {
 }
 
 describe("phone fixes", () => {
-  let child: { kill: (signal: string) => void; exitCode: number | null; once: (event: string, fn: () => void) => void } | null = null;
-  let chrome: { kill: (signal: string) => void; exitCode: number | null; once: (event: string, fn: () => void) => void } | null = null;
+  type Proc = { kill: (signal?: string) => void; exitCode: number | null; once: (event: string, fn: (...args: unknown[]) => void) => void };
+  let child: Proc | null = null;
+  let chrome: ChildProcess | null = null;
 
   afterEach(async () => {
     if (chrome && chrome.exitCode == null) {
       chrome.kill("SIGTERM");
-      await new Promise((resolve) => chrome?.once("exit", resolve));
+      await new Promise((resolve) => chrome?.once("exit", () => resolve(undefined)));
     }
     chrome = null;
     if (child && child.exitCode == null) {
       child.kill("SIGTERM");
-      await new Promise((resolve) => child?.once("exit", resolve));
+      await new Promise((resolve) => child?.once("exit", () => resolve(undefined)));
     }
     child = null;
   });
@@ -38,7 +39,7 @@ describe("phone fixes", () => {
       cwd: ROOT,
       env: { ...process.env, ATV_RECORDER: "0", ATV_APP_PASSWORD: "fake-app-pass-do-not-use", EDITOR_PASS: "fake-editor-pass-do-not-use", ATV_SETTINGS_FILE: "/nonexistent", ATV_DATA_DIR: dataDir, ATV_TERRAIN_URL: "http://127.0.0.1:9/t", ATV_ADSB_FI: "http://127.0.0.1:9/", ATV_ADSB_LOL: "http://127.0.0.1:9/" },
     });
-    child = started.child;
+    child = started.child as Proc;
     return started.port;
   }
 
@@ -62,7 +63,8 @@ describe("phone fixes", () => {
       ws.onerror = reject;
     });
     let id = 0;
-    const pending = new Map<number, (msg: { result?: { result?: { value?: unknown }; exceptionDetails?: { exception?: { description?: string } } } }) => void>();
+    type Cdp = { result?: { result?: { value?: unknown }; exceptionDetails?: { exception?: { description?: string } }; root?: { nodeId: number }; nodeId?: number }; exceptionDetails?: { exception?: { description?: string } } };
+    const pending = new Map<number, (msg: Cdp) => void>();
     ws.onmessage = (ev) => {
       const msg = JSON.parse(String(ev.data));
       if (msg.id && pending.has(msg.id)) pending.get(msg.id)!(msg);
@@ -70,7 +72,7 @@ describe("phone fixes", () => {
     function send(method: string, params: Record<string, unknown> = {}) {
       const n = ++id;
       ws.send(JSON.stringify({ id: n, method, params }));
-      return new Promise<{ result?: { result?: { value?: unknown }; exceptionDetails?: { exception?: { description?: string } } } }>((resolve) => pending.set(n, resolve));
+      return new Promise<Cdp>((resolve) => pending.set(n, resolve));
     }
     async function evalExpr(expression: string) {
       const result = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
@@ -117,7 +119,7 @@ describe("phone fixes", () => {
           hitsHidden: document.getElementById("fireHits").hidden,
           hitsLeft: hits.left,
         };
-      })()`);
+      })()`) as { suggest: { left: number; right: number }; editor: { left: number; right: number }; width: number };
       expect(boxes.suggest.left).toBeGreaterThanOrEqual(12);
       expect(boxes.suggest.right).toBeLessThanOrEqual(boxes.width - 12);
       expect(boxes.editor.left).toBeGreaterThanOrEqual(12);
@@ -125,7 +127,7 @@ describe("phone fixes", () => {
       page.close();
       if (chrome && chrome.exitCode == null) {
         chrome.kill("SIGTERM");
-        await new Promise((resolve) => chrome?.once("exit", resolve));
+        await new Promise((resolve) => chrome?.once("exit", () => resolve(undefined)));
       }
       chrome = null;
     }
@@ -141,7 +143,7 @@ describe("phone fixes", () => {
       const send = document.getElementById("sugSend").getBoundingClientRect();
       const rect = box.getBoundingClientRect();
       return { left: rect.left, right: rect.right, sendTop: send.top, sendBottom: send.bottom, height: window.innerHeight, scroll: box.scrollHeight > box.clientHeight };
-    })()`);
+    })()`) as { left: number; right: number; sendTop: number; sendBottom: number; height: number };
     expect(seen.left).toBeGreaterThanOrEqual(12);
     expect(seen.right).toBeLessThanOrEqual(390 - 12);
     expect(seen.sendBottom).toBeLessThanOrEqual(seen.height - 12);
@@ -173,10 +175,10 @@ describe("phone fixes", () => {
     const page = await open(port, 390, 844);
     await page.send("DOM.enable");
     const doc = await page.send("DOM.getDocument", { depth: 1 });
-    const node = await page.send("DOM.querySelector", { nodeId: doc.result.root.nodeId, selector: "#legFileInput" });
-    await page.send("DOM.setFileInputFiles", { nodeId: node.result.nodeId, files: [kmlPath] });
+    const node = await page.send("DOM.querySelector", { nodeId: doc.result!.root!.nodeId, selector: "#legFileInput" });
+    await page.send("DOM.setFileInputFiles", { nodeId: node.result!.nodeId, files: [kmlPath] });
     const until = Date.now() + 10000;
-    let chart = null;
+    let chart: { lines: { stroke: string; dash: string | null; points: string }[]; cursor: boolean; dot: boolean } | null = null;
     while (Date.now() < until) {
       chart = await page.evalExpr(`(() => {
         const svg = document.querySelector("#heightChart svg");
@@ -187,19 +189,19 @@ describe("phone fixes", () => {
           points: line.getAttribute("points"),
         }));
         return { lines, cursor: !!svg.querySelector("#chartCursor"), dot: !!svg.querySelector("#chartDot") };
-      })()`);
+      })()`) as { lines: { stroke: string; dash: string | null; points: string }[]; cursor: boolean; dot: boolean } | null;
       if (chart?.lines?.length) break;
       await new Promise((r) => setTimeout(r, 100));
     }
-    expect(chart.cursor).toBe(true);
-    expect(chart.dot).toBe(true);
-    expect(chart.lines.some((line: { stroke: string; points: string }) => line.stroke === "#000000" && line.points.includes(","))).toBe(true);
-    expect(chart.lines.some((line: { stroke: string; dash: string | null }) => line.stroke === "#888888" && line.dash === "4 6")).toBe(true);
-    const groundYs = chart.lines
-      .filter((line: { stroke: string }) => line.stroke === "#000000")
-      .flatMap((line: { points: string }) => line.points.split(" ").map((pair: string) => Number(pair.split(",")[1])));
+    expect(chart?.cursor).toBe(true);
+    expect(chart?.dot).toBe(true);
+    expect(chart!.lines.some((line) => line.stroke === "#000000" && line.points.includes(","))).toBe(true);
+    expect(chart!.lines.some((line) => line.stroke === "#888888" && line.dash === "4 6")).toBe(true);
+    const groundYs = chart!.lines
+      .filter((line) => line.stroke === "#000000")
+      .flatMap((line) => line.points.split(" ").map((pair) => Number(pair.split(",")[1])));
     const base = Math.max(...groundYs);
-    expect(chart.lines.some((line: { stroke: string; points: string }) => {
+    expect(chart!.lines.some((line) => {
       if (line.stroke !== "#000000") return false;
       const ys = line.points.split(" ").map((pair: string) => Number(pair.split(",")[1]));
       return ys.some((y: number, index: number) => index > 0 && y === base && ys[index - 1] === base);

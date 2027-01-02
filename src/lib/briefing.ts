@@ -33,7 +33,7 @@ export function rankingBriefing(opts: {
     opts.fireName ? `${opts.fireName} fire` : "Selected point",
     `${opts.fire[0].toFixed(4)}, ${opts.fire[1].toFixed(4)}`,
     filters,
-    `Generated ${ (opts.generatedAt || new Date()).toLocaleString() }`,
+    `Generated ${new Intl.DateTimeFormat("en-US", { month: "numeric", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short" }).format(opts.generatedAt || new Date())}`,
     "",
   ];
 

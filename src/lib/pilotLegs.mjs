@@ -51,10 +51,33 @@ export function pilotsAt({ hex, startMs, day, assigns, spans }) {
   return { ids: [...ids], training };
 }
 
+function legSpan(leg) {
+  if (leg && typeof leg === "object") return { start: Number(leg.start), end: Number(leg.end ?? leg.start) };
+  const start = Number(leg);
+  return { start, end: start };
+}
+
+function noteInLeg(note, leg) {
+  const span = legSpan(leg);
+  const at = Number(note && note.start);
+  return Number.isFinite(at) && Number.isFinite(span.start) && Number.isFinite(span.end) && at >= span.start && at <= span.end;
+}
+
+export function notesOnLeg(notes, hex, leg) {
+  const h = hexOf(hex);
+  return (notes || []).filter((note) => note && hexOf(note.hex) === h && noteInLeg(note, leg));
+}
+
 export function noteForLeg(notes, hex, startMs, legStarts) {
   const h = hexOf(hex);
+  const legs = (legStarts || []).map(legSpan);
+  const here = legs.find((leg) => Number(startMs) >= leg.start && Number(startMs) <= leg.end) || { start: Number(startMs), end: Number(startMs) };
+  const hits = notesOnLeg(notes, h, here);
+  if (hits.length) {
+    return hits.slice().sort((a, b) => Number(b.at || 0) - Number(a.at || 0) || Number(b.start) - Number(a.start))[0];
+  }
   const start = Number(startMs);
-  const starts = (legStarts || []).map(Number).filter((value) => Number.isFinite(value));
+  const starts = legs.map((leg) => leg.start).filter((value) => Number.isFinite(value));
   let best = null;
   let bestDelta = Infinity;
   for (const note of notes || []) {
@@ -74,11 +97,18 @@ export function noteForLeg(notes, hex, startMs, legStarts) {
   return best;
 }
 
-export function unmatchedNotes(notes, hex, legStarts) {
+export function noteConflict(notes, hex, leg) {
+  const hits = notesOnLeg(notes, hex, leg);
+  if (hits.length < 2) return false;
+  const words = hits.map((note) => JSON.stringify(note.pilots || []));
+  return words.some((word) => word !== words[0]);
+}
+
+export function unmatchedNotes(notes, hex, legs) {
   const h = hexOf(hex);
   return (notes || []).filter((note) => {
     if (!note || hexOf(note.hex) !== h) return false;
-    return !(legStarts || []).some((start) => noteForLeg(notes, h, start, legStarts) === note);
+    return !(legs || []).some((leg) => noteInLeg(note, leg));
   });
 }
 
@@ -105,8 +135,10 @@ export function traineeOnLeg(id, { hex, startMs, day, spans, note }) {
   return !!(span && (span.trainees || []).includes(id));
 }
 
-export function whoOnLeg({ hex, startMs, day, assigns, spans, notes, legStarts, pilots, profiles }) {
-  const note = noteForLeg(notes, hex, startMs, legStarts);
+export function whoOnLeg({ hex, startMs, endMs, day, assigns, spans, notes, legStarts, pilots, profiles }) {
+  const legSpanNow = { start: Number(startMs), end: Number(endMs ?? startMs) };
+  const note = noteForLeg(notes, hex, startMs, (legStarts || []).map((leg) => (leg && typeof leg === "object" ? leg : { start: Number(leg), end: Number(leg) === Number(startMs) ? legSpanNow.end : Number(leg) })));
+  const conflict = noteConflict(notes, hex, legSpanNow);
   const found = note
     ? { ids: (note.pilots || []).filter((id) => id && id !== "none"), training: false, note: true }
     : pilotsAt({ hex, startMs, day, assigns, spans });
@@ -131,6 +163,8 @@ export function whoOnLeg({ hex, startMs, day, assigns, spans, notes, legStarts, 
     words: whoWords(people),
     people,
     note: !!note,
+    noteConflict: conflict,
+    noteWords: conflict ? "Two Change pilot notes landed on this leg. The newest one is used." : "",
   };
 }
 

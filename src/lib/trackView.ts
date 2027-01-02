@@ -85,8 +85,8 @@ export function takeoffIndex(points: TrackPoint[]) {
 
 export function markerFacts(point: TrackPoint, clock: string, zoneShort: string) {
   const time = `${clock} ${zoneShort}`.trim() || "unknown";
-  const above = point.ground ? "On the ground" : point.heightFt == null ? "unknown" : `about ${point.heightFt.toLocaleString("en-US")} ft`;
-  const altitude = point.altFt == null ? "unknown" : `${point.altFt.toLocaleString("en-US")} ft`;
+  const above = point.ground ? "On the ground" : point.heightFt == null ? "unknown" : `about ${point.heightFt.toLocaleString("en-US")} ft AGL`;
+  const altitude = point.altFt == null ? "unknown" : `${point.altFt.toLocaleString("en-US")} ft MSL`;
   const speed = point.gs == null ? "unknown" : `${Math.round(point.gs)} kt`;
   return { time, above, altitude, speed };
 }

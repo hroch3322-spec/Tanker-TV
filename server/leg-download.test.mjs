@@ -13,10 +13,14 @@ it("needs sign-in and gives back a track that saves and reloads", async () => {
   writeFileSync(join(dir, "points", hex, pacificDay(t) + ".pts"), pts.join("\n") + "\n");
   const { child, port } = await startTestServer({ cwd: new URL("..", import.meta.url).pathname, env: { ...process.env, ATV_PROD: "1", ATV_RECORDER: "0", ATV_APP_PASSWORD: "fake", ATV_SETTINGS_FILE: "/none", ATV_DATA_DIR: dir, ATV_TERRAIN_URL: "http://127.0.0.1:9/t" } });
   try {
-    const url = `http://127.0.0.1:${port}/api/leg-track?hex=${hex}&start=${t + 10000}`;
-    expect((await fetch(url)).status).toBe(401);
     const login = await fetch(`http://127.0.0.1:${port}/api/app-auth`, { method: "POST", headers: { "content-type": "application/json" }, body: '{"password":"fake"}' });
-    const body = await (await fetch(url, { headers: { cookie: login.headers.get("set-cookie").split(";")[0] } })).json();
+    const cookie = login.headers.get("set-cookie").split(";")[0];
+    const day = pacificDay(t);
+    const listed = await (await fetch(`http://127.0.0.1:${port}/api/legs?hex=${hex}&days=1&start=${day}`, { headers: { cookie } })).json();
+    const start = listed.days[0].items.find((item) => item.kind === "leg").start;
+    const url = `http://127.0.0.1:${port}/api/leg-track?hex=${hex}&start=${start}`;
+    expect((await fetch(url)).status).toBe(401);
+    const body = await (await fetch(url, { headers: { cookie } })).json();
     const file = makeFile("leg", body.day, { id: "T-01", reg: "", type: "" }, [body]);
     expect(readKml(toKml(file)).file.legs[0].points).toEqual(body.points);
   } finally {

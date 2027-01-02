@@ -74,7 +74,8 @@ describe("track view", () => {
       altitude: "unknown",
       speed: "unknown",
     });
-    expect(markerFacts(air, "1:31:00 PM", "MST").above).toBe("about 800 ft");
+    expect(markerFacts(air, "1:31:00 PM", "MST").above).toBe("about 800 ft AGL");
+    expect(markerFacts(air, "1:31:00 PM", "MST").altitude).toBe("2,000 ft MSL");
   });
 
   it("refreshes only an open leg seen in the last 10 minutes", () => {

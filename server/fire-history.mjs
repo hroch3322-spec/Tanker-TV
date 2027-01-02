@@ -99,7 +99,7 @@ export function createFireHistory({ recorder, dataDir, settings, nowMs = Date.no
     const cell = (p) => p.lat.toFixed(2) + "," + p.lon.toFixed(2);
     const usCells = new Map();
     const leg = {
-      points: raw.pts.map((p) => ({ ...p, ground: p.alt_baro === "ground" })),
+      points: raw.pts.map((p, i) => ({ ...p, ground: raw.ground ? !!raw.ground[i] : p.alt_baro === "ground" })),
       origin: raw.origin,
       landed: raw.landed,
       landedAt: raw.landed ? fieldNear(raw.landed.lat, raw.landed.lon, cfg.baseNearNm ?? 3)?.item.c || null : null,

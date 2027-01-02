@@ -73,7 +73,8 @@ export function seatReturn(day: DayLight, arr: Date, from: Spot, fromNm: number,
   const near = day.base!;
   const same = near.c === from.c;
   const home = `${from.n} (${from.c})`;
-  const clock = (d: Date) => fmtClock(d, day.tz, withZone);
+  const clock = (d: Date) => fmtClock(d, day.tz, true);
+  void withZone;
   const last = leaveBy(day, same ? fromNm : near.nm, kt);
   const land = day.land ?? day.cutoff;
   const back = leaveBy(day, fromNm, kt);
@@ -101,7 +102,7 @@ export function seatRow(day: DayLight, o: { now: Date; arr: Date; from: Spot; nm
   else if (lit.kind === "late") out.stop = `Arrives after civil twilight (${zoned(day.cutoff)}), no drops`;
   else if (ret.late) out.stop = "Too late to land by pumpkin, no drops";
   const morning = +o.arr < (+day.start + +day.cutoff) / 2;
-  if (morning && !out.stop) out.lines = [`Sunrise at ${day.place} is ${fmtClock(day.sunrise, day.tz, o.withZone)}`];
+  if (morning && !out.stop) out.lines = [`Sunrise at ${day.place} is ${fmtClock(day.sunrise, day.tz, true)}`];
   else { out.lines = ret.lines; out.warn = ret.warn; }
   return out;
 }
@@ -115,9 +116,9 @@ export function arrivalLight(day: DayLight | null, arr: Date): Arrival {
 }
 
 export function windowText(w: LightWindow, tz: string, place?: string): string {
-  const span = `Here today${place ? " for SEATs" : ""}: ${fmtClock(w.start, tz)} to ${fmtClock(w.end, tz, true)}.`;
+  const span = `Here today${place ? " for SEATs" : ""}: ${fmtClock(w.start, tz, true)} to ${fmtClock(w.end, tz, true)}.`;
   const where = place || "the fire";
-  return w.event ? `${span} ${w.event} at ${where} is ${fmtClock(w.at, tz)}.` : `${span} The sun doesn't rise at ${where} today.`;
+  return w.event ? `${span} ${w.event} at ${where} is ${fmtClock(w.at, tz, true)}.` : `${span} The sun doesn't rise at ${where} today.`;
 }
 
 /** `day` overrides the fire's times. `listed` is false when no such aircraft is on the roster. */
@@ -136,7 +137,7 @@ export function lowLightFor(day: DayLight | null, rows: LightRow[], opts: { alas
   const lasts = shown.filter((r) => r.seat && r.last).map((r) => +r.last!);
   const lastOver = lasts.length ? new Date(Math.max(...lasts)) : null;
   const here = [...new Set(hits.map((h) => h.d.place && lastOver && h.w.event === "Sunset"
-    ? `Here today for SEATs: ${fmtClock(h.w.start, h.d.tz)} to ${fmtClock(lastOver, h.d.tz, true)}. On the ground by ${fmtClock(h.d.land ?? h.d.cutoff, h.d.tz)}.`
+    ? `Here today for SEATs: ${fmtClock(h.w.start, h.d.tz, true)} to ${fmtClock(lastOver, h.d.tz, true)}. On the ground by ${fmtClock(h.d.land ?? h.d.cutoff, h.d.tz, true)}.`
     : windowText(h.w, h.d.tz, h.d.place)))];
   const real = hits.filter((h) => h.r.listed !== false);
   const pick = real.find((h) => h.r.onRamp) ?? real[0];
@@ -163,10 +164,10 @@ export function supervisionArrivals(fixes: SupFix[], fire: [number, number], now
   const rows = closestSupervision(fixes.filter((f) => f.kind !== "HLCO"), fire[0], fire[1], Infinity)
     .filter((r) => r.eta != null)
     .map((r) => {
-      const eta = r.eta!, arr = new Date(now + eta * MIN), at = fmtClock(arr, tz);
+      const eta = r.eta!, arr = new Date(now + eta * MIN), at = fmtClock(arr, tz, true);
       const late = arr > cutoff;
       const wait = ll.first ? Math.round((+arr - +ll.first.arr) / MIN) : 0;
-      const note = late ? `Arrives ${at}, after the ${fmtClock(cutoff, tz)} cutoff` : wait >= 1 ? `Arrives ${at}, ${wait} min after ${ll.first!.who}` : `Arrives ${at}`;
+      const note = late ? `Arrives ${at}, after the ${fmtClock(cutoff, tz, true)} cutoff` : wait >= 1 ? `Arrives ${at}, ${wait} min after ${ll.first!.who}` : `Arrives ${at}`;
       return { fix: r.fix, dist: r.dist, eta, late, note };
     });
   return { rows, none: !rows.some((r) => !r.late) };

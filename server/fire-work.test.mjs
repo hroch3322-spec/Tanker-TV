@@ -28,8 +28,8 @@ describe("fire with a TFR", () => {
   it("calls a clear drop and explains it", () => {
     const [a] = judge(fly(run()), w());
     expect(a.text).toBe("Likely dropped · Bear Creek Fire");
-    expect(a.why).toMatch(/^Inside TFR 5\/6914 for \d+ min\. Lowest seen about 200 ft above ground at 2:\d\d PM\. Then left west\.$/);
-    expect(a.low.label).toBe("Lowest pass, about 200 ft");
+    expect(a.why).toMatch(/^Inside TFR 5\/6914 for \d+ min\. Lowest seen about 200 ft AGL at 2:\d\d PM [A-Z]{2,4}\. Then left west\.$/);
+    expect(a.low.label).toBe("Lowest pass, about 200 ft AGL");
     expect(a.tfr.id).toBe("5/6914");
   });
 

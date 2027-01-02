@@ -183,6 +183,7 @@ type Dest = {
   etaLo?: number;
   etaHi?: number;
   etaClock?: string;
+  etaZone?: string;
   score?: number;
   close?: number | null;
   bearOff?: number;
@@ -334,6 +335,15 @@ function sunAt(lat: number, lon: number, when?: Date) {
 
 function clockAt(d: Date | null | undefined, lat: number, lon: number, withZone = false): string {
   return fmtClock(d, zone(lat, lon), withZone);
+}
+
+function localClock(ms: number, tz?: string) {
+  const zoneName = tz || Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Denver";
+  return fmtClock(new Date(ms), zoneName, true);
+}
+
+function mslText(alt: number) {
+  return Math.round(alt).toLocaleString() + " ft MSL";
 }
 
 function nowClock(lat: number, lon: number): string {
@@ -504,7 +514,7 @@ function destETA(a: AcRec, fl: Tail, hex: string): Dest | null {
   best.etaMin = Math.round(min);
   best.etaLo = Math.max(1, Math.round(min * 0.85));
   best.etaHi = Math.round(min * 1.2);
-  best.etaClock = fmtClock(new Date(Date.now() + min * 60000), zone(best.la, best.lo));
+  best.etaClock = fmtClock(new Date(Date.now() + min * 60000), zone(best.la, best.lo), true);
   best.lowConf = !best.confirmed;
   return best;
 }
@@ -951,7 +961,7 @@ async function refresh(withLastSeen = true) {
       : '<div class="err">Aircraft feed unreachable (adsb.fi / adsb.lol via this app’s proxy). Rankings still work. Try Refresh; if it stays down, ADS-B public APIs may be rate-limiting.</div>';
   else if (!a.ok && lastUpdate)
     msg +=
-      `<div class="stalewarn">Aircraft feed missed this poll — holding last positions from ${new Date(lastUpdate).toLocaleTimeString()}. Board will recover on the next good cycle.</div>`;
+      `<div class="stalewarn">Aircraft feed missed this poll — holding last positions from ${localClock(lastUpdate)}. Board will recover on the next good cycle.</div>`;
   else if (a.ok && a.stale)
     msg +=
       `<div class="stalewarn">ADS-B providers are failing; showing last good snapshot${acSource ? " from " + esc(acSource) : ""} (${fmtAge(a.ageSec)} old). Treat positions as delayed.</div>`;
@@ -1835,7 +1845,7 @@ function drawMap(_finderResults: RankedBase[] | null) {
     const sz = fr.ac || 0;
     const rad = sz >= 10000 ? 6.5 : sz >= 1000 ? 5 : sz >= 100 ? 4 : 2.5;
     const fst = sunAt(fr.la, fr.lo);
-    const solLine = `<br><span style="font-size:10px;color:#B2360F">🎃 ${clockAt(fst.pumpkin, fr.la, fr.lo)}${untilStr(fst.pumpkin) ? " (" + untilStr(fst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SS ${clockAt(fst.sunset, fr.la, fr.lo)} · arrive by ${clockAt(fst.arrivalCutoff, fr.la, fr.lo)}</span>`;
+    const solLine = `<br><span style="font-size:10px;color:#B2360F">🎃 ${clockAt(fst.pumpkin, fr.la, fr.lo, true)}${untilStr(fst.pumpkin) ? " (" + untilStr(fst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SS ${clockAt(fst.sunset, fr.la, fr.lo, true)} · arrive by ${clockAt(fst.arrivalCutoff, fr.la, fr.lo, true)}</span>`;
     const fm = L.circleMarker([fr.la, fr.lo], {
       radius: rad,
       color: "#B2360F",
@@ -1882,7 +1892,7 @@ function drawMap(_finderResults: RankedBase[] | null) {
         : "";
     const m = L.marker([b.la, b.lo], { icon: baseHouseIcon(open, selBase === b.c, !inScope, missing, small, !!b.off) })
       .bindTooltip(
-        `${esc(b.n)} (${esc(b.c)}) — ${esc(baseTypes(b).join(" / "))}${b.hl ? " · hot load" : ""} · ${esc(mapWord)}${b.off ? " · Unavailable" : ""}${tacNote}${mb.dates ? "<br>MAP " + esc(mb.dates) : ""}<br><span style="font-size:10px;color:#B2360F">🎃 ${clockAt(bst.pumpkin, b.la, b.lo)}${untilStr(bst.pumpkin) ? " (" + untilStr(bst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SR ${clockAt(bst.sunrise, b.la, b.lo)} · SS ${clockAt(bst.sunset, b.la, b.lo)}</span>`,
+        `${esc(b.n)} (${esc(b.c)}) — ${esc(baseTypes(b).join(" / "))}${b.hl ? " · hot load" : ""} · ${esc(mapWord)}${b.off ? " · Unavailable" : ""}${tacNote}${mb.dates ? "<br>MAP " + esc(mb.dates) : ""}<br><span style="font-size:10px;color:#B2360F">🎃 ${clockAt(bst.pumpkin, b.la, b.lo, true)}${untilStr(bst.pumpkin) ? " (" + untilStr(bst.pumpkin) + ")" : ""}</span> <span style="font-size:10px;color:#888">· SR ${clockAt(bst.sunrise, b.la, b.lo, true)} · SS ${clockAt(bst.sunset, b.la, b.lo, true)}</span>`,
       )
       .addTo(gBases);
     m.on("click", (e) => {
@@ -1914,7 +1924,7 @@ function drawMap(_finderResults: RankedBase[] | null) {
               ? "#B87708"
               : "#8C99A4";
       const rot = typeof a.track === "number" ? a.track : 0;
-      const alt = a.alt === "ground" ? "GND" : a.alt != null ? Math.round(a.alt).toLocaleString() + " ft" : "—";
+      const alt = a.alt === "ground" ? "GND" : a.alt != null ? mslText(a.alt) : "—";
       const dst = st.c.code === "air" && !st.c.lastSeen ? destETA(a, st.fl, st.fl.h) : null;
       const dstTxt = dst
         ? dst.working
@@ -1933,6 +1943,7 @@ function drawMap(_finderResults: RankedBase[] | null) {
             dst.etaHi +
             " min (" +
             dst.etaClock +
+            (dst.etaZone ? " " + dst.etaZone : "") +
             ")" +
             (dst.lowConf ? " · low conf" : "")
         : "";
@@ -2148,7 +2159,7 @@ function deckHTML() {
     ${b.rt ? `<div class="rt">Retardant: <b>${esc(b.rt)}</b></div>` : ""}
     <div class="meta">${b.rf ? "Ramp " + esc(b.rf) + " · " : ""}Dispatch: ${esc(b.d || "—")}</div>
     ${jettisonCardHTML(b, jettison.isOn(b.c))}
-    <div class="deck"><h4>${lastUpdate ? onDeck.length + " ON RAMP · " : ""}ADS-B ${lastUpdate ? "as of " + new Date(lastUpdate).toLocaleTimeString() : "(no data yet — open Fleet Board or press Refresh)"}</h4>
+    <div class="deck"><h4>${lastUpdate ? onDeck.length + " ON RAMP · " : ""}ADS-B ${lastUpdate ? "as of " + localClock(lastUpdate) : "(no data yet — open Fleet Board or press Refresh)"}</h4>
     <div class="dl">${onDeck.length ? onDeck.map((s) => `<div>${esc(boardTitle(s.fl))} · ${esc(s.fl.r)} · ${esc(s.fl.t)} · ${s.fl.g.toLocaleString()} gal ${s.c.seen ? "· " + esc(baseCardSeen(s.c.seen)) : s.c.stale ? "(stale " + fmtAge(s.a!.age) + ")" : ""}${statusText(s.fl) ? " · " + esc(statusText(s.fl)) : ""}${leadFlagHTML(s.fl)}</div>`).join("") : "<div>None seen on this ramp.</div>"}
     ${inbound.length ? '<div style="margin-top:6px">Possibly inbound: ' + inbound.sort((a, b) => a.d - b.d).map((i) => `${esc(boardTitle(i.st.fl))} (${Math.round(i.d)} NM${i.eta != null ? ", ETA " + i.eta + " min" : ""})`).join(", ") + "</div>" : ""}</div></div>`;
 }
@@ -2908,9 +2919,9 @@ function renderFleet() {
   if (feedWarn) feedWarn.innerHTML = acFeedWarning ? `<div class="stalewarn">${esc(acFeedWarning)}</div>` : "";
   $("upd").textContent = lastUpdate
     ? "Updated " +
-      new Date(lastUpdate).toLocaleTimeString() +
+      localClock(lastUpdate) +
       " · fires " +
-      (lastFireUpdate ? new Date(lastFireUpdate).toLocaleTimeString() : "—") +
+      (lastFireUpdate ? localClock(lastFireUpdate) : "—") +
       (acSource ? " · " + acSource : "") +
       " · auto every " +
       pollSec +
@@ -2950,7 +2961,7 @@ function renderFleet() {
     const seenCard = s.c.lastSeen && a && a.lat != null && a.lon != null ? lastSeenCard(s.c.code === "base", a.lat, a.lon) : null;
     if (seenCard) det = seenCard.detail;
     else if (a && a.lat != null && a.lon != null) {
-      const alt = a.alt === "ground" ? "GND" : a.alt != null ? Math.round(a.alt).toLocaleString() + " ft" : "—";
+      const alt = a.alt === "ground" ? "GND" : a.alt != null ? mslText(a.alt) : "—";
       const gs = typeof a.gs === "number" ? Math.round(a.gs) + " kt" : "—";
       det = `${a.lat.toFixed(3)}, ${a.lon.toFixed(3)} · ${alt} · ${gs} · pos ${fmtAge(a.age)} ago`;
       if (s.c.code === "fire") {
@@ -2962,7 +2973,7 @@ function renderFleet() {
         if (dst && dst.working) {
           det += ` · 🔴 working ${esc(dst.name)} fire · ${Math.round(dst.d)} NM${dst.irwin ? " · IRWIN " + esc(shortIrwin(dst.irwin)) : ""}`;
         } else if (dst) {
-          det += ` · ${dst.lowConf ? "?" : "→"} ${dst.type === "base" ? dst.code + " " + esc(dst.name) : esc(dst.name) + " fire"} · ${Math.round(dst.d)} NM · ETA ${dst.etaLo}–${dst.etaHi} min (${dst.etaClock})${dst.lowConf ? " · low conf" : ""}`;
+          det += ` · ${dst.lowConf ? "?" : "→"} ${dst.type === "base" ? dst.code + " " + esc(dst.name) : esc(dst.name) + " fire"} · ${Math.round(dst.d)} NM · ETA ${dst.etaLo}–${dst.etaHi} min (${dst.etaClock}${dst.etaZone ? " " + dst.etaZone : ""})${dst.lowConf ? " · low conf" : ""}`;
         } else {
           if (s.c.nf) det += ` · nearest fire ${esc(s.c.nf.item.n)} ${Math.round(s.c.nf.d)} NM`;
           if (s.c.nb) det += ` · nearest base ${s.c.nb.item.c} ${Math.round(s.c.nb.d)} NM`;
@@ -3877,7 +3888,7 @@ function leadSaveBody(name: string, moveTail = false, confirmJoin = false) {
 function renderTac() {
   const rows = tacRows();
   const built = buildTacReport(tacScope, rows.bases, rows.ships);
-  const asOf = lastUpdate ? new Date(lastUpdate).toLocaleTimeString() : null;
+  const asOf = lastUpdate ? localClock(lastUpdate) : null;
   $("stat").innerHTML = "";
   $("list").innerHTML = "";
   $("tacStat").innerHTML = `<b>${built.openCount}</b> open · <b>${built.closedCount}</b> closed · <b>${built.notLoadedCount}</b> not loaded · <b>${built.unmarkedCount}</b> no MAP · <b>${built.onMapCount}</b> on MAP · <b>${built.contractCount}</b> state contract · <b>${built.daysOffCount}</b> day off · <b>${built.shipCount}</b> aircraft · <b>${built.liveCount}</b> live now · <b>${built.lastSeenCount}</b> last seen${asOf ? " · positions " + esc(asOf) : " · no ADS-B snapshot yet"}`;
@@ -4008,7 +4019,7 @@ function applyRoster(bases: Base[], fleet: Tail[], versions?: { fleet: Record<st
     const still = openKind === "fleet" ? F.find((row) => row.id === openKey) : B.find((row) => row.c === openKey);
     const before = openKind === "fleet" ? (edDraft as Tail | null)?.id : (edDraft as Base | null)?.c;
     if (still && before === openKey) {
-      const clock = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(new Date());
+      const clock = localClock(Date.now());
       rosterConflict = `Someone else changed this at ${clock}`;
     }
   }
@@ -4022,7 +4033,7 @@ function loadCachedRoster() {
     replaceAll(F, saved.fleet);
     rosterVersions = saved.versions || { fleet: {}, bases: {} };
     rosterRev = saved.rev || 0;
-    const when = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(new Date(saved.at || Date.now()));
+    const when = localClock(saved.at || Date.now());
     rosterBanner = `Showing the roster from ${when}`;
     rosterReady = false;
     return true;
@@ -4727,7 +4738,7 @@ function updatedLine(t: Tail): string {
   if (!touch) return "";
   const when = new Date(touch.at);
   const day = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(when);
-  const clock = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(when);
+  const clock = localClock(when.getTime());
   return `<div class="ednote" id="edUpdated">Last updated ${esc(day)}, ${esc(clock)}, by ${esc((touch.name || "").slice(0, 1))}</div>`;
 }
 
@@ -5507,7 +5518,7 @@ async function paintRosterLog(reset = false) {
   for (const row of incoming) if (!seen.has(row.id)) rosterLogRows.push(row);
   rosterLogMore = !!body.more;
   const rows = rosterLogRows.map((row) => {
-    const when = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(row.at));
+    const when = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(new Date(row.at));
     if (row.group) return `<div class="ednote">${logGroupHTML(`${esc(when)} · ${esc(row.name)} · ${esc(row.summary)}`, row.group, `<button type="button" data-undo="${esc(row.id)}">Undo</button>`)}</div>`;
     return `<div class="ednote">${esc(when)} · ${esc(row.name)} · ${esc(row.summary)} <button type="button" data-undo="${esc(row.id)}">Undo</button></div>`;
   }).join("");
@@ -5832,7 +5843,7 @@ function histPlace(p: HistPt | null) {
   if (nf && nf.d <= 8) return esc(nf.item.n) + " fire area";
   return p.lat.toFixed(2) + ", " + p.lon.toFixed(2) + (nb ? ` (${Math.round(nb.d)} NM from ${nb.item.c})` : "");
 }
-const hhmm = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const hhmm = (t: number) => localClock(t * 1000);
 const dayLbl = (t: number) => new Date(t * 1000).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
 function durStr(s: number) {
   const h = Math.floor(s / 3600),
@@ -5906,7 +5917,8 @@ function itemHtml(item: Record<string, unknown>, showAll: boolean) {
     const on = trackSession.picked() === "leg:" + start ? " on" : "";
     const hex = item.hex ? ` data-hex="${esc(String(item.hex))}"` : "";
     const tail = item.r ? ` · ${esc(String(item.r))}` : "";
-    return `<div class="histlegrow"><button type="button" class="histpick histleg${on}" data-kind="leg" data-start="${esc(start)}"${hex}>${esc(histItemLine(item))}${tail}${fireLineHTML(item.fire as LegFire)}</button>${whoHTML(item)}</div>`;
+    const note = item.noteWords ? `<div class="ednote">${esc(String(item.noteWords))}</div>` : "";
+    return `<div class="histlegrow"><button type="button" class="histpick histleg${on}" data-kind="leg" data-start="${esc(start)}"${hex}>${esc(histItemLine(item)).replace(/\n/g, "<br>")}${tail}${fireLineHTML(item.fire as LegFire)}</button>${whoHTML(item)}${note}</div>`;
   }
   if (item.kind === "unseen") {
     return `<div class="histleg">${esc(histItemLine(item))}</div>`;
@@ -5915,10 +5927,11 @@ function itemHtml(item: Record<string, unknown>, showAll: boolean) {
     const about = item.aboutStart ? "about " : "";
     const start = String(item.start || item.t || "");
     const on = trackSession.picked() === "ground:" + start ? " on" : "";
+    const other = item.dayCross && item.altStartClock && item.altEndClock && item.altZoneShort ? `\n${String(item.altStartClock)} to ${String(item.altEndClock)} ${String(item.altZoneShort)}` : "";
     const text = item.unknownTime
       ? `Ground move · ${String(item.place)} · exact time unknown (between ${String(item.startClock)} and ${String(item.endClock)} ${String(item.zoneShort)})`
-      : `Ground move · ${about}${String(item.startClock)} to ${String(item.endClock)} ${String(item.zoneShort)} · ${String(item.place)} · ${String(item.feet)} ft`;
-    return `<button type="button" class="histpick histmove${on}" data-kind="ground" data-start="${esc(start)}">${esc(text)}</button>`;
+      : `Ground move · ${about}${String(item.startClock)} to ${String(item.endClock)} ${String(item.zoneShort)}${other} · ${String(item.place)} · ${String(item.feet)} ft`;
+    return `<button type="button" class="histpick histmove${on}" data-kind="ground" data-start="${esc(start)}">${esc(text).replace(/\n/g, "<br>")}</button>`;
   }
   if (item.kind === "possible" && !showAll) return "";
   return `<div class="histmaybe">Possible move · ${esc(String(item.startClock))} to ${esc(String(item.endClock))} ${esc(String(item.zoneShort))} · ${esc(String(item.place))} · ${esc(String(item.feet))} ft</div>`;
@@ -5978,8 +5991,9 @@ function paintOpenHistory() {
 
 function ownPilotCall(pilot: (typeof rosterPilots)[number]) {
   const ship = F.find((row) => row.k === "lead" && row.role !== "hlco" && (row.pilotId === pilot.id || row.id === pilot.id) && !row.loose);
+  if (ship) return ship.leadShow || leadShown(ship);
   const trainee = !!pilot.leadTrainee || !!(pilot.q && pilot.q.leadT && !pilot.q.lead);
-  const asm = (ship && ship.leadRole === "asm") || (!trainee && !!(pilot.q && pilot.q.asm && !pilot.q.lead));
+  const asm = !trainee && !!(pilot.q && pilot.q.asm && !pilot.q.lead);
   return leadShown({ id: pilot.id, k: "lead", leadRole: asm ? "asm" : trainee ? "training" : "leadplane", leadTrainee: trainee, leadOrg: { org: pilot.org, flyingFor: pilot.flyingFor } });
 }
 
@@ -6095,7 +6109,10 @@ function leadLegTitle(hex: string, start: number, body: Record<string, unknown>)
   const fl = F.find((row) => row.h === hex);
   const meta = legWho.get(hex + ":" + String(start));
   if (!fl || fl.k !== "lead" || fl.role === "hlco" || !meta) return "";
-  return `${meta.who} · ${meta.reg || fl.r || ""} · ${body.startClock} to ${body.endClock}`;
+  const zone = body.zoneShort ? " " + String(body.zoneShort) : "";
+  const first = `${meta.who} · ${meta.reg || fl.r || ""} · ${body.startClock} to ${body.endClock}${zone}`;
+  if (body.dayCross && body.altStartClock && body.altEndClock && body.altZoneShort) return `${first}\n${body.altStartClock} to ${body.altEndClock} ${body.altZoneShort}`;
+  return first;
 }
 
 function pilotDayLabel(day: string) {
@@ -6148,7 +6165,9 @@ function paintPilotHistory() {
     rows += `<div class="histdayrow"><button type="button" class="histdaybtn" data-day="${key}">${label}</button></div>${open ? `<div class="histdaybody">${body}</div>` : ""}`;
   }
   const pilot = rosterPilots.find((row) => row.id === state.id);
-  const title = pilot ? ownPilotCall(pilot) : state.id;
+  const rawTitle = pilot ? ownPilotCall(pilot) : state.id;
+  const twins = rosterPilots.filter((row) => ownPilotCall(row) === rawTitle);
+  const title = twins.length > 1 && pilot ? rawTitle + " · " + orgWord({ org: pilot.org, flyingFor: pilot.flyingFor }, pilot.id) : rawTitle;
   el.innerHTML = `<div class="card"><button class="histclose" type="button">Close</button>
     <div class="bname">${esc(title)} · legs</div>
     <p class="ednote">${state.legs} ${state.legs === 1 ? "leg" : "legs"} · ${minuteLabel(state.minutes)}</p>
@@ -6599,11 +6618,11 @@ function drawTrack(points: TrackPoint[], fit: boolean) {
   if (key) {
     key.hidden = false;
     key.innerHTML =
-      '<span style="--c:#000">On the ground</span><span style="--c:#E6007A">Under 500 ft</span><span style="--c:#E69F00">500 to 1,500 ft</span><span style="--c:#0072B2">Above 1,500 ft</span><span style="--c:#888">Height unknown</span><span class="dash" style="--c:#888">Not seen</span>';
+      '<span style="--c:#000">On the ground</span><span style="--c:#E6007A">Under 500 ft AGL</span><span style="--c:#E69F00">500 to 1,500 ft AGL</span><span style="--c:#0072B2">Above 1,500 ft AGL</span><span style="--c:#888">Height unknown</span><span class="dash" style="--c:#888">Not seen</span>';
   }
   fitMapToTrack();
   if (fit && trackSession.shouldZoom() && bounds.length) {
-    map.fitBounds(L.latLngBounds(bounds), { padding: [24, 24], animate: false });
+    map.fitBounds(L.latLngBounds(bounds), { paddingTopLeft: [28, 28], paddingBottomRight: [78, 36], animate: false });
     trackSession.markZoomed();
   }
 }
@@ -6618,7 +6637,12 @@ function showMarker(index: number) {
   }
   const zone = point.far ? "UTC" : String(trackMeta?.zone || "America/Denver");
   const clock = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit", second: "2-digit" }).format(new Date(point.t));
-  const facts = markerFacts(point, clock, point.far ? "UTC" : String(trackMeta?.zoneShort || ""));
+  const zoneShort = point.far ? "UTC" : String(trackMeta?.zoneShort || "");
+  const facts = markerFacts(point, clock, zoneShort);
+  if (trackMeta?.dayCross && trackMeta.altZone && trackMeta.altZoneShort) {
+    const other = new Intl.DateTimeFormat("en-US", { timeZone: String(trackMeta.altZone), hour: "numeric", minute: "2-digit", second: "2-digit" }).format(new Date(point.t));
+    facts.time = `${clock} ${zoneShort}\n${other} ${trackMeta.altZoneShort}`;
+  }
   const setFact = (id: string, value: string) => {
     const node = document.getElementById(id);
     if (node) node.textContent = value;
@@ -6734,7 +6758,7 @@ function drawChartNow(points: TrackPoint[]) {
   const keepMarker = trackSession.refreshKeeps().marker;
   const focusId = document.activeElement instanceof HTMLElement && chart.contains(document.activeElement) ? document.activeElement.id : "";
   const groundOnly = trackMeta.kind === "ground";
-  chart.innerHTML = `<div class="charthead"><div class="bname">${esc(String(title))}</div>${trackDownloadHTML()}<button type="button" id="trackClose">Close</button></div>${fireBoxHTML(trackMeta.fire as LegFire, String(trackMeta.zone || "UTC"))}${unavailable}${factsHtml(points)}${groundOnly ? "" : `<svg role="img" aria-label="Height above ground"></svg>`}${sliderHtml(points, !groundOnly)}${groundOnly ? "" : `<div class="hint">Height above ground, approx.</div>`}<div class="hint">${TRACK_CREDIT}</div>`;
+  chart.innerHTML = `<div class="charthead"><div class="bname">${esc(String(title)).replace(/\n/g, "<br>")}</div>${trackDownloadHTML()}<button type="button" id="trackClose">Close</button></div>${fireBoxHTML(trackMeta.fire as LegFire, String(trackMeta.zone || "UTC"))}${unavailable}${factsHtml(points)}${groundOnly ? "" : `<svg role="img" aria-label="Height above ground AGL"></svg>`}${sliderHtml(points, !groundOnly)}${groundOnly ? "" : `<div class="hint">Height above ground, approx. AGL. MSL is approximate. It isn't corrected for the local altimeter setting.</div>`}<div class="hint">${TRACK_CREDIT}</div>`;
   chart.querySelector("#trackClose")?.addEventListener("click", () => clearTrack());
   chart.querySelector("#trackRetry")?.addEventListener("click", () => retryTrack());
   bindSlider(points);
@@ -6754,11 +6778,13 @@ function drawChartNow(points: TrackPoint[]) {
   const t0 = points[0].t;
   const t1 = points[points.length - 1].t || t0 + 1;
   const maxH = Math.max(1600, ...points.map((point) => point.heightFt || 0));
-  const left = 52;
+  const left = 68;
   // 14px in from the edge puts the line over the center of the 28px slider thumb.
   const right = width - 14;
+  const dualZone = !!(trackMeta && trackMeta.dayCross && trackMeta.altZone && trackMeta.altZoneShort);
+  const floor = dualZone ? 34 : 22;
   const x = (t: number) => left + ((t - t0) / (t1 - t0)) * (right - left);
-  const y = (h: number) => height - 22 - (h / maxH) * (height - 36);
+  const y = (h: number) => height - floor - (h / maxH) * (height - 14 - floor);
   const label = (text: string, lx: number, ly: number, anchor: string) => {
     const node = document.createElementNS("http://www.w3.org/2000/svg", "text");
     node.setAttribute("x", String(lx));
@@ -6769,11 +6795,19 @@ function drawChartNow(points: TrackPoint[]) {
     node.textContent = text;
     svg.appendChild(node);
   };
-  for (const mark of chartHeightLabels([0, 500, 1500, maxH], y)) label(feetLabel(mark), left - 6, y(mark) + 4, "end");
+  for (const mark of chartHeightLabels([0, 500, 1500, maxH], y)) label(feetLabel(mark) + " AGL", left - 6, y(mark) + 4, "end");
   const zone = String(trackMeta.zone || "America/Denver");
-  const clock = (ms: number) => new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(new Date(ms));
-  label(clock(t0), left, height - 6, "start");
-  label(clock(t1), right, height - 6, "end");
+  const zoneShort = String(trackMeta.zoneShort || "");
+  const clock = (ms: number) => new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(new Date(ms)) + (zoneShort ? " " + zoneShort : "");
+  const altZone = dualZone ? String(trackMeta.altZone || "") : "";
+  const altZoneShort = dualZone ? String(trackMeta.altZoneShort || "") : "";
+  label(clock(t0), left, dualZone ? height - 18 : height - 6, "start");
+  label(clock(t1), right, dualZone ? height - 18 : height - 6, "end");
+  if (altZone && altZoneShort) {
+    const other = (ms: number) => new Intl.DateTimeFormat("en-US", { timeZone: altZone, hour: "numeric", minute: "2-digit" }).format(new Date(ms)) + " " + altZoneShort;
+    label(other(t0), left, height - 6, "start");
+    label(other(t1), right, height - 6, "end");
+  }
   for (const mark of [500, 1500]) {
     if (mark > maxH) continue;
     const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
@@ -6967,7 +7001,10 @@ async function showTodayTrack(hex: string, idLabel: string, again = false) {
     }
     setTrackStatus("");
     trackMeta = { ...result.body, kind: "today", startLabel: result.body.startLabel || "Start", endLabel: result.body.endLabel || "End" };
-    if (trackOwner && result.body.from) trackOwner.title = `${trackOwner.id} · today · ${result.body.zoneShort} · ${result.body.from} to ${result.body.to}`;
+    if (trackOwner && result.body.from) {
+      const first = `${trackOwner.id} · today · ${result.body.zoneShort} · ${result.body.from} to ${result.body.to}`;
+      trackOwner.title = result.body.dayCross && result.body.altZoneShort ? `${first}\n${result.body.altZoneShort}` : first;
+    }
     trackPoints = result.body.points as TrackPoint[];
     if (markerTime != null) {
       const index = trackPoints.findIndex((point) => point.t === markerTime);
@@ -8379,7 +8416,7 @@ function bind() {
   $("copyTac").onclick = () => {
     const rows = tacRows();
     const built = buildTacReport(tacScope, rows.bases, rows.ships);
-    const asOf = lastUpdate ? new Date(lastUpdate).toLocaleString() : null;
+    const asOf = lastUpdate ? localClock(lastUpdate) : null;
     copyText(
       formatTacReport(built, new Date(), asOf),
       "Tac report copied — paste into a spreadsheet. Not a resource order.",

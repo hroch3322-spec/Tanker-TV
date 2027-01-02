@@ -213,7 +213,7 @@ function sheetLine(cells: string[]): string {
 export function formatTacReport(report: TacBuilt, generatedAt = new Date(), adsbAsOf: string | null = null): string {
   const lines = [
     `TANKER TV TACTICAL REPORT — ${report.scopeLabel.toUpperCase()}`,
-    `Generated ${generatedAt.toLocaleString("en-US")}`,
+    `Generated ${new Intl.DateTimeFormat("en-US", { month: "numeric", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short" }).format(generatedAt)}`,
     adsbAsOf ? `Aircraft positions as of ${adsbAsOf}` : "Aircraft positions: no ADS-B snapshot yet",
     `Bases open ${report.openCount} · closed ${report.closedCount} · not loaded ${report.notLoadedCount} · no MAP ${report.unmarkedCount}`,
     `Aircraft in report ${report.shipCount} · days off ${report.daysOffCount} · ${report.onMapCount} on MAP · ${report.contractCount} state contract`,

@@ -44,12 +44,12 @@ describe("low light", () => {
     expect(html).toContain(T.supervision);
     expect(html).not.toContain(T.sunSource);
     expect(html).toContain('target="_blank"');
-    expect(ll.here[0]).toMatch(/^Here today: \d+:\d\d PM to \d+:\d\d PM CST\. Sunset at the fire is \d+:\d\d PM\.$/);
+    expect(ll.here[0]).toMatch(/^Here today: \d+:\d\d PM CST to \d+:\d\d PM CST\. Sunset at the fire is \d+:\d\d PM CST\.$/);
     const fix = (id: string, min: number, kind: SupFix["kind"] = "Air Attack"): SupFix => ({ id, kind, where: "", lat: POST[0] + (min / 60) * 240 / 60.04, lon: POST[1], spd: 240, gs: 240, airborne: true, launchMin: 0 });
     const s = supervisionArrivals([fix("late", 95), fix("mid", 38), fix("early", 10), fix("h", 5, "HLCO")], POST, now, ll);
     expect(s.rows.map((r) => r.fix.id)).toEqual(["early", "mid", "late"]);
     expect(s.rows[1].note).toMatch(/13 min after T-25$/);
-    expect(s.rows[2]).toMatchObject({ late: true, note: `Arrives 6:34 PM, after the ${fmtClock(day.cutoff, TZ)} cutoff` });
+    expect(s.rows[2]).toMatchObject({ late: true, note: `Arrives 6:34 PM CST, after the ${fmtClock(day.cutoff, TZ, true)} cutoff` });
     expect(supervisionArrivals([fix("late", 95)], POST, now, ll).none).toBe(true);
     expect(lowLightFor(day, rows, { alaska: false, unloaded: true })).toBe(null);
   });
@@ -104,7 +104,7 @@ describe("SEAT sun times", () => {
     const arr = at(fire.cutoff, -5);
     expect(arrivalLight(fire, arr).kind).toBe("low");
     expect(arrivalLight(seat, arr).kind).toBe("late");
-    expect(seatRow(seat, { now: at(seat.start, 60), arr: at(seat.start, 90), from: east, nm: 10, kt: 170 }).lines[0]).toMatch(/^Sunrise at Eastfield \(ZZE\) is \d+:\d\d AM$/);
+    expect(seatRow(seat, { now: at(seat.start, 60), arr: at(seat.start, 90), from: east, nm: 10, kt: 170 }).lines[0]).toMatch(/^Sunrise at Eastfield \(ZZE\) is \d+:\d\d AM CST$/);
     const early = at(seat.cutoff, -5);
     const ll = lowLightFor(fire, [{ arr: early, who: "LAT" }, { arr: early, who: "SEAT", seat: true, day: seat }], { alaska: false })!;
     expect(ll.here).toHaveLength(2);
@@ -126,7 +126,7 @@ describe("SEAT sun times", () => {
     const ghost = { arr: new Date(now + 5 * MIN), who: "B-737", listed: false };
     const note = (rows: object[]) => supervisionArrivals([fix], POST, now, lowLightFor(fire, rows as never, { alaska: false })!).rows[0].note;
     expect(note([ghost, { arr: new Date(now + 10 * MIN), who: "MD-87" }])).toMatch(/5 min after MD-87$/);
-    expect(note([ghost])).toMatch(/^Arrives \d+:\d\d PM$/);
+    expect(note([ghost])).toMatch(/^Arrives \d+:\d\d PM CST$/);
   });
 });
 
@@ -139,7 +139,7 @@ describe("SEAT on the ground by pumpkin", () => {
   const run = (m: number) => seatReturn(day, at(day.cutoff, -m), far, 90, 120);
   it("covers both, only the closest, and neither", () => {
     expect(run(60)).toMatchObject({ late: false, warn: "" });
-    expect(run(60).lines).toEqual([`Must be over the fire by ${fmtClock(at(day.cutoff, -25), TZ)} to land at Nearfield (ZZN) by pumpkin, ${fmtClock(day.cutoff, TZ)}`, `By ${fmtClock(at(day.cutoff, -55), TZ)} to get back to Farfield (ZZF)`]);
+    expect(run(60).lines).toEqual([`Must be over the fire by ${fmtClock(at(day.cutoff, -25), TZ, true)} to land at Nearfield (ZZN) by pumpkin, ${fmtClock(day.cutoff, TZ, true)}`, `By ${fmtClock(at(day.cutoff, -55), TZ, true)} to get back to Farfield (ZZF)`]);
     expect(run(40)).toMatchObject({ late: false, warn: "Can't get back to Farfield (ZZF) by pumpkin. Would have to stay at Nearfield (ZZN)." });
     expect(run(20)).toMatchObject({ late: true, warn: "" });
     expect(lowLightFor(null, [{ arr: at(day.cutoff, -20), who: "x", seat: true, day, noDrops: true }], { alaska: false })).toBe(null);
@@ -168,7 +168,7 @@ describe("SEAT flight limits", () => {
     expect(d.start).toEqual(at(s.sunrise!, -30));
     expect(d.land! < s.civilEnd!).toBe(true);
     expect(dayLight(s, true)!.cutoff).toEqual(s.civilEnd);
-    expect(seatReturn(d, w, FAI, 40, 170).lines[0]).toContain(fmtClock(d.land, z));
+    expect(seatReturn(d, w, FAI, 40, 170).lines[0]).toContain(fmtClock(d.land, z, true));
   });
 
   it("holds unloaded SEATs to pumpkin", () => {
@@ -188,14 +188,14 @@ describe("SEAT flight limits", () => {
   it("ends the SEAT window and cutoff at the latest time over the fire", () => {
     const arr = at(day.cutoff, -40);
     const ll = lowLightFor(null, [{ arr, who: "a", seat: true, day, last: at(last, -5) }, { arr, who: "b", seat: true, day, last }], { alaska: false })!;
-    expect(ll.here).toEqual([`Here today for SEATs: ${fmtClock(at(day.sunset!, -30), TZ)} to ${fmtClock(last, TZ, true)}. On the ground by ${fmtClock(day.cutoff, TZ)}.`]);
+    expect(ll.here).toEqual([`Here today for SEATs: ${fmtClock(at(day.sunset!, -30), TZ, true)} to ${fmtClock(last, TZ, true)}. On the ground by ${fmtClock(day.cutoff, TZ, true)}.`]);
     expect(ll.day.cutoff).toEqual(last);
     const am = lowLightFor(null, [{ arr: day.sunrise!, who: "a", seat: true, day, last }], { alaska: false })!;
     expect(am.here[0]).toContain("Sunrise at Nearfield (ZZN)");
   });
 
   it("splits morning and afternoon wording", () => {
-    expect(row(at(day.start, 90)).lines).toEqual([`Sunrise at Nearfield (ZZN) is ${fmtClock(day.sunrise, TZ)}`]);
+    expect(row(at(day.start, 90)).lines).toEqual([`Sunrise at Nearfield (ZZN) is ${fmtClock(day.sunrise, TZ, true)}`]);
     expect(row(at(last, -60)).lines.join()).toMatch(/^Must be over the fire by/);
     expect(row(at(last, -60), { withZone: true }).lines[0]).toContain("CST");
     expect(SEAT_NOTE).toBe("SEAT landing times are estimates: 10 minutes for the drop and landing, plus the flight at unloaded speed.");

@@ -454,7 +454,7 @@ function judgeTfr(z, all, world, role, leg, cfg, clock) {
   const fire = pool.slice().sort((a, b) => fireDist(a, anchor, Infinity) - fireDist(b, anchor, Infinity))[0] || null;
   const name = fire ? fire.name : nameInReason(z.reason) || `TFR ${z.id}`;
   const why = [`Inside TFR ${z.id} for ${mins(spent)}.`];
-  if (low) why.push(`Lowest seen about ${ft(low.heightFt)} ft above ground at ${clock(low.t)}.`);
+  if (low) why.push(`Lowest seen about ${ft(low.heightFt)} ft AGL at ${clock(low.t)}.`);
   else why.push("Height unknown.");
   const base = { names: [name], t: band[0].t, low, tfr: z, fire, strong: true };
 
@@ -509,7 +509,7 @@ function judgeFire(f, all, role, leg, cfg, clock, passes) {
     if (spent < cfg.fireWatchMs) return null;
     const low = lowest(seen);
     return { ...base, kind: "worked", t: seen[0].t, low, best: low.heightFt, d: Math.min(...seen.map((p) => p.d)),
-      why: [`Within ${cfg.fireWatchNm} NM for ${mins(spent)}.`, `Lowest seen about ${ft(low.heightFt)} ft above ground at ${clock(low.t)}.`] };
+      why: [`Within ${cfg.fireWatchNm} NM for ${mins(spent)}.`, `Lowest seen about ${ft(low.heightFt)} ft AGL at ${clock(low.t)}.`] };
   }
 
   const slow = close.filter((p) => typeof p.gs === "number" && p.gs < cfg.fireSceneKt);
@@ -525,7 +525,7 @@ function judgeFire(f, all, role, leg, cfg, clock, passes) {
 
 
   const low = lowest(work);
-  const why = [`Within ${cfg.fireSceneNm} NM for ${mins(spent)}.`, `Lowest seen about ${ft(low.heightFt)} ft above ground at ${clock(low.t)}.`];
+  const why = [`Within ${cfg.fireSceneNm} NM for ${mins(spent)}.`, `Lowest seen about ${ft(low.heightFt)} ft AGL at ${clock(low.t)}.`];
   const out = { ...base, kind: "worked", t: work[0].t, low, best: low.heightFt, d: Math.min(...work.map((p) => p.d)), why };
   const missing = close.some((p) => p.heightFt == null);
   const gap = gapInside(leg, work, cfg);
@@ -589,7 +589,8 @@ export function judgeLeg(leg, plan, samples, role, cfg) {
   if (!plan) return null;
   const all = samples.map((p, k) => ({ ...p, k }));
   if (!all.length) return null;
-  const fmt = new Intl.DateTimeFormat("en-US", { timeZone: leg.zone || "UTC", hour: "numeric", minute: "2-digit" });
+  const zone = leg.zone || "UTC";
+  const fmt = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit", timeZoneName: "short" });
   const clock = (t) => fmt.format(new Date(t));
 
   const found = [];
@@ -631,7 +632,7 @@ export function judgeLeg(leg, plan, samples, role, cfg) {
     text: answerText(a, role) + (a.low ? "" : " · height unknown"),
     names: a.kind === "unclear" ? [] : a.names,
     why: a.why.join(" "),
-    low: a.low ? { lat: a.low.lat, lon: a.low.lon, t: a.low.t, label: `Lowest pass, about ${ft(a.low.heightFt)} ft` } : null,
+    low: a.low ? { lat: a.low.lat, lon: a.low.lon, t: a.low.t, label: `Lowest pass, about ${ft(a.low.heightFt)} ft AGL` } : null,
     edges: (a.fires || [a.fire]).filter((f) => f?.peri).map((f) => ({ name: f.name, at: f.peri.at ?? null, geometry: shapeGeo(f.peri.shape) })),
     tfr: a.tfr ? { id: a.tfr.id, at: a.tfr.at ?? null, geometry: shapeGeo(a.tfr.shape) } : null,
   }));

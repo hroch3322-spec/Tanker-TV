@@ -228,10 +228,18 @@ export function histItemLine(item: Record<string, unknown>) {
     const h = Math.floor(mins / 60);
     const m = mins % 60;
     const minuteText = h ? h + "h" + String(m).padStart(2, "0") : m + " min";
-    return `${aboutStart}${item.startClock} to ${aboutEnd}${item.endClock} ${item.zoneShort} · ${item.from} to ${item.to} · ${minuteText}${mark}`;
+    const first = `${aboutStart}${item.startClock} to ${aboutEnd}${item.endClock} ${item.zoneShort} · ${item.from} to ${item.to} · ${minuteText}${mark}`;
+    if (item.dayCross && item.altStartClock && item.altEndClock && item.altZoneShort) {
+      return `${first}\n${aboutStart}${item.altStartClock} to ${aboutEnd}${item.altEndClock} ${item.altZoneShort}`;
+    }
+    return first;
   }
   if (item.kind === "unseen") {
-    return `Leg not seen · ${item.from} to ${item.to} · between ${item.startClock} and ${item.endClock} ${item.zoneShort}`;
+    const first = `Leg not seen · ${item.from} to ${item.to} · between ${item.startClock} and ${item.endClock} ${item.zoneShort}`;
+    if (item.dayCross && item.altStartClock && item.altEndClock && item.altZoneShort) {
+      return `${first}\nbetween ${item.altStartClock} and ${item.altEndClock} ${item.altZoneShort}`;
+    }
+    return first;
   }
   return "";
 }
