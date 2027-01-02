@@ -90,21 +90,19 @@ export function whoWords(people) {
   return ordered[0].name + " with " + ordered.slice(1).map((row) => row.name).join(" and ");
 }
 
-export function pilotCall(id, { trainee = false, pilot = null, profile = null } = {}) {
-  const q = (pilot && pilot.q) || {};
-  const asm = !trainee && !!(q.asm && !q.lead);
+export function spanAt(spans, hex, day, startMs) {
+  return (spans || []).find((span) => spanCovers(span, hex, day, startMs)) || null;
+}
+
+export function pilotCall(id, { trainee = false, asm = false, pilot = null, profile = null } = {}) {
   const org = profile || { org: (pilot && pilot.org) || defaultOrg(id), flyingFor: pilot && pilot.flyingFor };
   return leadShown({ id, k: "lead", leadRole: asm ? "asm" : trainee ? "training" : "leadplane", leadTrainee: !!trainee, leadOrg: org });
 }
 
-export function traineeOnLeg(id, { hex, startMs, day, spans, pilot }) {
-  for (const span of spans || []) {
-    if (!spanCovers(span, hex, day, startMs)) continue;
-    if ((span.trainees || []).includes(id)) return true;
-  }
-  if (pilot && pilot.leadTrainee) return true;
-  const q = (pilot && pilot.q) || {};
-  return !!(q.leadT && !q.lead);
+export function traineeOnLeg(id, { hex, startMs, day, spans, note }) {
+  if (note && Array.isArray(note.trainees)) return note.trainees.includes(id);
+  const span = spanAt(spans, hex, day, startMs);
+  return !!(span && (span.trainees || []).includes(id));
 }
 
 export function whoOnLeg({ hex, startMs, day, assigns, spans, notes, legStarts, pilots, profiles }) {
@@ -113,16 +111,19 @@ export function whoOnLeg({ hex, startMs, day, assigns, spans, notes, legStarts, 
     ? { ids: (note.pilots || []).filter((id) => id && id !== "none"), training: false, note: true }
     : pilotsAt({ hex, startMs, day, assigns, spans });
   if (note && (note.pilots || []).includes("none")) found.ids = [];
+  const span = spanAt(spans, hex, day, startMs);
+  const asm = !!(span && Number(span.setup) >= 4);
   if (note) {
-    found.training = found.ids.length > 1 && found.ids.some((id) => traineeOnLeg(id, { hex, startMs, day, spans, pilot: (pilots || []).find((row) => row.id === id) }));
+    const trainees = Array.isArray(note.trainees) ? note.trainees : [];
+    found.training = found.ids.length > 1 && found.ids.some((id) => trainees.includes(id) || traineeOnLeg(id, { hex, startMs, day, spans, note }));
   } else if (found.ids.length > 1) {
     found.training = true;
   }
   const people = found.ids.map((id) => {
     const pilot = (pilots || []).find((row) => row.id === id) || null;
-    const trainee = traineeOnLeg(id, { hex, startMs, day, spans, pilot });
-    const profile = (profiles && profiles[id]) || null;
-    return { id, name: pilotCall(id, { trainee, pilot, profile }), trainee };
+    const trainee = traineeOnLeg(id, { hex, startMs, day, spans, note });
+    const profile = (profiles && profiles[id]) || (pilot && (pilot.org || pilot.flyingFor) ? { org: pilot.org, flyingFor: pilot.flyingFor } : null);
+    return { id, name: pilotCall(id, { trainee, asm, pilot, profile }), trainee };
   });
   return {
     ids: found.ids,
@@ -154,11 +155,26 @@ export function windowCoversDay(window, day) {
   return true;
 }
 
-export function hexesForPilotDay(id, day, assigns, spans) {
+function noteNearDay(note, day) {
+  const start = Number(note && note.start);
+  if (!Number.isFinite(start) || !day) return false;
+  if (dayOf(start) === day) return true;
+  const from = Date.parse(day + "T00:00:00-07:00");
+  const to = from + 86400000;
+  return start >= from - LEG_SHIFT_MS && start < to + LEG_SHIFT_MS;
+}
+
+export function hexesForPilotDay(id, day, assigns, spans, notes) {
   const seen = new Map();
   for (const window of pilotWindows(id, assigns, spans)) {
     if (!windowCoversDay(window, day)) continue;
     if (!seen.has(window.hex)) seen.set(window.hex, window.r || "");
+  }
+  for (const note of notes || []) {
+    if (!note || !(note.pilots || []).includes(id) || !note.hex) continue;
+    if (!noteNearDay(note, day)) continue;
+    const hex = hexOf(note.hex);
+    if (!seen.has(hex)) seen.set(hex, note.r || "");
   }
   return [...seen.entries()].map(([hex, r]) => ({ hex, r }));
 }

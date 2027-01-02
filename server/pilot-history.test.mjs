@@ -151,4 +151,58 @@ describe("pilot legs", () => {
       child.kill("SIGTERM");
     }
   }, 20000);
+
+  it("credits a Change pilot note to a pilot who never had the aircraft, and to both training pilots", async () => {
+    const { store } = open();
+    await save(store, "Z-15", { aircraft: "N115ZZ" });
+    await save(store, "Z-15", { aircraft: "N115ZZ", crew: { setup: 3, seats: { left: { id: "Z-12" }, right: { id: "Z-15" } }, shown: "Z-12:lead" } });
+    const hex = hexForNNumber("N115ZZ");
+    const start = Date.parse("2026-12-30T19:00:00Z");
+    expect((await store.setLegPilot({ hex, start, pilots: ["Z-18"], name: "Q", r: "N115ZZ" })).status).toBe(200);
+    let ctx = store.legContext();
+    expect(hexesForPilotDay("Z-18", "2026-12-30", ctx.assigns, ctx.crewSpans, ctx.legNotes).some((row) => row.hex === hex)).toBe(true);
+    expect(whoOnLeg({ hex, startMs: start, day: "2026-12-30", assigns: ctx.assigns, spans: ctx.crewSpans, notes: ctx.legNotes, legStarts: [start], pilots: ctx.pilots }).ids).toEqual(["Z-18"]);
+    expect((await store.setLegPilot({ hex, start, pilots: ["Z-12", "Z-15"], name: "Q", r: "N115ZZ" })).status).toBe(200);
+    ctx = store.legContext();
+    const who = whoOnLeg({ hex, startMs: start, day: "2026-12-30", assigns: ctx.assigns, spans: ctx.crewSpans, notes: ctx.legNotes, legStarts: [start], pilots: ctx.pilots });
+    expect(who.words).toBe("Lead 1-2T with Lead 1-5");
+    expect(who.training).toBe(true);
+    expect(ctx.legNotes[0].trainees).toContain("Z-12");
+    expect(hexesForPilotDay("Z-12", "2026-12-30", ctx.assigns, ctx.crewSpans, ctx.legNotes).some((row) => row.hex === hex)).toBe(true);
+    expect(hexesForPilotDay("Z-18", "2026-12-30", ctx.assigns, ctx.crewSpans, ctx.legNotes).some((row) => row.hex === hex)).toBe(false);
+  });
+
+  it("undoes one leg without touching a later change on another leg", async () => {
+    const { store } = open();
+    const hex = hexForNNumber("N115ZZ");
+    const first = Date.parse("2026-12-30T18:00:00Z");
+    const second = Date.parse("2026-12-30T21:00:00Z");
+    expect((await store.setLegPilot({ hex, start: first, pilots: ["Z-18"], name: "Q", r: "N115ZZ" })).status).toBe(200);
+    const older = store.logPage(0, 5).rows[0];
+    expect((await store.setLegPilot({ hex, start: second, pilots: ["none"], name: "Q", r: "N115ZZ" })).status).toBe(200);
+    expect((await store.undo({ id: older.id, name: "Q" })).status).toBe(200);
+    const notes = store.legContext().legNotes;
+    expect(notes.some((row) => row.start === first)).toBe(false);
+    expect(notes.some((row) => row.start === second && row.pilots.includes("none"))).toBe(true);
+  });
+
+  it("does not put a T on an older solo leg just because the pilot is a trainee today", async () => {
+    const { store } = open();
+    const hex = hexForNNumber("N333ZZ");
+    const start = Date.parse("2026-12-30T18:00:00Z");
+    const who = whoOnLeg({
+      hex,
+      startMs: start,
+      day: "2026-12-30",
+      assigns: [{ cs: "Z-22", h: hex, r: "N333ZZ", from: "2026-12-30", at: start - 3600000 }],
+      spans: [],
+      notes: [],
+      legStarts: [start],
+      pilots: [{ id: "Z-22", q: { leadT: true }, leadTrainee: true, org: "fs" }],
+    });
+    expect(who.words).toBe("Lead 2-2");
+    expect(who.training).toBe(false);
+    expect((await store.setLegPilot({ hex, start, pilots: ["Z-15", "Z-15"], name: "Q" })).status).toBe(400);
+    expect((await store.setLegPilot({ hex, start, pilots: ["Z-15", "Z-15"], name: "Q" })).body.error).toBe("Pick two different pilots.");
+  });
 });

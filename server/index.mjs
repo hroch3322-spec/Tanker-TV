@@ -1635,7 +1635,7 @@ async function handleApi(req, res) {
       const fires = fireHistory.answers(hex, found.items);
       if (fires.size) found.items = found.items.map((item) => (item.kind === "leg" && fires.has(item.start) ? { ...item, fire: fires.get(item.start) } : item));
       if (ctx) found.items = markLeadLegs(found.items, hex, day, ctx);
-      if (ctx) found.unmatched = unmatchedNotes(ctx.legNotes, hex, found.items.filter((item) => item.kind === "leg").map((item) => item.start)).map((note) => ({ start: note.start, words: "This note could not be matched to a leg." }));
+      if (ctx) found.unmatched = unmatchedNotes(ctx.legNotes, hex, found.items.filter((item) => item.kind === "leg").map((item) => item.start)).filter((note) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Denver", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(Number(note.start))) === day).map((note) => ({ start: note.start, words: "This note could not be matched to a leg." }));
       out.push(found);
     }
     dropOldLegCache(settings);
@@ -1679,7 +1679,7 @@ async function handleApi(req, res) {
     let minutes = 0;
     for (let i = 0; i < days; i++) {
       const day = shiftDay(start, -i);
-      const held = hexesForPilotDay(id, day, ctx.assigns, ctx.crewSpans);
+      const held = hexesForPilotDay(id, day, ctx.assigns, ctx.crewSpans, ctx.legNotes);
       const legs = [];
       for (const ship of held) {
         const found = legsForDay(ship.hex, day, today, version, settings);

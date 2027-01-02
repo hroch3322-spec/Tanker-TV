@@ -779,6 +779,7 @@ export function createRosterStore(opts) {
         crewId: crew.id,
         members: [...crew.members].sort(),
         trainees: crewTrainees(crew),
+        setup: Number(crew.setup) || 0,
         hex: String(assign.h).toLowerCase(),
         r: assign.r || "",
       });
@@ -793,10 +794,11 @@ export function createRosterStore(opts) {
     }
     for (const row of live) {
       const open = target.crewSpans.find((span) => span && !span.to && span.crewId === row.crewId && String(span.hex || "").toLowerCase() === row.hex);
-      if (!open) target.crewSpans.push({ crewId: row.crewId, members: row.members, trainees: row.trainees, hex: row.hex, r: row.r, from: day, to: null, at });
+      if (!open) target.crewSpans.push({ crewId: row.crewId, members: row.members, trainees: row.trainees, setup: row.setup, hex: row.hex, r: row.r, from: day, to: null, at });
       else {
         open.members = row.members;
         open.trainees = row.trainees;
+        open.setup = row.setup;
         open.r = row.r;
       }
     }
@@ -1682,8 +1684,15 @@ export function createRosterStore(opts) {
           return refuse(400, "An undo can't be undone.");
         }
         if (entry.kind === "leg-pilot" && entry.bundle) {
-          if (JSON.stringify(overlay.legNotes || []) !== JSON.stringify(entry.afterNotes || [])) return refuse(409, "Someone else changed who was flying since that save. Undo was not applied.");
-          nextOverlay.legNotes = clone(entry.bundle.legNotes || []);
+          const hex = String(entry.legHex || entry.key || "").toLowerCase();
+          const start = Number(entry.legStart);
+          const sameLeg = (note) => note && String(note.hex || "").toLowerCase() === hex && Math.abs(Number(note.start) - start) < 1;
+          const saved = (entry.afterNotes || []).find(sameLeg) || null;
+          const current = (overlay.legNotes || []).find(sameLeg) || null;
+          if (!Number.isFinite(start) || JSON.stringify(current) !== JSON.stringify(saved)) return refuse(409, "Someone else changed who was flying since that save. Undo was not applied.");
+          const previous = (entry.bundle.legNotes || []).find(sameLeg) || null;
+          nextOverlay.legNotes = (overlay.legNotes || []).filter((note) => !sameLeg(note)).map((note) => clone(note));
+          if (previous) nextOverlay.legNotes.push(clone(previous));
           nextOverlay.rev += 1;
           nextLog.push({ id: String(nextOverlay.rev), at: nowMs(), name: named.name, kind: "leg-pilot", key: entry.key, action: "undo", before: entry.after, after: entry.before, summary: "Undo · " + entry.summary, version: nextOverlay.rev });
           return {};
@@ -2214,14 +2223,16 @@ export function createRosterStore(opts) {
         const hex = String(input.hex || "").trim().toLowerCase();
         const start = Number(input.start);
         if (!/^[0-9a-f]{6}$/.test(hex) || !Number.isFinite(start)) return refuse(400, "Pick the leg to change.");
-        const pilots = [...new Set(Array.isArray(input.pilots) ? input.pilots.map((id) => String(id || "").trim()).filter(Boolean) : [])];
+        const pilots = (Array.isArray(input.pilots) ? input.pilots.map((id) => String(id || "").trim()).filter(Boolean) : []);
+        if (pilots.length === 2 && pilots[0] === pilots[1]) return refuse(400, "Pick two different pilots.");
         if (!pilots.length) return refuse(400, "Pick one Lead pilot, a trainer and trainee, or No pilot.");
         if (pilots.length > 2) return refuse(400, "Pick one Lead pilot, a trainer and trainee, or No pilot.");
         if (pilots.includes("none") && pilots.length !== 1) return refuse(400, "No pilot is saved by itself.");
         if (pilots.some((id) => id !== "none" && !(resolved().pilots || []).some((row) => row.id === id))) return refuse(400, "Pick a Lead pilot who is on the roster.");
+        const trainees = pilots.filter((id) => id !== "none" && traineeThen(id, null));
         const beforeNotes = clone(nextOverlay.legNotes || []);
         const nextNotes = beforeNotes.filter((row) => !(row && String(row.hex || "").toLowerCase() === hex && Math.abs(Number(row.start) - start) < 1));
-        nextNotes.push({ hex, start, pilots, name: named.name, at: nowMs() });
+        nextNotes.push({ hex, start, pilots, trainees, name: named.name, at: nowMs(), r: input.r || "" });
         nextOverlay.legNotes = nextNotes;
         nextOverlay.rev += 1;
         const words = pilots[0] === "none" ? "No pilot" : pilots.map((id) => ownCall(id)).join(" with ");
@@ -2238,6 +2249,8 @@ export function createRosterStore(opts) {
           version: nextOverlay.rev,
           bundle: { legNotes: beforeNotes },
           afterNotes: clone(nextNotes),
+          legHex: hex,
+          legStart: start,
         });
         return {};
       }));
